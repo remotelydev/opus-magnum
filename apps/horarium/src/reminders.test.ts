@@ -97,7 +97,7 @@ describe("SMS reminders", { skip: TEST_DATABASE_URL ? false : "TEST_DATABASE_URL
     outbox = [];
     gatewayUp = true;
     await db.query("DELETE FROM sms_inbox; DELETE FROM sms_reminders; DELETE FROM appointments; DELETE FROM patients;");
-    await db.query("UPDATE sms_reminder_settings SET enabled = true, no_reply = 'keep', hours_before = 24, reply_hours = 6, window_start = '09:00', window_end = '20:00'");
+    await db.query("UPDATE sms_reminder_settings SET enabled = true, no_reply = 'keep', hours_before = 24, reply_hours = 6, window_start = '09:00', window_end = '20:00', test_phones = '{}'");
   });
 
   test("off by default: nothing is sent until an admin switches reminders on", async () => {
@@ -118,6 +118,18 @@ describe("SMS reminders", { skip: TEST_DATABASE_URL ? false : "TEST_DATABASE_URL
     assert.equal((await reminderOf(due)).status, "sent");
     assert.equal((await remindersTick(db, send, hours(0.1))).sent, 0, "the next pass does not send it again");
     assert.equal(outbox.length, 1);
+  });
+
+  test("test mode: only listed numbers get reminders, the rest wait untouched until the list is cleared", async () => {
+    const mine = await visit(hours(20), "501655027");
+    const other = await visit(hours(21), "600100200");
+    await db.query("UPDATE sms_reminder_settings SET test_phones = '{+48501655027}'");
+    assert.equal((await remindersTick(db, send, NOW)).sent, 1);
+    assert.deepEqual(outbox.map((m) => m.to), ["+48501655027"]);
+    assert.equal(await reminderOf(other), undefined, "no attempt used up on the other visit");
+    assert.ok(await reminderOf(mine));
+    await db.query("UPDATE sms_reminder_settings SET test_phones = '{}'");
+    assert.equal((await remindersTick(db, send, hours(0.1))).sent, 1);
   });
 
   test("no texts at night: a reminder waits for the sending hours", async () => {
@@ -238,10 +250,14 @@ describe("SMS reminders", { skip: TEST_DATABASE_URL ? false : "TEST_DATABASE_URL
     assert.equal((await call("GET", "/api/sms-reminders", "lekarz")).status, 403);
     const saved = await call("PUT", "/api/sms-reminders/settings", "admin", body);
     assert.equal(saved.status, 200);
-    assert.deepEqual(saved.body, body);
+    assert.deepEqual(saved.body, { ...body, testPhones: [] });
     assert.equal((await call("PUT", "/api/sms-reminders/settings", "admin", { ...body, windowEnd: "08:00" })).status, 400);
     const read = await call("GET", "/api/sms-reminders", "recepcja");
-    assert.deepEqual(read.body.settings, body);
+    assert.deepEqual(read.body.settings, { ...body, testPhones: [] });
+    const test = await call("PUT", "/api/sms-reminders/settings", "admin", { ...body, testPhones: ["501 655 027"] });
+    assert.deepEqual(test.body.testPhones, ["+48501655027"]);
+    assert.equal((await call("PUT", "/api/sms-reminders/settings", "admin", { ...body, testPhones: ["abc"] })).status, 400);
+    assert.deepEqual((await call("PUT", "/api/sms-reminders/settings", "admin", body)).body.testPhones, ["+48501655027"], "left out: kept");
     assert.deepEqual(read.body.gateway, { sending: true, receiving: false });
   });
 

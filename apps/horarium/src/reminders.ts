@@ -18,6 +18,8 @@ export interface ReminderSettings {
   windowEnd: string;
   replyHours: number;
   noReply: NoReplyPolicy;
+  /** Test mode: when not empty, reminders go only to these numbers (E.164); other visits wait untouched. */
+  testPhones: string[];
 }
 
 export type ReminderStatus =
@@ -127,6 +129,7 @@ export async function loadReminderSettings(db: Pick<Db, "query">): Promise<Remin
     windowEnd: hhmm(r.window_end),
     replyHours: r.reply_hours,
     noReply: r.no_reply,
+    testPhones: r.test_phones ?? [],
   };
 }
 
@@ -161,9 +164,11 @@ export async function remindersTick(db: Db, send: SendSms, now = new Date()): Pr
           AND a.starts_at <= $1::timestamptz + make_interval(hours => $2)
           AND (r.id IS NULL OR (r.status = 'failed' AND r.attempts < $3
                                 AND r.updated_at < $1::timestamptz - make_interval(mins => $4)))
+          AND (cardinality($5::text[]) = 0 OR right(regexp_replace(p.phone, '\\D', '', 'g'), 9) = ANY($5::text[]))
         ORDER BY a.starts_at
         LIMIT ${BATCH}`,
-      [now, settings.hoursBefore, MAX_ATTEMPTS, RETRY_AFTER_MINUTES],
+      // Compared by the last 9 digits, however the card spells the number.
+      [now, settings.hoursBefore, MAX_ATTEMPTS, RETRY_AFTER_MINUTES, settings.testPhones.map((n) => n.replace(/\D/g, "").slice(-9))],
     );
     for (const visit of due) {
       const phone = normalizePhone(visit.phone);
@@ -407,7 +412,7 @@ export function registerReminders(
     };
   });
 
-  app.put<{ Body: ReminderSettings }>(
+  app.put<{ Body: Omit<ReminderSettings, "testPhones"> & { testPhones?: string[] } }>(
     "/api/sms-reminders/settings",
     {
       config: { access: "staff", audited: true },
@@ -424,6 +429,7 @@ export function registerReminders(
             windowEnd: TIME,
             replyHours: { type: "integer", minimum: 1, maximum: 24 },
             noReply: { enum: ["keep", "cancel"] },
+            testPhones: { type: "array", maxItems: 10, items: { type: "string", maxLength: 30 } },
           },
         },
       },
@@ -433,10 +439,13 @@ export function registerReminders(
       if (toMinutes(b.windowEnd) <= toMinutes(b.windowStart)) {
         return reply.code(400).send({ error: "Koniec godzin wysyłki musi być po początku." });
       }
+      const testPhones = b.testPhones?.map((n) => n.trim()).filter(Boolean) ?? null;
+      const normalized = testPhones?.map((n) => normalizePhone(n));
+      if (normalized?.some((n) => !n)) return reply.code(400).send({ error: "Nieprawidłowy numer w trybie testowym." });
       await db.query(
         `UPDATE sms_reminder_settings SET enabled = $1, hours_before = $2, window_start = $3, window_end = $4,
-                reply_hours = $5, no_reply = $6, updated_at = now() WHERE id`,
-        [b.enabled, b.hoursBefore, b.windowStart, b.windowEnd, b.replyHours, b.noReply],
+                reply_hours = $5, no_reply = $6, test_phones = coalesce($7, test_phones), updated_at = now() WHERE id`,
+        [b.enabled, b.hoursBefore, b.windowStart, b.windowEnd, b.replyHours, b.noReply, normalized ?? null],
       );
       await audit(db, req.user!.id, "settings.sms_reminders", "settings", "sms_reminders", b);
       return loadReminderSettings(db);
