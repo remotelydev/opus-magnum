@@ -43,6 +43,13 @@ The name only resolves to the server's clinic address, so it works in the clinic
 
 ## Import from Versum
 
+First the price list from dentaplus.pl (99 services with a first-guess length each; adds only what is missing, never overwrites edits made on "Usługi"):
+
+```bash
+docker compose exec app ./node_modules/.bin/tsx scripts/import-pricelist.ts
+```
+
+
 Copy the export files into `deploy/import/` (it is mounted read-only at `/import`), then in this order:
 
 ```bash
