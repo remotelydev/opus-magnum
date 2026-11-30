@@ -125,3 +125,122 @@ export function createTg200Sender(config: Tg200Config): SendSms {
       });
     });
 }
+
+/** A text a patient sent to the clinic's number. */
+export interface IncomingSms {
+  from: string;
+  text: string;
+}
+
+export interface SmsListener {
+  /** Whether the gateway connection for incoming texts is up, for the settings page. */
+  connected(): boolean;
+  stop(): void;
+}
+
+/**
+ * The gateway sends Content URL-encoded (spaces as "+" on some firmware). A malformed escape is kept
+ * as it came rather than losing the message.
+ */
+export function decodeContent(content: string): string {
+  const spaced = content.replace(/\+/g, " ");
+  try {
+    return decodeURIComponent(spaced);
+  } catch {
+    return spaced;
+  }
+}
+
+/**
+ * Collects the parts of a long text (the gateway reports each part as its own ReceivedSMS event with
+ * Index and Total) and returns the whole message once every part is in; single texts pass straight through.
+ */
+export function createSmsAssembler() {
+  const pending = new Map<string, { parts: string[]; total: number; at: number }>();
+  return (event: Record<string, string>, now = Date.now()): IncomingSms | null => {
+    const from = event.Sender ?? "";
+    const text = decodeContent(event.Content ?? "");
+    const total = Number(event.Total || 1);
+    const index = Number(event.Index || 1);
+    if (!(total > 1)) return { from, text };
+    for (const [key, entry] of pending) if (now - entry.at > 120_000) pending.delete(key);
+    const key = `${from}|${event.Smsc ?? ""}|${total}`;
+    const entry = pending.get(key) ?? { parts: [], total, at: now };
+    entry.parts[index - 1] = text;
+    pending.set(key, entry);
+    if (entry.parts.filter((p) => p !== undefined).length < total) return null;
+    pending.delete(key);
+    return { from, text: entry.parts.join("") };
+  };
+}
+
+/**
+ * Keeps one connection to the gateway open to hear incoming texts (ReceivedSMS events), and reconnects
+ * after a drop. Texts that arrive while it is down stay in the gateway's own inbox and are not replayed.
+ */
+export function createTg200Listener(
+  config: Tg200Config,
+  onSms: (sms: IncomingSms) => void,
+  log: { info: (o: object, m: string) => void; warn: (o: object, m: string) => void },
+  firstRetryMs = 5_000,
+): SmsListener {
+  let socket: net.Socket | null = null;
+  let up = false;
+  let stopped = false;
+  let retry: NodeJS.Timeout | null = null;
+  let delay = firstRetryMs;
+  const assemble = createSmsAssembler();
+
+  const connect = () => {
+    if (stopped) return;
+    let buffer = "";
+    const s = net.connect({ host: config.host, port: config.port });
+    socket = s;
+    s.setEncoding("utf8");
+    s.setKeepAlive(true, 30_000);
+    s.on("connect", () => s.write(`Action: Login\r\nUsername: ${config.username}\r\nSecret: ${config.secret}\r\n\r\n`));
+    s.on("data", (chunk: string) => {
+      buffer += chunk;
+      const { blocks, rest } = parseBlocks(buffer);
+      buffer = rest;
+      for (const b of blocks) {
+        if (!up && b.Response) {
+          if (b.Response !== "Success") {
+            log.warn({}, "sms gateway refused the login for incoming texts");
+            s.destroy();
+            return;
+          }
+          up = true;
+          delay = firstRetryMs;
+          log.info({}, "sms gateway: listening for incoming texts");
+        } else if (b.Event === "ReceivedSMS") {
+          const sms = assemble(b);
+          if (sms) onSms(sms);
+        }
+      }
+    });
+    const reconnect = () => {
+      if (socket !== s) return;
+      socket = null;
+      if (up) log.warn({}, "sms gateway: connection for incoming texts dropped");
+      up = false;
+      if (stopped) return;
+      retry = setTimeout(connect, delay);
+      retry.unref();
+      delay = Math.min(delay * 2, 300_000);
+    };
+    s.on("error", () => s.destroy());
+    s.on("close", reconnect);
+  };
+  connect();
+
+  return {
+    connected: () => up,
+    stop() {
+      stopped = true;
+      if (retry) clearTimeout(retry);
+      socket?.end("Action: Logoff\r\n\r\n");
+      socket?.destroy();
+    },
+  };
+}

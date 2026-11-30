@@ -1,0 +1,486 @@
+// SMS visit reminders. About a day before a visit the patient gets a text; an answer of TAK confirms
+// the visit, NIE cancels it, and the clinic chooses what happens when nobody answers ("brak odpowiedzi").
+// A loop in the server (every few minutes) sends what is due; the gateway listener hands answers to
+// `handleIncomingSms`. Logs never carry phone numbers or message text.
+import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
+import { audit, type Db } from "./db.js";
+import { normalizePhone } from "./phone.js";
+import type { IncomingSms, SendSms } from "./sms.js";
+
+type Guard = (req: FastifyRequest, reply: FastifyReply) => Promise<unknown>;
+
+export type NoReplyPolicy = "keep" | "cancel";
+
+export interface ReminderSettings {
+  enabled: boolean;
+  hoursBefore: number;
+  windowStart: string;
+  windowEnd: string;
+  replyHours: number;
+  noReply: NoReplyPolicy;
+}
+
+export type ReminderStatus =
+  | "sending"
+  | "sent"
+  | "failed"
+  | "confirmed"
+  | "cancelled"
+  | "unclear"
+  | "no_reply"
+  | "no_reply_cancelled";
+
+/** A failed send is tried again this many times in all, at least this long apart. */
+const MAX_ATTEMPTS = 3;
+const RETRY_AFTER_MINUTES = 15;
+/** A visit closer than this is never cancelled for lack of an answer: too short a notice. */
+const MIN_CANCEL_NOTICE_MS = 2 * 3_600_000;
+const BATCH = 50;
+
+const CLINIC_TZ = "Europe/Warsaw";
+const dayFmt = new Intl.DateTimeFormat("pl-PL", { timeZone: CLINIC_TZ, day: "2-digit", month: "2-digit", year: "numeric" });
+const timeFmt = new Intl.DateTimeFormat("pl-PL", { timeZone: CLINIC_TZ, hour: "2-digit", minute: "2-digit" });
+const clockFmt = new Intl.DateTimeFormat("en-GB", { timeZone: CLINIC_TZ, hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
+
+const when = (startsAt: Date) => `${dayFmt.format(startsAt)} godz. ${timeFmt.format(startsAt)}`;
+
+// The clinic's own wording, as Versum sent it. The "no answer means cancelling" line goes only with the
+// "cancel" policy, so the text never promises what Horarium will not do.
+export function reminderText(startsAt: Date, noReply: NoReplyPolicy = "cancel"): string {
+  return [
+    `Klinika DentaPlus+ przypomina o wizycie umówionej na dzień ${dayFmt.format(startsAt)}, o godzinie ${timeFmt.format(startsAt)}.`,
+    "Potwierdź odpisując TAK, odwołaj odpisując NIE.",
+    ...(noReply === "cancel" ? ["Brak potwierdzenia oznacza rezygnację z wizyty."] : []),
+    "Pozdrawiamy!",
+  ].join("\n\n");
+}
+export function confirmedText(startsAt: Date): string {
+  return `DentaPlus+: dziękujemy, wizyta ${when(startsAt)} jest potwierdzona. Do zobaczenia!`;
+}
+export function cancelledText(startsAt: Date): string {
+  return `DentaPlus+: wizyta ${when(startsAt)} została odwołana. Aby umówić nowy termin, prosimy o kontakt z rejestracją.`;
+}
+export function noReplyCancelledText(startsAt: Date): string {
+  return `DentaPlus+: z powodu braku potwierdzenia wizyta ${when(startsAt)} została odwołana. Aby umówić nowy termin, prosimy o kontakt z rejestracją.`;
+}
+export function unclearText(): string {
+  return "DentaPlus+: nie rozpoznaliśmy odpowiedzi. Prosimy odpisać TAK (potwierdzam wizytę) lub NIE (odwołuję).";
+}
+export function severalVisitsText(): string {
+  return "DentaPlus+: na ten numer są umówione różne wizyty. Rejestracja skontaktuje się, aby ustalić, którą odwołać.";
+}
+
+const YES = new Set(["tak", "t", "ok", "okej", "potwierdzam", "bede", "przyjde", "yes"]);
+const NO = new Set(["nie", "n", "odwoluje", "rezygnuje", "no"]);
+/** Words that may follow the answer without changing it ("Tak, dziękuję", "Nie, pozdrawiam"). */
+const FILLER = new Set([
+  "dziekuje", "dziekujemy", "dzieki", "pozdrawiam", "pozdrawiamy", "potwierdzam", "bede", "przyjde", "odwoluje",
+  "rezygnuje", "prosze", "oczywiscie", "jasne", "wizyte", "wizyta", "na", "pewno", "z", "gory", "bardzo", "tak", "ok",
+]);
+
+/**
+ * What a patient's answer says: "yes", "no", or null when it is not a clear TAK or NIE (then reception
+ * reads it). Strict on purpose: "nie wiem, czy zdążę" must not cancel a visit.
+ */
+export function parseReply(text: string): "yes" | "no" | null {
+  const words = text
+    .toLowerCase()
+    .replace(/ł/g, "l")
+    .normalize("NFD")
+    .replace(/[̀-ͯ]/g, "")
+    .replace(/[^a-z\s]/g, " ")
+    .split(/\s+/)
+    .filter(Boolean);
+  if (!words.length) return null;
+  const [first, ...rest] = words;
+  const answer = YES.has(first) ? "yes" : NO.has(first) ? "no" : null;
+  if (!answer) return null;
+  if (!rest.every((w) => FILLER.has(w))) return null;
+  if (answer === "no" && rest.some((w) => YES.has(w) && w !== "tak")) return null;
+  if (answer === "yes" && rest.some((w) => NO.has(w))) return null;
+  return answer;
+}
+
+/** Minutes since clinic-local midnight. */
+function clinicMinutes(at: Date): number {
+  const [h, m] = clockFmt.format(at).split(":").map(Number);
+  return h * 60 + m;
+}
+const toMinutes = (hhmm: string) => {
+  const [h, m] = hhmm.split(":").map(Number);
+  return h * 60 + m;
+};
+export function inSendingHours(settings: Pick<ReminderSettings, "windowStart" | "windowEnd">, at: Date): boolean {
+  const now = clinicMinutes(at);
+  return now >= toMinutes(settings.windowStart) && now < toMinutes(settings.windowEnd);
+}
+
+const hhmm = (value: string) => value.slice(0, 5);
+
+export async function loadReminderSettings(db: Pick<Db, "query">): Promise<ReminderSettings> {
+  const { rows } = await db.query("SELECT * FROM sms_reminder_settings WHERE id");
+  const r = rows[0];
+  return {
+    enabled: r.enabled,
+    hoursBefore: r.hours_before,
+    windowStart: hhmm(r.window_start),
+    windowEnd: hhmm(r.window_end),
+    replyHours: r.reply_hours,
+    noReply: r.no_reply,
+  };
+}
+
+export interface TickResult {
+  sent: number;
+  failed: number;
+  noReply: number;
+  cancelled: number;
+}
+
+/**
+ * One pass of the reminder loop: sends the reminders that are due (during sending hours), then applies
+ * the "brak odpowiedzi" rule to reminders nobody answered. Safe to run from one process at a time.
+ */
+export async function remindersTick(db: Db, send: SendSms, now = new Date()): Promise<TickResult> {
+  const result: TickResult = { sent: 0, failed: 0, noReply: 0, cancelled: 0 };
+  const settings = await loadReminderSettings(db);
+  if (!settings.enabled) return result;
+  const daytime = inSendingHours(settings, now);
+
+  if (daytime) {
+    // Due: a booked (not yet confirmed) patient visit within `hoursBefore`, far enough ahead to answer,
+    // with no reminder for this start time yet, or one whose send failed and may be retried.
+    const { rows: due } = await db.query(
+      `SELECT a.id, a.starts_at, p.phone, s.name AS site_name
+         FROM appointments a
+         JOIN patients p ON p.id = a.patient_id
+         JOIN sites s ON s.id = a.site_id
+         LEFT JOIN sms_reminders r ON r.appointment_id = a.id AND r.starts_at = a.starts_at
+        WHERE a.status = 'booked' AND coalesce(p.phone, '') <> ''
+          AND a.starts_at > $1::timestamptz + interval '2 hours'
+          AND a.starts_at <= $1::timestamptz + make_interval(hours => $2)
+          AND (r.id IS NULL OR (r.status = 'failed' AND r.attempts < $3
+                                AND r.updated_at < $1::timestamptz - make_interval(mins => $4)))
+        ORDER BY a.starts_at
+        LIMIT ${BATCH}`,
+      [now, settings.hoursBefore, MAX_ATTEMPTS, RETRY_AFTER_MINUTES],
+    );
+    for (const visit of due) {
+      const phone = normalizePhone(visit.phone);
+      const { rows: claimed } = await db.query<{ id: number }>(
+        `INSERT INTO sms_reminders (appointment_id, starts_at, phone, status, updated_at)
+         VALUES ($1, $2, $3, 'sending', $4)
+         ON CONFLICT (appointment_id, starts_at) DO UPDATE
+           SET status = 'sending', attempts = sms_reminders.attempts + 1, phone = EXCLUDED.phone, updated_at = $4
+           WHERE sms_reminders.status = 'failed' AND sms_reminders.attempts < $5
+         RETURNING id`,
+        [visit.id, visit.starts_at, phone ?? visit.phone, now, MAX_ATTEMPTS],
+      );
+      if (!claimed[0]) continue;
+      const id = claimed[0].id;
+      const outcome = phone
+        ? await send(phone, reminderText(visit.starts_at, settings.noReply))
+        : { sent: false, reason: "nieprawidłowy numer telefonu pacjenta" };
+      if (outcome.sent) {
+        result.sent++;
+        await db.query("UPDATE sms_reminders SET status = 'sent', sent_at = $2, reason = NULL, updated_at = $2 WHERE id = $1", [id, now]);
+      } else {
+        result.failed++;
+        // A wrong number will not get better on retry.
+        await db.query(
+          `UPDATE sms_reminders SET status = 'failed', reason = $2, updated_at = $3, attempts = CASE WHEN $4 THEN $5 ELSE attempts END
+            WHERE id = $1`,
+          [id, outcome.reason ?? "nieznany błąd bramki", now, !phone, MAX_ATTEMPTS],
+        );
+      }
+      await audit(db, null, "appointment.remind", "appointment", visit.id, { channel: "sms", sent: outcome.sent, reason: outcome.reason });
+    }
+  }
+
+  // "Brak odpowiedzi": reminders sent at least `replyHours` ago, or visits about to start, still unanswered.
+  const { rows: silent } = await db.query(
+    `SELECT r.id, r.appointment_id, r.phone, a.starts_at
+       FROM sms_reminders r
+       JOIN appointments a ON a.id = r.appointment_id AND a.starts_at = r.starts_at
+      WHERE r.status = 'sent' AND a.status = 'booked' AND a.starts_at > $1
+        AND (r.sent_at <= $1::timestamptz - make_interval(hours => $2) OR a.starts_at <= $1::timestamptz + interval '2 hours')`,
+    [now, settings.replyHours],
+  );
+  for (const r of silent) {
+    const canCancel =
+      settings.noReply === "cancel" && daytime && r.starts_at.getTime() - now.getTime() >= MIN_CANCEL_NOTICE_MS;
+    if (!canCancel) {
+      // Too late to cancel fairly, or at night: keep the visit and leave it to reception.
+      const overdue = r.starts_at.getTime() - now.getTime() < MIN_CANCEL_NOTICE_MS;
+      if (settings.noReply === "keep" || overdue) {
+        await db.query("UPDATE sms_reminders SET status = 'no_reply', updated_at = $2 WHERE id = $1", [r.id, now]);
+        result.noReply++;
+      }
+      continue;
+    }
+    const { rowCount } = await db.query(
+      "UPDATE appointments SET status = 'cancelled', updated_at = now() WHERE id = $1 AND status = 'booked'",
+      [r.appointment_id],
+    );
+    if (!rowCount) continue;
+    await db.query("UPDATE sms_reminders SET status = 'no_reply_cancelled', updated_at = $2 WHERE id = $1", [r.id, now]);
+    await audit(db, null, "appointment.update", "appointment", r.appointment_id, { status: "cancelled", via: "sms", why: "no_reply" });
+    await send(r.phone, noReplyCancelledText(r.starts_at));
+    result.cancelled++;
+  }
+  return result;
+}
+
+export type IncomingOutcome = "confirmed" | "cancelled" | "unclear" | "unmatched";
+
+/**
+ * A text from a patient: TAK confirms every pending reminder for that number, NIE cancels the visit
+ * (or, when the number has several, asks reception to call), anything else waits for reception.
+ * Every text is kept in the inbox with what was made of it.
+ */
+export async function handleIncomingSms(db: Db, send: SendSms, sms: IncomingSms, now = new Date()): Promise<IncomingOutcome> {
+  const phone = normalizePhone(sms.from) ?? sms.from;
+  const body = sms.text.slice(0, 2000);
+  const { rows: pending } = await db.query(
+    `SELECT r.id, r.status, r.appointment_id, a.starts_at, a.status AS visit_status
+       FROM sms_reminders r
+       JOIN appointments a ON a.id = r.appointment_id AND a.starts_at = r.starts_at
+      WHERE r.phone = $1 AND r.status IN ('sent', 'unclear', 'no_reply', 'confirmed')
+        AND a.status IN ('booked', 'confirmed') AND a.starts_at > $2
+      ORDER BY a.starts_at`,
+    [phone, now],
+  );
+  const keep = async (outcome: IncomingOutcome, reminderId: number | null) => {
+    await db.query("INSERT INTO sms_inbox (phone, body, received_at, reminder_id, outcome) VALUES ($1, $2, $3, $4, $5)", [
+      phone,
+      body,
+      now,
+      reminderId,
+      outcome,
+    ]);
+    return outcome;
+  };
+  if (!pending.length) return keep("unmatched", null);
+
+  const answer = parseReply(body);
+  const open = pending.filter((r) => r.status !== "confirmed");
+  if (answer === "yes") {
+    if (!open.length) return keep("confirmed", pending[0].id);
+    for (const r of open) {
+      await db.query("UPDATE appointments SET status = 'confirmed', updated_at = now() WHERE id = $1 AND status = 'booked'", [r.appointment_id]);
+      await db.query("UPDATE sms_reminders SET status = 'confirmed', replied_at = $2, updated_at = $2 WHERE id = $1", [r.id, now]);
+      await audit(db, null, "appointment.update", "appointment", r.appointment_id, { status: "confirmed", via: "sms" });
+    }
+    await send(phone, confirmedText(open[0].starts_at));
+    return keep("confirmed", open[0].id);
+  }
+  if (answer === "no" && pending.length === 1) {
+    const r = pending[0];
+    await db.query("UPDATE appointments SET status = 'cancelled', updated_at = now() WHERE id = $1", [r.appointment_id]);
+    await db.query("UPDATE sms_reminders SET status = 'cancelled', replied_at = $2, updated_at = $2 WHERE id = $1", [r.id, now]);
+    await audit(db, null, "appointment.update", "appointment", r.appointment_id, { status: "cancelled", via: "sms", why: "patient_reply" });
+    await send(phone, cancelledText(r.starts_at));
+    return keep("cancelled", r.id);
+  }
+  // Unclear, or NIE with several visits on one number (a parent booking for children): reception decides.
+  const firstUnclear = pending.every((r) => r.status !== "unclear");
+  for (const r of pending) {
+    if (r.status === "confirmed") continue;
+    await db.query("UPDATE sms_reminders SET status = 'unclear', replied_at = $2, updated_at = $2 WHERE id = $1", [r.id, now]);
+  }
+  // One automatic answer per visit, so two automated phones cannot text each other forever.
+  if (firstUnclear) await send(phone, answer === "no" ? severalVisitsText() : unclearText());
+  return keep("unclear", pending[0].id);
+}
+
+export interface ReminderLoop {
+  stop(): void;
+}
+
+/** Runs `remindersTick` now and then every `everyMs`, one pass at a time. */
+export function startReminderLoop(
+  db: Db,
+  send: SendSms,
+  log: { info: (o: object, m: string) => void; error: (o: object, m: string) => void },
+  everyMs = 5 * 60_000,
+): ReminderLoop {
+  let running = false;
+  const run = async () => {
+    if (running) return;
+    running = true;
+    try {
+      const r = await remindersTick(db, send);
+      if (r.sent || r.failed || r.noReply || r.cancelled) log.info({ ...r }, "sms reminders");
+    } catch (error) {
+      log.error({ err: error }, "sms reminders failed");
+    } finally {
+      running = false;
+    }
+  };
+  const first = setTimeout(run, 10_000);
+  const timer = setInterval(run, everyMs);
+  first.unref();
+  timer.unref();
+  return {
+    stop() {
+      clearTimeout(first);
+      clearInterval(timer);
+    },
+  };
+}
+
+const TIME = { type: "string", pattern: "^([01]\\d|2[0-3]):[0-5]\\d$" } as const;
+
+export interface SmsGatewayStatus {
+  /** Texts can be sent (the gateway is configured). */
+  sending: boolean;
+  /** The connection for incoming answers is up. */
+  receiving: boolean;
+}
+
+/** Settings page and reception's lists: reminders to call about, and answers Horarium could not act on. */
+export function registerReminders(
+  app: FastifyInstance,
+  db: Db,
+  guards: { desk: Guard; admin: Guard },
+  gateway: () => SmsGatewayStatus,
+) {
+  app.get("/api/sms-reminders", { config: { access: "staff" }, preHandler: guards.desk }, async () => {
+    const settings = await loadReminderSettings(db);
+    // What reception acts on: upcoming visits with no answer, unclear answers, failed sends, and texts
+    // from numbers with no pending reminder, from the last 14 days, until someone marks them done.
+    const { rows: attention } = await db.query(
+      `SELECT r.id, r.status, r.reason, r.phone, r.sent_at, a.id AS appointment_id, a.starts_at, a.site_id,
+              p.first_name || ' ' || p.last_name AS patient_name
+         FROM sms_reminders r
+         JOIN appointments a ON a.id = r.appointment_id AND a.starts_at = r.starts_at
+         LEFT JOIN patients p ON p.id = a.patient_id
+        WHERE r.status IN ('no_reply', 'unclear', 'failed') AND r.handled_at IS NULL
+          AND a.starts_at > now() - interval '1 day'
+          AND a.status IN ('booked', 'confirmed')
+        ORDER BY a.starts_at
+        LIMIT 200`,
+    );
+    const { rows: inbox } = await db.query(
+      `SELECT i.id, i.phone, i.body, i.received_at, i.outcome, i.handled_at, a.id AS appointment_id, a.starts_at, a.site_id,
+              p.first_name || ' ' || p.last_name AS patient_name
+         FROM sms_inbox i
+         LEFT JOIN sms_reminders r ON r.id = i.reminder_id
+         LEFT JOIN appointments a ON a.id = r.appointment_id
+         LEFT JOIN patients p ON p.id = a.patient_id
+        WHERE i.received_at > now() - interval '14 days'
+        ORDER BY i.received_at DESC
+        LIMIT 200`,
+    );
+    const { rows: counts } = await db.query(
+      `SELECT r.status, count(*)::int AS n FROM sms_reminders r
+        WHERE r.created_at > now() - interval '7 days' GROUP BY r.status`,
+    );
+    return {
+      settings,
+      gateway: gateway(),
+      lastWeek: Object.fromEntries(counts.map((c) => [c.status, c.n])),
+      attention: attention.map((r) => ({
+        reminderId: r.id,
+        status: r.status,
+        reason: r.reason,
+        phone: r.phone,
+        sentAt: r.sent_at?.toISOString() ?? null,
+        appointmentId: r.appointment_id,
+        startsAt: r.starts_at.toISOString(),
+        siteId: r.site_id,
+        patientName: r.patient_name,
+      })),
+      inbox: inbox.map((i) => ({
+        id: i.id,
+        phone: i.phone,
+        body: i.body,
+        receivedAt: i.received_at.toISOString(),
+        outcome: i.outcome,
+        handled: Boolean(i.handled_at),
+        appointmentId: i.appointment_id,
+        startsAt: i.starts_at?.toISOString() ?? null,
+        siteId: i.site_id ?? null,
+        patientName: i.patient_name,
+      })),
+      preview: reminderText(new Date(Date.now() + settings.hoursBefore * 3_600_000), settings.noReply),
+    };
+  });
+
+  app.put<{ Body: ReminderSettings }>(
+    "/api/sms-reminders/settings",
+    {
+      config: { access: "staff", audited: true },
+      preHandler: guards.admin,
+      schema: {
+        body: {
+          type: "object",
+          additionalProperties: false,
+          required: ["enabled", "hoursBefore", "windowStart", "windowEnd", "replyHours", "noReply"],
+          properties: {
+            enabled: { type: "boolean" },
+            hoursBefore: { type: "integer", minimum: 3, maximum: 72 },
+            windowStart: TIME,
+            windowEnd: TIME,
+            replyHours: { type: "integer", minimum: 1, maximum: 24 },
+            noReply: { enum: ["keep", "cancel"] },
+          },
+        },
+      },
+    },
+    async (req, reply) => {
+      const b = req.body;
+      if (toMinutes(b.windowEnd) <= toMinutes(b.windowStart)) {
+        return reply.code(400).send({ error: "Koniec godzin wysyłki musi być po początku." });
+      }
+      await db.query(
+        `UPDATE sms_reminder_settings SET enabled = $1, hours_before = $2, window_start = $3, window_end = $4,
+                reply_hours = $5, no_reply = $6, updated_at = now() WHERE id`,
+        [b.enabled, b.hoursBefore, b.windowStart, b.windowEnd, b.replyHours, b.noReply],
+      );
+      await audit(db, req.user!.id, "settings.sms_reminders", "settings", "sms_reminders", b);
+      return loadReminderSettings(db);
+    },
+  );
+
+  // Reception called the patient or read the text: it leaves the list.
+  app.post<{ Params: { id: number } }>(
+    "/api/sms-reminders/:id/done",
+    {
+      config: { access: "staff", audited: true },
+      preHandler: guards.desk,
+      schema: { params: { type: "object", properties: { id: { type: "integer" } } } },
+    },
+    async (req, reply) => {
+      // A failed send is not retried once reception has dealt with it.
+      const { rows } = await db.query<{ appointment_id: number }>(
+        `UPDATE sms_reminders SET handled_by = $2, handled_at = now(), updated_at = now(),
+                attempts = CASE status WHEN 'failed' THEN ${MAX_ATTEMPTS} ELSE attempts END
+          WHERE id = $1 AND status IN ('no_reply', 'unclear', 'failed') AND handled_at IS NULL
+          RETURNING appointment_id`,
+        [req.params.id, req.user!.id],
+      );
+      if (!rows[0]) return reply.code(404).send({ error: "Nie ma takiego przypomnienia do obsłużenia." });
+      await audit(db, req.user!.id, "appointment.remind_done", "appointment", rows[0].appointment_id);
+      return { ok: true };
+    },
+  );
+
+  app.post<{ Params: { id: number } }>(
+    "/api/sms-inbox/:id/done",
+    {
+      config: { access: "staff", audited: true },
+      preHandler: guards.desk,
+      schema: { params: { type: "object", properties: { id: { type: "integer" } } } },
+    },
+    async (req, reply) => {
+      const { rowCount } = await db.query(
+        "UPDATE sms_inbox SET handled_by = $2, handled_at = now() WHERE id = $1 AND handled_at IS NULL",
+        [req.params.id, req.user!.id],
+      );
+      if (!rowCount) return reply.code(404).send({ error: "Nie ma takiej wiadomości do obsłużenia." });
+      await audit(db, req.user!.id, "sms_inbox.done", "sms_inbox", req.params.id);
+      return { ok: true };
+    },
+  );
+}

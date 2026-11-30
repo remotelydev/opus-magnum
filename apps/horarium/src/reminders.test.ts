@@ -1,0 +1,256 @@
+import assert from "node:assert/strict";
+import { after, before, beforeEach, describe, test } from "node:test";
+import type { FastifyInstance } from "fastify";
+import { buildApp } from "./app.js";
+import { createUser } from "./auth.js";
+import type { Db } from "./db.js";
+import { handleIncomingSms, inSendingHours, parseReply, reminderText, remindersTick } from "./reminders.js";
+import type { SendSms } from "./sms.js";
+import { freshDb, TEST_DATABASE_URL } from "./test-db.js";
+
+test("parseReply: a clear TAK or NIE, with polite extras, and nothing it could misread", () => {
+  for (const yes of ["TAK", "tak", "Tak.", " t ", "OK", "Potwierdzam", "Tak, dziękuję!", "tak potwierdzam", "Będę"]) {
+    assert.equal(parseReply(yes), "yes", yes);
+  }
+  for (const no of ["NIE", "nie", "Nie.", "N", "Odwołuję", "nie, dziękuję", "Rezygnuję"]) {
+    assert.equal(parseReply(no), "no", no);
+  }
+  for (const unclear of ["", "?", "nie wiem czy zdążę", "Tak, ale spóźnię się 10 minut", "Czy można przełożyć?", "tak nie", "Dzień dobry"]) {
+    assert.equal(parseReply(unclear), null, unclear);
+  }
+});
+
+test("reminder text is the clinic's Versum wording, with the cancel line only under the cancel policy", () => {
+  assert.equal(
+    reminderText(new Date("2026-11-30T12:45:00Z")),
+    "Klinika DentaPlus+ przypomina o wizycie umówionej na dzień 30.11.2026, o godzinie 13:45.\n\n" +
+      "Potwierdź odpisując TAK, odwołaj odpisując NIE.\n\n" +
+      "Brak potwierdzenia oznacza rezygnację z wizyty.\n\n" +
+      "Pozdrawiamy!",
+  );
+  assert.doesNotMatch(reminderText(new Date("2026-11-30T12:45:00Z"), "keep"), /Brak potwierdzenia/);
+});
+
+test("sending hours are clinic-local", () => {
+  const hours = { windowStart: "09:00", windowEnd: "20:00" };
+  assert.equal(inSendingHours(hours, new Date("2026-12-01T07:59:00Z")), false); // 08:59 in Warsaw
+  assert.equal(inSendingHours(hours, new Date("2026-12-01T08:00:00Z")), true); // 09:00
+  assert.equal(inSendingHours(hours, new Date("2026-12-01T18:59:00Z")), true); // 19:59
+  assert.equal(inSendingHours(hours, new Date("2026-12-01T19:00:00Z")), false); // 20:00
+});
+
+describe("SMS reminders", { skip: TEST_DATABASE_URL ? false : "TEST_DATABASE_URL not set" }, () => {
+  let db: Db;
+  let app: FastifyInstance;
+  let outbox: { to: string; text: string }[];
+  let gatewayUp: boolean;
+  const send: SendSms = async (to, text) => {
+    if (!gatewayUp) return { sent: false, reason: "brak połączenia z bramką SMS" };
+    outbox.push({ to, text });
+    return { sent: true };
+  };
+  const tokens: Record<string, string> = {};
+  // 10:30 in Warsaw, inside the default sending hours (09:00-20:00).
+  const NOW = new Date("2026-12-01T09:30:00Z");
+  const hours = (h: number) => new Date(NOW.getTime() + h * 3_600_000);
+
+  async function call(method: string, url: string, who: string, payload?: unknown) {
+    const res = await app.inject({ method: method as "GET", url, payload: payload as object, headers: { authorization: `Bearer ${tokens[who]}` } });
+    return { status: res.statusCode, body: res.body ? res.json() : null };
+  }
+
+  async function visit(startsAt: Date, phone: string | null = "600100200", status = "booked") {
+    const p = await db.query<{ id: number }>("INSERT INTO patients (first_name, last_name, phone) VALUES ('Jan', 'Kowalski', $1) RETURNING id", [phone]);
+    // One doctor per visit, so test visits never clash in the calendar.
+    const staffId = (await db.query<{ id: number }>("INSERT INTO staff (name) VALUES ('Dr Nowak') RETURNING id")).rows[0].id;
+    const a = await db.query<{ id: number }>(
+      `INSERT INTO appointments (site_id, staff_id, patient_id, starts_at, ends_at, status)
+       VALUES ('turek', $1, $2, $3, $4, $5) RETURNING id`,
+      [staffId, p.rows[0].id, startsAt, new Date(startsAt.getTime() + 30 * 60_000), status],
+    );
+    return a.rows[0].id;
+  }
+  const statusOf = async (id: number) => (await db.query("SELECT status FROM appointments WHERE id = $1", [id])).rows[0].status;
+  const reminderOf = async (id: number) => (await db.query("SELECT * FROM sms_reminders WHERE appointment_id = $1", [id])).rows[0];
+  const settings = (s: Record<string, unknown>) =>
+    db.query(
+      `UPDATE sms_reminder_settings SET enabled = coalesce($1, enabled), no_reply = coalesce($2, no_reply)`,
+      [s.enabled ?? null, s.noReply ?? null],
+    );
+
+  before(async () => {
+    db = await freshDb();
+    app = buildApp(db, { twoFactor: false, sendSms: send });
+    await createUser(db, { login: "admin", name: "Admin", role: "admin", password: "correct-horse-battery" });
+    await createUser(db, { login: "recepcja", name: "Recepcja", role: "reception", password: "correct-horse-battery" });
+    await createUser(db, { login: "lekarz", name: "Lekarz", role: "doctor", password: "correct-horse-battery" });
+    for (const login of ["admin", "recepcja", "lekarz"]) {
+      const res = await app.inject({ method: "POST", url: "/api/auth/login", payload: { login, password: "correct-horse-battery" } });
+      tokens[login] = res.json().token;
+    }
+  });
+  after(async () => {
+    await app.close();
+    await db.end();
+  });
+  beforeEach(async () => {
+    outbox = [];
+    gatewayUp = true;
+    await db.query("DELETE FROM sms_inbox; DELETE FROM sms_reminders; DELETE FROM appointments; DELETE FROM patients;");
+    await db.query("UPDATE sms_reminder_settings SET enabled = true, no_reply = 'keep', hours_before = 24, reply_hours = 6, window_start = '09:00', window_end = '20:00'");
+  });
+
+  test("off by default: nothing is sent until an admin switches reminders on", async () => {
+    await settings({ enabled: false });
+    await visit(hours(20));
+    assert.deepEqual(await remindersTick(db, send, NOW), { sent: 0, failed: 0, noReply: 0, cancelled: 0 });
+    assert.equal(outbox.length, 0);
+  });
+
+  test("sends once to visits within 24 h, not to later, confirmed, too close or phoneless ones", async () => {
+    const due = await visit(hours(22));
+    await visit(hours(30));
+    await visit(hours(20), "600100201", "confirmed");
+    await visit(hours(1));
+    await visit(hours(20), null);
+    assert.equal((await remindersTick(db, send, NOW)).sent, 1);
+    assert.deepEqual(outbox, [{ to: "+48600100200", text: reminderText(hours(22), "keep") }]);
+    assert.equal((await reminderOf(due)).status, "sent");
+    assert.equal((await remindersTick(db, send, hours(0.1))).sent, 0, "the next pass does not send it again");
+    assert.equal(outbox.length, 1);
+  });
+
+  test("no texts at night: a reminder waits for the sending hours", async () => {
+    const night = new Date("2026-12-01T21:30:00Z"); // 22:30 in Warsaw
+    await visit(new Date(night.getTime() + 20 * 3_600_000));
+    assert.equal((await remindersTick(db, send, night)).sent, 0);
+    assert.equal((await remindersTick(db, send, new Date("2026-12-02T08:05:00Z"))).sent, 1);
+  });
+
+  test("a failed send is retried later, at most three times in all", async () => {
+    const id = await visit(hours(20));
+    gatewayUp = false;
+    assert.equal((await remindersTick(db, send, NOW)).failed, 1);
+    assert.equal((await reminderOf(id)).reason, "brak połączenia z bramką SMS");
+    assert.equal((await remindersTick(db, send, hours(0.1))).failed, 0, "not before 15 minutes");
+    assert.equal((await remindersTick(db, send, hours(0.5))).failed, 1);
+    assert.equal((await remindersTick(db, send, hours(1))).failed, 1);
+    gatewayUp = true;
+    assert.equal((await remindersTick(db, send, hours(1.5))).sent, 0, "three attempts used up");
+    assert.equal((await reminderOf(id)).attempts, 3);
+  });
+
+  test("a moved visit gets a new reminder for its new time", async () => {
+    const id = await visit(hours(20));
+    await remindersTick(db, send, NOW);
+    await db.query("UPDATE appointments SET starts_at = $2, ends_at = $3 WHERE id = $1", [id, hours(22), hours(22.5)]);
+    assert.equal((await remindersTick(db, send, hours(0.1))).sent, 1);
+  });
+
+  test("TAK confirms the visit and thanks the patient", async () => {
+    const id = await visit(hours(20));
+    await remindersTick(db, send, NOW);
+    assert.equal(await handleIncomingSms(db, send, { from: "+48600100200", text: "Tak, dziękuję" }, hours(1)), "confirmed");
+    assert.equal(await statusOf(id), "confirmed");
+    assert.equal((await reminderOf(id)).status, "confirmed");
+    assert.match(outbox.at(-1)!.text, /potwierdzona/);
+    const log = await db.query("SELECT user_id, changes FROM audit_log WHERE entity_id = $1 AND action = 'appointment.update'", [String(id)]);
+    assert.deepEqual(log.rows[0], { user_id: null, changes: { status: "confirmed", via: "sms" } });
+  });
+
+  test("NIE cancels the visit, frees the slot and tells the patient", async () => {
+    const id = await visit(hours(20));
+    await remindersTick(db, send, NOW);
+    assert.equal(await handleIncomingSms(db, send, { from: "48600100200", text: "NIE" }, hours(1)), "cancelled");
+    assert.equal(await statusOf(id), "cancelled");
+    assert.match(outbox.at(-1)!.text, /odwołana/);
+  });
+
+  test("an unclear answer waits for reception, with one automatic hint", async () => {
+    const id = await visit(hours(20));
+    await remindersTick(db, send, NOW);
+    assert.equal(await handleIncomingSms(db, send, { from: "+48600100200", text: "Czy można przełożyć na piątek?" }, hours(1)), "unclear");
+    assert.equal(await handleIncomingSms(db, send, { from: "+48600100200", text: "Halo?" }, hours(1.1)), "unclear");
+    assert.equal(await statusOf(id), "booked");
+    assert.equal(outbox.filter((m) => /nie rozpoznaliśmy/.test(m.text)).length, 1);
+    const list = await call("GET", "/api/sms-reminders", "recepcja");
+    assert.equal(list.body.attention[0].status, "unclear");
+    assert.equal(list.body.inbox.length, 2);
+    assert.equal((await call("POST", `/api/sms-reminders/${list.body.attention[0].reminderId}/done`, "recepcja")).status, 200);
+    assert.equal((await call("GET", "/api/sms-reminders", "recepcja")).body.attention.length, 0);
+    // A later clear answer still counts.
+    assert.equal(await handleIncomingSms(db, send, { from: "+48600100200", text: "tak" }, hours(2)), "confirmed");
+    assert.equal(await statusOf(id), "confirmed");
+  });
+
+  test("NIE from a number with two visits does not guess which one", async () => {
+    const a = await visit(hours(20));
+    const b = await visit(hours(21));
+    await remindersTick(db, send, NOW);
+    assert.equal(await handleIncomingSms(db, send, { from: "+48600100200", text: "nie" }, hours(1)), "unclear");
+    assert.equal(await statusOf(a), "booked");
+    assert.equal(await statusOf(b), "booked");
+    assert.match(outbox.at(-1)!.text, /Rejestracja skontaktuje się/);
+  });
+
+  test("a text from a number with no pending reminder is kept for reception", async () => {
+    assert.equal(await handleIncomingSms(db, send, { from: "+48500000000", text: "tak" }, NOW), "unmatched");
+    assert.equal(outbox.length, 0);
+    const inbox = (await call("GET", "/api/sms-reminders", "recepcja")).body.inbox;
+    assert.equal(inbox[0].outcome, "unmatched");
+    assert.equal((await call("POST", `/api/sms-inbox/${inbox[0].id}/done`, "recepcja")).status, 200);
+    assert.equal((await call("GET", "/api/sms-reminders", "recepcja")).body.inbox[0].handled, true);
+  });
+
+  test("brak odpowiedzi, keep: the visit stays and lands on reception's list", async () => {
+    const id = await visit(hours(22));
+    await remindersTick(db, send, NOW);
+    assert.equal((await remindersTick(db, send, hours(5))).noReply, 0, "still within the 6 hours to answer");
+    assert.equal((await remindersTick(db, send, hours(6))).noReply, 1);
+    assert.equal(await statusOf(id), "booked");
+    assert.equal((await reminderOf(id)).status, "no_reply");
+    // A late TAK still confirms.
+    assert.equal(await handleIncomingSms(db, send, { from: "+48600100200", text: "TAK" }, hours(7)), "confirmed");
+  });
+
+  test("brak odpowiedzi, cancel: cancelled with a text, but never at night or close to the visit", async () => {
+    await settings({ noReply: "cancel" });
+    const id = await visit(hours(22));
+    await remindersTick(db, send, NOW);
+    assert.equal((await remindersTick(db, send, hours(6))).cancelled, 1);
+    assert.equal(await statusOf(id), "cancelled");
+    assert.equal((await reminderOf(id)).status, "no_reply_cancelled");
+    assert.match(outbox.at(-1)!.text, /braku potwierdzenia/);
+
+    // Sent at 19:30; the 6 hours run out at night, and the visit (08:00) is too close by 09:00: kept.
+    const evening = new Date("2026-12-01T18:30:00Z");
+    const early = await visit(new Date("2026-12-02T07:00:00Z"));
+    assert.equal((await remindersTick(db, send, evening)).sent, 1);
+    assert.equal((await remindersTick(db, send, new Date("2026-12-02T00:30:00Z"))).cancelled, 0);
+    await remindersTick(db, send, new Date("2026-12-02T05:30:00Z"));
+    assert.equal(await statusOf(early), "booked");
+    assert.equal((await reminderOf(early)).status, "no_reply");
+  });
+
+  test("settings: admins change them, reception reads, doctors see nothing", async () => {
+    const body = { enabled: true, hoursBefore: 48, windowStart: "08:30", windowEnd: "19:00", replyHours: 4, noReply: "cancel" };
+    assert.equal((await call("PUT", "/api/sms-reminders/settings", "recepcja", body)).status, 403);
+    assert.equal((await call("GET", "/api/sms-reminders", "lekarz")).status, 403);
+    const saved = await call("PUT", "/api/sms-reminders/settings", "admin", body);
+    assert.equal(saved.status, 200);
+    assert.deepEqual(saved.body, body);
+    assert.equal((await call("PUT", "/api/sms-reminders/settings", "admin", { ...body, windowEnd: "08:00" })).status, 400);
+    const read = await call("GET", "/api/sms-reminders", "recepcja");
+    assert.deepEqual(read.body.settings, body);
+    assert.deepEqual(read.body.gateway, { sending: true, receiving: false });
+  });
+
+  test("the calendar shows each visit's reminder state", async () => {
+    const id = await visit(hours(20));
+    await remindersTick(db, send, NOW);
+    await handleIncomingSms(db, send, { from: "+48600100200", text: "tak" }, hours(1));
+    const res = await call("GET", `/api/appointments?site=turek&from=${hours(-1).toISOString()}&to=${hours(30).toISOString()}`, "recepcja");
+    assert.equal(res.status, 200);
+    assert.equal(res.body.find((a: { id: number }) => a.id === id).smsReminder, "confirmed");
+  });
+});

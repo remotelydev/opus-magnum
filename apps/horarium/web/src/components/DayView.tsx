@@ -1,7 +1,7 @@
 import { statusClasses } from "@opus-magnum/dentaplus-ui/components/status";
 import { calendar } from "@opus-magnum/dentaplus-ui/tokens";
 import { useEffect, useMemo, useRef, useState, type CSSProperties, type DragEvent } from "react";
-import { api, type Appointment, type ScheduleBlock, type Service, type Site, type Staff } from "../lib/api.ts";
+import { api, SMS_REMINDER_LABEL, SMS_REMINDER_MARK, type Appointment, type ScheduleBlock, type Service, type Site, type Staff } from "../lib/api.ts";
 import { staffColor } from "../lib/columns.ts";
 import { ALL_SITES, siteColor, siteName, type CalendarColumn } from "../lib/sites.ts";
 import {
@@ -330,6 +330,11 @@ export function DayView({
                         {formatMinutes(startMin)}–{formatMinutes(endMin)}{" "}
                         {a.patientName ?? a.title ?? "Blokada"}
                       </span>
+                      {a.smsReminder && (
+                        <span className="ml-1 font-semibold" title={SMS_REMINDER_LABEL[a.smsReminder]} aria-label={SMS_REMINDER_LABEL[a.smsReminder]} data-sms={a.smsReminder}>
+                          {SMS_REMINDER_MARK[a.smsReminder]}
+                        </span>
+                      )}
                       {height >= 30 && (
                         <span className="block truncate opacity-80">
                           {a.serviceName ?? (a.patientName ? a.title ?? "Usługa spoza cennika" : "")}

@@ -295,8 +295,78 @@ export interface Appointment {
   treatmentNotes: string | null;
   /** Labels from Versum ("pierwsza wizyta", "sms", ...). */
   tags: string[];
+  /** Where the SMS reminder for this visit's current time stands; null when none was sent. */
+  smsReminder?: SmsReminderStatus | null;
   /** Money taken for the visit; present only for admins, in the patient card. */
   payments?: Payment[];
+}
+export type SmsReminderStatus =
+  | "sending"
+  | "sent"
+  | "failed"
+  | "confirmed"
+  | "cancelled"
+  | "unclear"
+  | "no_reply"
+  | "no_reply_cancelled";
+/** Short labels for the calendar and the reminders page. */
+export const SMS_REMINDER_LABEL: Record<SmsReminderStatus, string> = {
+  sending: "SMS: wysyłanie",
+  sent: "SMS wysłany, czeka na odpowiedź",
+  failed: "SMS nie wysłany",
+  confirmed: "Potwierdził(a) SMS-em",
+  cancelled: "Odwołał(a) SMS-em",
+  unclear: "Niejasna odpowiedź SMS",
+  no_reply: "Brak odpowiedzi na SMS",
+  no_reply_cancelled: "Odwołana: brak odpowiedzi na SMS",
+};
+/** One character on the calendar block, so reception sees at a glance who confirmed. */
+export const SMS_REMINDER_MARK: Record<SmsReminderStatus, string> = {
+  sending: "✉",
+  sent: "✉",
+  failed: "✉!",
+  confirmed: "✓",
+  cancelled: "✕",
+  unclear: "?",
+  no_reply: "✉?",
+  no_reply_cancelled: "✕",
+};
+export interface SmsReminderSettings {
+  enabled: boolean;
+  hoursBefore: number;
+  windowStart: string;
+  windowEnd: string;
+  replyHours: number;
+  noReply: "keep" | "cancel";
+}
+export interface SmsRemindersOverview {
+  settings: SmsReminderSettings;
+  gateway: { sending: boolean; receiving: boolean };
+  lastWeek: Partial<Record<SmsReminderStatus, number>>;
+  attention: {
+    reminderId: number;
+    status: SmsReminderStatus;
+    reason: string | null;
+    phone: string;
+    sentAt: string | null;
+    appointmentId: number;
+    startsAt: string;
+    siteId: string;
+    patientName: string | null;
+  }[];
+  inbox: {
+    id: number;
+    phone: string;
+    body: string;
+    receivedAt: string;
+    outcome: "confirmed" | "cancelled" | "unclear" | "unmatched";
+    handled: boolean;
+    appointmentId: number | null;
+    startsAt: string | null;
+    siteId: string | null;
+    patientName: string | null;
+  }[];
+  preview: string;
 }
 export interface ScheduleBlock {
   id: number;
@@ -476,6 +546,10 @@ export const api = {
   setCommission: (staffId: number, rate: number) => request<{ ok: true; rate: number }>("PUT", `/api/commissions/${staffId}`, { rate }),
   addCash: (body: { siteId: string; kind: CashKind; amount: number; note?: string | null }) =>
     request<{ id: number }>("POST", "/api/cash", body),
+  smsReminders: () => request<SmsRemindersOverview>("GET", "/api/sms-reminders"),
+  saveSmsReminderSettings: (body: SmsReminderSettings) => request<SmsReminderSettings>("PUT", "/api/sms-reminders/settings", body),
+  smsReminderDone: (id: number) => request<{ ok: true }>("POST", `/api/sms-reminders/${id}/done`),
+  smsInboxDone: (id: number) => request<{ ok: true }>("POST", `/api/sms-inbox/${id}/done`),
   saveTreatment: (id: number, text: string | null) =>
     request<{ ok: true }>("PUT", `/api/appointments/${id}/treatment`, { text }),
 };
