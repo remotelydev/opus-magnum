@@ -45,3 +45,7 @@ apps/reception-api/versum-export/
 
 # local Horarium preview state on the Mac (own clone, password, logs)
 .preview/
+
+# Clinic server: secrets and Versum export files with patient data
+apps/horarium/deploy/.env
+apps/horarium/deploy/import/

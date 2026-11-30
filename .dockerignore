@@ -10,3 +10,4 @@ apps/reception-api/data
 apps/reception-api/versum-export
 **/.cloudflared
 .preview
+apps/horarium/deploy/import
