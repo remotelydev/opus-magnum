@@ -264,7 +264,7 @@ function SettingsCard({
         </fieldset>
         <div className="rounded-md bg-muted px-3 py-2 text-xs">
           <div className="mb-0.5 font-medium">Treść SMS-a</div>
-          {preview}
+          <div className="whitespace-pre-line">{preview}</div>
         </div>
         <p className="text-xs text-muted-foreground">
           Odpowiedź TAK potwierdza wizytę, NIE ją odwołuje (pacjent dostaje potwierdzenie SMS-em). Inne odpowiedzi trafiają tu, do recepcji. Gdy na jeden numer jest kilka wizyt, NIE nie odwołuje żadnej: recepcja dzwoni.

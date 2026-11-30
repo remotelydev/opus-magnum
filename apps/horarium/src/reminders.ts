@@ -44,9 +44,15 @@ const clockFmt = new Intl.DateTimeFormat("en-GB", { timeZone: CLINIC_TZ, hour: "
 
 const when = (startsAt: Date) => `${dayFmt.format(startsAt)} godz. ${timeFmt.format(startsAt)}`;
 
-// The wording is a first proposal, to be agreed with the clinic before switching reminders on.
-export function reminderText(startsAt: Date, siteName: string): string {
-  return `DentaPlus+: przypominamy o wizycie ${when(startsAt)}, ${siteName}. Prosimy o odpowiedź: TAK – potwierdzam, NIE – odwołuję.`;
+// The clinic's own wording, as Versum sent it. The "no answer means cancelling" line goes only with the
+// "cancel" policy, so the text never promises what Horarium will not do.
+export function reminderText(startsAt: Date, noReply: NoReplyPolicy = "cancel"): string {
+  return [
+    `Klinika DentaPlus+ przypomina o wizycie umówionej na dzień ${dayFmt.format(startsAt)}, o godzinie ${timeFmt.format(startsAt)}.`,
+    "Potwierdź odpisując TAK, odwołaj odpisując NIE.",
+    ...(noReply === "cancel" ? ["Brak potwierdzenia oznacza rezygnację z wizyty."] : []),
+    "Pozdrawiamy!",
+  ].join("\n\n");
 }
 export function confirmedText(startsAt: Date): string {
   return `DentaPlus+: dziękujemy, wizyta ${when(startsAt)} jest potwierdzona. Do zobaczenia!`;
@@ -173,7 +179,7 @@ export async function remindersTick(db: Db, send: SendSms, now = new Date()): Pr
       if (!claimed[0]) continue;
       const id = claimed[0].id;
       const outcome = phone
-        ? await send(phone, reminderText(visit.starts_at, visit.site_name))
+        ? await send(phone, reminderText(visit.starts_at, settings.noReply))
         : { sent: false, reason: "nieprawidłowy numer telefonu pacjenta" };
       if (outcome.sent) {
         result.sent++;
@@ -397,7 +403,7 @@ export function registerReminders(
         siteId: i.site_id ?? null,
         patientName: i.patient_name,
       })),
-      preview: reminderText(new Date(Date.now() + settings.hoursBefore * 3_600_000), "Turek"),
+      preview: reminderText(new Date(Date.now() + settings.hoursBefore * 3_600_000), settings.noReply),
     };
   });
 

@@ -20,11 +20,15 @@ test("parseReply: a clear TAK or NIE, with polite extras, and nothing it could m
   }
 });
 
-test("reminder text names the day, time and clinic in clinic time, and asks for TAK or NIE", () => {
+test("reminder text is the clinic's Versum wording, with the cancel line only under the cancel policy", () => {
   assert.equal(
-    reminderText(new Date("2026-12-02T08:00:00Z"), "Turek"),
-    "DentaPlus+: przypominamy o wizycie 02.12.2026 godz. 09:00, Turek. Prosimy o odpowiedź: TAK – potwierdzam, NIE – odwołuję.",
+    reminderText(new Date("2026-11-30T12:45:00Z")),
+    "Klinika DentaPlus+ przypomina o wizycie umówionej na dzień 30.11.2026, o godzinie 13:45.\n\n" +
+      "Potwierdź odpisując TAK, odwołaj odpisując NIE.\n\n" +
+      "Brak potwierdzenia oznacza rezygnację z wizyty.\n\n" +
+      "Pozdrawiamy!",
   );
+  assert.doesNotMatch(reminderText(new Date("2026-11-30T12:45:00Z"), "keep"), /Brak potwierdzenia/);
 });
 
 test("sending hours are clinic-local", () => {
@@ -110,7 +114,7 @@ describe("SMS reminders", { skip: TEST_DATABASE_URL ? false : "TEST_DATABASE_URL
     await visit(hours(1));
     await visit(hours(20), null);
     assert.equal((await remindersTick(db, send, NOW)).sent, 1);
-    assert.deepEqual(outbox, [{ to: "+48600100200", text: reminderText(hours(22), "Turek") }]);
+    assert.deepEqual(outbox, [{ to: "+48600100200", text: reminderText(hours(22), "keep") }]);
     assert.equal((await reminderOf(due)).status, "sent");
     assert.equal((await remindersTick(db, send, hours(0.1))).sent, 0, "the next pass does not send it again");
     assert.equal(outbox.length, 1);

@@ -11,10 +11,11 @@ CREATE TABLE IF NOT EXISTS sms_reminder_settings (
   window_end           time NOT NULL DEFAULT '20:00',
   -- Hours after sending with no answer before a reminder counts as "brak odpowiedzi".
   reply_hours          smallint NOT NULL DEFAULT 6 CHECK (reply_hours BETWEEN 1 AND 24),
+  -- Default cancel: the clinic's Versum reminders already said no answer means cancelling.
   -- keep: the visit stays, reception sees it on the "brak odpowiedzi" list to call.
   -- cancel: the visit is cancelled and the patient gets a text saying so (only during the sending
   -- hours and at least 2 hours before the visit; otherwise it falls back to keep).
-  no_reply             text NOT NULL DEFAULT 'keep' CHECK (no_reply IN ('keep', 'cancel')),
+  no_reply             text NOT NULL DEFAULT 'cancel' CHECK (no_reply IN ('keep', 'cancel')),
   updated_at           timestamptz NOT NULL DEFAULT now(),
   CHECK (window_end > window_start)
 );
