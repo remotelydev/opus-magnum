@@ -67,7 +67,7 @@ export function AccountsPage({ me }: { me: User }) {
       <div className="mx-auto max-w-5xl space-y-4">
         <h1 className="text-lg font-semibold">Konta</h1>
         <p className="text-xs text-muted-foreground">
-          Recepcja i lekarze zakładają konto sami na komputerze w klinice („Nie masz konta? Załóż je” na ekranie logowania). Konto działa po
+          Recepcja i lekarze zakładają konto sami („Nie masz konta? Załóż je” na ekranie logowania; spoza kliniki tylko gdy jest to włączone na serwerze). Konto działa po
           zatwierdzeniu. Lekarza i higienistkę połącz z ich kartą pracownika, żeby widzieli swoje wizyty i statystyki. Administratorów zakłada się na
           serwerze.
         </p>

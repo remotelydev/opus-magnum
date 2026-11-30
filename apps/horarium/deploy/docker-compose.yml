@@ -28,6 +28,8 @@ services:
       # Computers here may be remembered for 30 days (second factor once a month). Never the VPN.
       TRUSTED_NETWORKS: ${TRUSTED_NETWORKS:-}
       TRUSTED_EXCLUDE: ${TRUSTED_EXCLUDE:-}
+      # on: staff may ask for an account from anywhere (doctors' phones, the other clinic); an admin approves.
+      OPEN_SIGNUP: ${OPEN_SIGNUP:-}
       TG200_HOST: ${TG200_HOST:-}
       TG200_PORT: ${TG200_PORT:-}
       TG200_USERNAME: ${TG200_USERNAME:-}

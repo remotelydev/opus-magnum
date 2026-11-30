@@ -28,6 +28,9 @@ function accountRow(r: Record<string, unknown>) {
   };
 }
 
+/** Requests from outside the clinic are refused while this many wait for an admin. */
+const MAX_WAITING_FROM_OUTSIDE = 20;
+
 export function registerAccounts(
   app: FastifyInstance,
   db: Db,
@@ -35,7 +38,9 @@ export function registerAccounts(
 ) {
   const fromClinic = (ip: string) => !!deps.twoFactor && inTrustedNetwork(ip, deps.twoFactor.trustedNetworks, deps.twoFactor.trustedExclude);
 
-  app.get("/api/auth/register", { config: { access: "public" } }, async (req) => ({ allowed: fromClinic(req.ip) }));
+  const mayAsk = (ip: string) => fromClinic(ip) || (!!deps.twoFactor && !!deps.twoFactor.openSignup);
+
+  app.get("/api/auth/register", { config: { access: "public" } }, async (req) => ({ allowed: mayAsk(req.ip) }));
 
   app.post<{ Body: { name: string; login: string; password: string; role: (typeof REQUESTABLE_ROLES)[number] } }>(
     "/api/auth/register",
@@ -54,7 +59,14 @@ export function registerAccounts(
       },
     },
     async (req, reply) => {
-      if (!fromClinic(req.ip)) return reply.code(403).send({ error: "Konto można założyć tylko na komputerze w klinice." });
+      if (!mayAsk(req.ip)) return reply.code(403).send({ error: "Konto można założyć tylko na komputerze w klinice." });
+      if (!fromClinic(req.ip)) {
+        // Open to the internet: a full waiting list stops a flood of requests from many addresses.
+        const { rows } = await db.query<{ n: number }>("SELECT count(*)::int AS n FROM users WHERE requested_at IS NOT NULL AND approved_at IS NULL AND NOT active");
+        if (rows[0].n >= MAX_WAITING_FROM_OUTSIDE) {
+          return reply.code(429).send({ error: "Za dużo wniosków czeka na zatwierdzenie. Poproś administratora o zatwierdzenie i spróbuj później." });
+        }
+      }
       const key = `register|${req.ip}`;
       const wait = deps.limiter.retryAfter(req.ip, key);
       if (wait) return reply.code(429).header("retry-after", String(wait)).send({ error: "Za dużo prób. Spróbuj później." });

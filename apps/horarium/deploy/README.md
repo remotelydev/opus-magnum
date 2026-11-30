@@ -45,7 +45,7 @@ The name only resolves to the server's clinic address, so it works in the clinic
 
 Doctors on their phones and the other clinic open Horarium at a second name, e.g. `terminarz.dentaplus.pl`, through a Cloudflare Tunnel: the server connects out to Cloudflare, so nothing is opened on the router and the server is not reachable directly from the internet. `horarium.dentaplus.pl` stays clinic and VPN only, so clinic computers keep counting as clinic computers (it cannot go through Cloudflare too: everyone would then arrive from Cloudflare).
 
-From outside, every login needs the password and the 6-digit code (sessions last 12 hours), sign-ups are not offered and accounts are still approved by an admin. Pairing a registration iPad (`/rejestracja`) is refused from outside, because it asks only for a password, and so are the reception bot's `/api/public/staff` and `/api/public/opening-hours`.
+From outside, every login needs the password and the 6-digit code (sessions last 12 hours) and a computer is never remembered. With `OPEN_SIGNUP=on` in `deploy/.env` (`tunnel.sh` asks) "Nie masz konta? Załóż je" shows from outside too: the person asks for their own account and it stays off until an admin approves it on "Konta". While 20 requests wait, new ones from outside are refused. Pairing a registration iPad (`/rejestracja`) is refused from outside, because it asks only for a password, and so are the reception bot's `/api/public/staff` and `/api/public/opening-hours`.
 
 1. HTTPS is on (section above).
 2. Cloudflare → Zero Trust → Networks → Tunnels → Create a tunnel → Cloudflared, name it `horarium`. Copy the token from the install command shown (the long text starting with `eyJ`); do not run that command.
@@ -60,7 +60,7 @@ bash ~/opus-magnum/apps/horarium/deploy/tunnel.sh
 
 Turn it off with `tunnel.sh stop`.
 
-**The other clinic as a clinic network.** With a fixed public IP there, add it to `TRUSTED_NETWORKS` in `deploy/.env` (e.g. `TRUSTED_NETWORKS=192.168.1.0/24,198.51.100.20`) and run `install.sh --no-pull`. Its computers can then ask for an account and be remembered for 30 days when they use the public name. Never add this clinic's own public IP (83.242.126.226): VPN clients reach the internet through it.
+**The other clinic as a clinic network** (optional; not needed for sign-ups with `OPEN_SIGNUP=on`). With a fixed public IP there, add it to `TRUSTED_NETWORKS` in `deploy/.env` (e.g. `TRUSTED_NETWORKS=192.168.1.0/24,198.51.100.20`) and run `install.sh --no-pull`. Its computers can then ask for an account and be remembered for 30 days when they use the public name. Never add this clinic's own public IP (83.242.126.226): VPN clients reach the internet through it.
 
 ## Import from Versum
 
