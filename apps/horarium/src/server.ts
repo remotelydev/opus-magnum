@@ -14,6 +14,7 @@ export function createServer(db: Db, env: NodeJS.ProcessEnv, webDist: string): F
     sendSms: tg200 ? createTg200Sender(tg200) : undefined,
     publicOrigins: (env.PUBLIC_ORIGINS ?? "").split(",").map((o) => o.trim()).filter(Boolean),
     twoFactor,
+    trustProxy: env.TRUST_PROXY?.trim() || undefined,
   });
   if (!twoFactor.key) app.log.error("HORARIUM_TOTP_KEY missing or not 64 hex characters: nobody can finish logging in");
   app.log.info({ trustedNetworks: twoFactor.trustedNetworks, trustedExclude: twoFactor.trustedExclude }, "two-factor");

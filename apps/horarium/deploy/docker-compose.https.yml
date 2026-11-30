@@ -1,0 +1,36 @@
+# HTTPS for Horarium: added by install.sh when deploy/.env has HORARIUM_DOMAIN and CLOUDFLARE_API_TOKEN.
+# Set them with deploy/https.sh.
+services:
+  app:
+    environment:
+      # Only Caddy may tell the app which computer a request came from (trusted clinic computers, sign-ups).
+      TRUST_PROXY: 172.30.90.10
+    networks:
+      default: {}
+      proxy: {}
+  caddy:
+    build: ./caddy
+    restart: always
+    environment:
+      HORARIUM_DOMAIN: ${HORARIUM_DOMAIN:?HORARIUM_DOMAIN missing in deploy/.env}
+      CLOUDFLARE_API_TOKEN: ${CLOUDFLARE_API_TOKEN:?CLOUDFLARE_API_TOKEN missing in deploy/.env}
+    volumes:
+      - ./caddy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    ports:
+      - "80:80"
+      - "443:443"
+    networks:
+      proxy:
+        ipv4_address: 172.30.90.10
+    depends_on:
+      - app
+networks:
+  proxy:
+    ipam:
+      config:
+        - subnet: 172.30.90.0/24
+volumes:
+  caddy_data:
+  caddy_config:
