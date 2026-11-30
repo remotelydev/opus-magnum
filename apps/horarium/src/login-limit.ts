@@ -20,7 +20,8 @@ export interface LoginLimiter {
 
 export function createLoginLimiter(options: LoginLimiterOptions = {}): LoginLimiter {
   const maxPerLogin = options.maxPerLogin ?? 5;
-  const maxPerAddress = options.maxPerAddress ?? 20;
+  // Generous: everyone in one clinic arrives from the clinic's single internet address.
+  const maxPerAddress = options.maxPerAddress ?? 50;
   const windowMs = options.windowMs ?? 15 * 60_000;
   const now = options.now ?? Date.now;
   const failures = new Map<string, number[]>();

@@ -16,7 +16,7 @@ opus-magnum/apps/horarium/deploy/install.sh
 
 The first run creates `deploy/.env` with a random database password and a backup password. Keep a copy of `RESTIC_PASSWORD` off the server. Running `install.sh` again moves to the newest `main`, rebuilds and restarts; the database stays in the `horarium_db` volume. The app listens on port 8790 of the server: reception opens `http://<server address>:8790`.
 
-`install.sh` also adds `HORARIUM_TOTP_KEY` (encrypts the authenticator-app secrets), `TRUSTED_NETWORKS=192.168.1.0/24` and `TRUSTED_EXCLUDE=192.168.1.1` (the router, through which VPN clients may arrive) to `deploy/.env` when they are missing. Keep a copy of the key next to `RESTIC_PASSWORD`: it is not in the database backups, and without it everyone has to set up the app again.
+`install.sh` also adds `HORARIUM_TOTP_KEY` (encrypts the authenticator-app secrets) to `deploy/.env` when it is missing. Keep a copy of the key next to `RESTIC_PASSWORD`: it is not in the database backups, and without it everyone has to set up the app again.
 
 ## First admin and logins
 
@@ -34,33 +34,35 @@ docker compose exec app ./node_modules/.bin/tsx scripts/reset-2fa.ts anna@exampl
 
 ## HTTPS at horarium.dentaplus.pl
 
-The name only resolves to the server's clinic address, so it works in the clinic and over the VPN, never from the internet.
+First the name points at the server's clinic address (clinic and VPN only); the next section moves it to the Cloudflare Tunnel.
 
 1. Cloudflare → dentaplus.pl → DNS: `A horarium 192.168.1.185`, proxy off (grey cloud). Add `CAA horarium 0 issue "letsencrypt.org"` too: the apex CAA allows only Netlify's Let's Encrypt account.
 2. Cloudflare → My Profile → API Tokens → Create token → "Edit zone DNS", zone `dentaplus.pl` only.
 3. On the server: `bash ~/opus-magnum/apps/horarium/deploy/https.sh`. It asks for the token without showing it, keeps it only in `deploy/.env` and restarts with Caddy (`docker-compose.https.yml`), which gets the certificate through Cloudflare DNS. Nothing is opened on the router.
-4. Caddy passes the real computer's address on (`TRUST_PROXY`), so trusted clinic computers and sign-ups keep working. Once everyone uses the new address, `HORARIUM_BIND=127.0.0.1` in `deploy/.env` and `install.sh --no-pull` close the old plain-HTTP port 8790.
+4. Caddy passes the real computer's address on (`TRUST_PROXY`) for the login lockouts. Keep the plain-HTTP port 8790 open for the registration iPads and as the fallback when the internet is down (next section).
 
-## Access from outside the clinic (Cloudflare Tunnel)
+## One address for everyone: horarium.dentaplus.pl through a Cloudflare Tunnel
 
-Doctors on their phones and the other clinic open Horarium at a second name, e.g. `terminarz.dentaplus.pl`, through a Cloudflare Tunnel: the server connects out to Cloudflare, so nothing is opened on the router and the server is not reachable directly from the internet. `horarium.dentaplus.pl` stays clinic and VPN only, so clinic computers keep counting as clinic computers (it cannot go through Cloudflare too: everyone would then arrive from Cloudflare).
+Both clinics and the doctors' phones open https://horarium.dentaplus.pl, which goes through a Cloudflare Tunnel: the server connects out to Cloudflare, so nothing is opened on the router and the server is not reachable directly from the internet. Cloudflare serves the certificate.
 
-From outside, every login needs the password and the 6-digit code (sessions last 12 hours) and a computer is never remembered. With `OPEN_SIGNUP=on` in `deploy/.env` (`tunnel.sh` asks) "Nie masz konta? Załóż je" shows from outside too: the person asks for their own account and it stays off until an admin approves it on "Konta". While 20 requests wait, new ones from outside are refused. Pairing a registration iPad (`/rejestracja`) is refused from outside, because it asks only for a password, and so are the reception bot's `/api/public/staff` and `/api/public/opening-hours`.
+Everyone logs in the same way everywhere: password and the 6-digit code from the app, a session lasts 12 hours, no computer is remembered. Staff ask for their own account from anywhere ("Nie masz konta? Załóż je"); it stays off until an admin approves it on "Konta". While 20 requests wait, new ones are refused. Through the tunnel, pairing a registration iPad (`/rejestracja`, password only) and the reception bot's `/api/public/staff` and `/api/public/opening-hours` are refused: those use the server's clinic address, e.g. `http://192.168.1.185:8790/rejestracja` (keep port 8790 open, i.e. no `HORARIUM_BIND=127.0.0.1`).
+
+The clinic now reaches Horarium through its internet line. If the line is down, open `http://192.168.1.185:8790` in the clinic.
 
 1. HTTPS is on (section above).
 2. Cloudflare → Zero Trust → Networks → Tunnels → Create a tunnel → Cloudflared, name it `horarium`. Copy the token from the install command shown (the long text starting with `eyJ`); do not run that command.
-3. In the tunnel: Public hostname → `terminarz` . `dentaplus.pl`, service `HTTP`, URL `caddy:8080`. Cloudflare adds the DNS record itself.
-4. On the server (restarts Caddy, a few seconds without HTTPS; reception's plain-HTTP port 8790 is not touched):
+3. On the server (restarts Caddy, a few seconds without HTTPS):
 
 ```bash
 bash ~/opus-magnum/apps/horarium/deploy/tunnel.sh
 ```
 
-5. Recommended: Cloudflare → dentaplus.pl → Security → WAF → Custom rules → block when Hostname equals `terminarz.dentaplus.pl` and Country does not equal Poland (a doctor abroad then has no access until the rule is paused).
+4. Cloudflare → dentaplus.pl → SSL/TLS → Edge Certificates: the Universal certificate covering `*.dentaplus.pl` must be Active.
+5. Cloudflare → dentaplus.pl → DNS: delete `A horarium 192.168.1.185` (keep the CAA record: the server's own certificate still renews through it).
+6. In the tunnel: Public hostname → `horarium` . `dentaplus.pl`, service `HTTP`, URL `caddy:8080`. Cloudflare adds the DNS record itself.
+7. Recommended: Security → WAF → Custom rules → block when Hostname equals `horarium.dentaplus.pl` and Country does not equal Poland (a doctor abroad then has no access until the rule is paused).
 
-Turn it off with `tunnel.sh stop`.
-
-**The other clinic as a clinic network** (optional; not needed for sign-ups with `OPEN_SIGNUP=on`). With a fixed public IP there, add it to `TRUSTED_NETWORKS` in `deploy/.env` (e.g. `TRUSTED_NETWORKS=192.168.1.0/24,198.51.100.20`) and run `install.sh --no-pull`. Its computers can then ask for an account and be remembered for 30 days when they use the public name. Never add this clinic's own public IP (83.242.126.226): VPN clients reach the internet through it.
+Back to clinic-only: delete the public hostname, add `A horarium 192.168.1.185` (grey cloud) again, then `tunnel.sh stop`.
 
 ## Import from Versum
 

@@ -1,6 +1,7 @@
 # Used instead of Caddyfile when the Cloudflare Tunnel is on (docker-compose.tunnel.yml, deploy/tunnel.sh).
-# Doctors' phones and the other clinic reach Horarium from the internet through the tunnel; nothing is
-# opened on the router. The clinic-only name keeps working exactly as before (imported at the end).
+# Everyone (both clinics, doctors' phones) opens https://horarium.dentaplus.pl through the tunnel; nothing
+# is opened on the router. The imported Caddyfile keeps the server's own HTTPS for the same name, used
+# only when the name is pointed at the server directly (e.g. while the internet is down).
 {
 	# Only the tunnel container may say who the visitor is. Cloudflare sets Cf-Connecting-IP itself,
 	# so a visitor cannot pretend to be a clinic computer.
@@ -22,9 +23,8 @@
 	encode gzip
 	header Strict-Transport-Security "max-age=31536000"
 	reverse_proxy app:8790 {
-		# The app sees the visitor's real internet address: login lockouts per person, not one shared
-		# address for everybody outside, and an address in TRUSTED_NETWORKS (e.g. the other clinic's
-		# fixed IP) counts as a clinic computer.
+		# The app sees the visitor's real internet address, so login lockouts are per visitor, not one
+		# shared address for everybody.
 		header_up X-Forwarded-For {client_ip}
 	}
 }

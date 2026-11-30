@@ -232,6 +232,9 @@ export function buildApp(db: Db, opts: AppOptions = {}): FastifyInstance {
     ...(opts.trustProxy ? { trustProxy: opts.trustProxy } : {}),
   });
   const limiter = opts.loginLimiter ?? createLoginLimiter();
+  // Sign-ups count apart from logins: a clinic shares one internet address, and a morning of
+  // colleagues asking for accounts must not lock everyone there out of logging in.
+  const signupLimiter = opts.loginLimiter ?? createLoginLimiter({ maxPerLogin: 10 });
   const twoFactor = opts.twoFactor === false ? null : (opts.twoFactor ?? { key: null, trustedNetworks: [], trustedExclude: [] });
 
   // The reception UI is a static build served by this same process: one service to run and watch.
@@ -368,7 +371,7 @@ export function buildApp(db: Db, opts: AppOptions = {}): FastifyInstance {
   registerHiddenReports(app, db, { hidden: featureGuard(HIDDEN_REPORTS) });
   registerReminders(app, db, { desk: guard(WRITE_ROLES), admin: guard(ADMIN) }, opts.smsGateway ?? (() => ({ sending: Boolean(opts.sendSms), receiving: false })));
   if (twoFactor) registerTwoFactor(app, db, { limiter, config: twoFactor, admin: guard(ADMIN) });
-  registerAccounts(app, db, { admin: guard(ADMIN), limiter, twoFactor });
+  registerAccounts(app, db, { admin: guard(ADMIN), limiter: signupLimiter, twoFactor });
 
   // --- patients ---------------------------------------------------------------------------
   app.get<{ Querystring: { q?: string; limit?: number } }>(

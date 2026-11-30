@@ -26,8 +26,6 @@ fi
 # Settings added after the first install: appended once, existing values are never changed.
 add_setting() { grep -q "^$1=" .env || { echo "$1=$2" >> .env; echo "Added $1 to deploy/.env"; }; }
 add_setting HORARIUM_TOTP_KEY "$(openssl rand -hex 32)"
-add_setting TRUSTED_NETWORKS "192.168.1.0/24"
-add_setting TRUSTED_EXCLUDE "192.168.1.1"
 mkdir -p import
 set -a; source .env; set +a
 
