@@ -49,7 +49,7 @@ describe("Versum extras import", { skip: TEST_DATABASE_URL ? false : "TEST_DATAB
   let token: string;
   before(async () => {
     db = await freshDb();
-    app = buildApp(db, {});
+    app = buildApp(db, { twoFactor: false });
     await createUser(db, { login: "recepcja", name: "Recepcja", role: "reception", password: "correct-horse-battery" });
     token = (await app.inject({ method: "POST", url: "/api/auth/login", payload: { login: "recepcja", password: "correct-horse-battery" } })).json().token;
     await importVersumPatients(db, [{ id: "2001", fields: { firstname: "Ewa", lastname: "Próbna" } }]);

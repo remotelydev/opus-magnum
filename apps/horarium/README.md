@@ -36,6 +36,12 @@ Create the first admin login (password from the environment, at least 10 charact
 CLINIC_PASSWORD='change-me-please' pnpm --filter horarium user:create admin admin "Administrator"
 ```
 
+Use the person's e-mail as the login (any address they already have; Horarium sends no mail). Every login needs a second factor: at the first login the person scans a QR code with an authenticator app (Google or Microsoft Authenticator) and gets ten one-time backup codes; later logins ask for the 6-digit code. A computer in the clinic network (`TRUSTED_NETWORKS`, never the VPN) can be remembered for 30 days, so reception types a code once a month. The secrets are encrypted with `HORARIUM_TOTP_KEY` (64 hex characters, `openssl rand -hex 32`); without it nobody gets past the password. An admin resets someone else's second factor with `POST /api/users/:id/2fa/reset`; their own, or with no other admin, on the server:
+
+```bash
+pnpm --filter horarium user:reset-2fa anna@example.com
+```
+
 Roles: `admin`, `reception`, `doctor` (tie the login to the person's staff card so their statistics show and they can close their own visits), `hygienist` (calendar, patient cards, treatment description, closing their own visits; no statistics). A login can also get features of its own: `--features=hidden_reports` shows the reports the clinic does not use yet: client origins (with the origin editable on the patient card) and commissions (with a rate per person). Tips and stock are left out for now.
 
 ```bash
@@ -127,6 +133,8 @@ Without `TEST_DATABASE_URL` the API tests are skipped. CI runs them against a Po
 | Method | Path | Who |
 |---|---|---|
 | POST | `/api/auth/login`, `/api/auth/logout` | anyone |
+| POST | `/api/auth/2fa/setup`, `/api/auth/2fa/enable`, `/api/auth/2fa/verify` (second factor after the password) | 10-minute session from the password |
+| POST | `/api/users/:id/2fa/reset` (someone else's) | admin |
 | GET | `/api/me`, `/api/sites`, `/api/staff`, `/api/services` | any login |
 | POST / PATCH | `/api/staff`, `/api/staff/:id` (name, title, phone, e-mail, sites, active, column order) | admin |
 | POST | `/api/services` | admin |

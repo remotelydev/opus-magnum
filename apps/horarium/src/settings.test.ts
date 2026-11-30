@@ -62,7 +62,7 @@ describe("settings API", { skip: TEST_DATABASE_URL ? false : "TEST_DATABASE_URL 
 
   before(async () => {
     db = await freshDb();
-    app = buildApp(db, { publicOrigins: ["https://dentaplus.pl"] });
+    app = buildApp(db, { publicOrigins: ["https://dentaplus.pl"], twoFactor: false });
     await createUser(db, { login: "admin", name: "Admin", role: "admin", password: PASSWORD });
     await createUser(db, { login: "recepcja", name: "Recepcja", role: "reception", password: PASSWORD });
     await createUser(db, { login: "lekarz", name: "Lekarz", role: "doctor", password: PASSWORD });

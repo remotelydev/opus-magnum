@@ -29,7 +29,7 @@ describe("horarium API", { skip: TEST_DATABASE_URL ? false : "TEST_DATABASE_URL 
 
   before(async () => {
     db = await freshDb();
-    app = buildApp(db, { publicOrigins: ["https://dentaplus.pl"] });
+    app = buildApp(db, { publicOrigins: ["https://dentaplus.pl"], twoFactor: false });
     await createUser(db, { login: "admin", name: "Admin", role: "admin", password: PASSWORD });
     await createUser(db, { login: "recepcja.turek", name: "Recepcja", role: "reception", password: PASSWORD });
     await createUser(db, { login: "dr.kowalska", name: "Dr Kowalska", role: "doctor", password: PASSWORD });
@@ -351,6 +351,7 @@ describe("horarium API", { skip: TEST_DATABASE_URL ? false : "TEST_DATABASE_URL 
   test("a confirmed move texts the patient through the gateway when asked", async () => {
     const texts: { to: string; text: string }[] = [];
     const texting = buildApp(db, {
+      twoFactor: false,
       sendSms: async (to, text) => {
         texts.push({ to, text });
         return { sent: true };
@@ -376,7 +377,7 @@ describe("horarium API", { skip: TEST_DATABASE_URL ? false : "TEST_DATABASE_URL 
   });
 
   test("failed logins are limited and logged", async () => {
-    const limited = buildApp(db, { loginLimiter: createLoginLimiter({ maxPerLogin: 2 }) });
+    const limited = buildApp(db, { loginLimiter: createLoginLimiter({ maxPerLogin: 2 }), twoFactor: false });
     const attempt = (password: string) =>
       limited.inject({ method: "POST", url: "/api/auth/login", payload: { login: "admin", password } });
     assert.equal((await attempt("wrong-1")).statusCode, 401);

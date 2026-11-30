@@ -16,10 +16,20 @@ opus-magnum/apps/horarium/deploy/install.sh
 
 The first run creates `deploy/.env` with a random database password and a backup password. Keep a copy of `RESTIC_PASSWORD` off the server. Running `install.sh` again moves to the newest `main`, rebuilds and restarts; the database stays in the `horarium_db` volume. The app listens on port 8790 of the server: reception opens `http://<server address>:8790`.
 
+`install.sh` also adds `HORARIUM_TOTP_KEY` (encrypts the authenticator-app secrets), `TRUSTED_NETWORKS=192.168.1.0/24` and `TRUSTED_EXCLUDE=192.168.1.1` (the router, through which VPN clients may arrive) to `deploy/.env` when they are missing. Keep a copy of the key next to `RESTIC_PASSWORD`: it is not in the database backups, and without it everyone has to set up the app again.
+
 ## First admin and logins
 
+The login is the person's e-mail. The second factor is set up at the first login in the browser.
+
 ```bash
-cd opus-magnum/apps/horarium/deploy && docker compose exec -e CLINIC_PASSWORD='at-least-10-chars' app ./node_modules/.bin/tsx scripts/create-user.ts admin admin "Administrator"
+cd opus-magnum/apps/horarium/deploy && docker compose exec -e CLINIC_PASSWORD='at-least-10-chars' app ./node_modules/.bin/tsx scripts/create-user.ts anna@example.com admin "Anna Kowalska"
+```
+
+Lost phone and no backup codes: another admin resets it in the app, or on the server:
+
+```bash
+docker compose exec app ./node_modules/.bin/tsx scripts/reset-2fa.ts anna@example.com
 ```
 
 ## Import from Versum
