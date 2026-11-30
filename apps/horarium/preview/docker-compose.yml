@@ -33,6 +33,9 @@ services:
       TG200_SPAN: ${TG200_SPAN:-}
       TG200_ONLY_TO: ${TG200_ONLY_TO:-}
       SMS_REQUIRE_ALLOWLIST: "1"
+      # No visit reminders and no listening for patients' answers here: the clinic server does that, and
+      # real patients' texts must not land in this demo database.
+      SMS_REMINDERS: "off"
     ports:
       - "127.0.0.1:8791:8790"
     depends_on:
