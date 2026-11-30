@@ -41,6 +41,27 @@ The name only resolves to the server's clinic address, so it works in the clinic
 3. On the server: `bash ~/opus-magnum/apps/horarium/deploy/https.sh`. It asks for the token without showing it, keeps it only in `deploy/.env` and restarts with Caddy (`docker-compose.https.yml`), which gets the certificate through Cloudflare DNS. Nothing is opened on the router.
 4. Caddy passes the real computer's address on (`TRUST_PROXY`), so trusted clinic computers and sign-ups keep working. Once everyone uses the new address, `HORARIUM_BIND=127.0.0.1` in `deploy/.env` and `install.sh --no-pull` close the old plain-HTTP port 8790.
 
+## Access from outside the clinic (Cloudflare Tunnel)
+
+Doctors on their phones and the other clinic open Horarium at a second name, e.g. `terminarz.dentaplus.pl`, through a Cloudflare Tunnel: the server connects out to Cloudflare, so nothing is opened on the router and the server is not reachable directly from the internet. `horarium.dentaplus.pl` stays clinic and VPN only, so clinic computers keep counting as clinic computers (it cannot go through Cloudflare too: everyone would then arrive from Cloudflare).
+
+From outside, every login needs the password and the 6-digit code (sessions last 12 hours), sign-ups are not offered and accounts are still approved by an admin. Pairing a registration iPad (`/rejestracja`) is refused from outside, because it asks only for a password, and so are the reception bot's `/api/public/staff` and `/api/public/opening-hours`.
+
+1. HTTPS is on (section above).
+2. Cloudflare → Zero Trust → Networks → Tunnels → Create a tunnel → Cloudflared, name it `horarium`. Copy the token from the install command shown (the long text starting with `eyJ`); do not run that command.
+3. In the tunnel: Public hostname → `terminarz` . `dentaplus.pl`, service `HTTP`, URL `caddy:8080`. Cloudflare adds the DNS record itself.
+4. On the server (restarts Caddy, a few seconds without HTTPS; reception's plain-HTTP port 8790 is not touched):
+
+```bash
+bash ~/opus-magnum/apps/horarium/deploy/tunnel.sh
+```
+
+5. Recommended: Cloudflare → dentaplus.pl → Security → WAF → Custom rules → block when Hostname equals `terminarz.dentaplus.pl` and Country does not equal Poland (a doctor abroad then has no access until the rule is paused).
+
+Turn it off with `tunnel.sh stop`.
+
+**The other clinic as a clinic network.** With a fixed public IP there, add it to `TRUSTED_NETWORKS` in `deploy/.env` (e.g. `TRUSTED_NETWORKS=192.168.1.0/24,198.51.100.20`) and run `install.sh --no-pull`. Its computers can then ask for an account and be remembered for 30 days when they use the public name. Never add this clinic's own public IP (83.242.126.226): VPN clients reach the internet through it.
+
 ## Import from Versum
 
 First the price list from dentaplus.pl (99 services with a first-guess length each; adds only what is missing, never overwrites edits made on "Usługi"):
