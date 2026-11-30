@@ -206,7 +206,8 @@ export function createTg200Listener(
       for (const b of blocks) {
         if (!up && b.Response) {
           if (b.Response !== "Success") {
-            log.warn({}, "sms gateway refused the login for incoming texts");
+            // The gateway's own words ("Authentication failed", "Permission denied"...) say what to fix in its panel.
+            log.warn({ response: b.Response, message: b.Message ?? null }, "sms gateway refused the login for incoming texts");
             s.destroy();
             return;
           }
