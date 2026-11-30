@@ -1,7 +1,21 @@
 import { policedFastify, tagGuard } from "./route-policy.js";
 import fastifyStatic from "@fastify/static";
 import { type FastifyInstance, type FastifyReply, type FastifyRequest } from "fastify";
-import { awaitingApproval, checkCredentials, HIDDEN_REPORTS, logout, openSession, ROLES, SESSION_MAX_AGE_SECONDS, userForToken, type Role, type User } from "./auth.js";
+import {
+  awaitingApproval,
+  changePassword,
+  checkCredentials,
+  HIDDEN_REPORTS,
+  logout,
+  MIN_PASSWORD_LENGTH,
+  openSession,
+  passwordMatches,
+  ROLES,
+  SESSION_MAX_AGE_SECONDS,
+  userForToken,
+  type Role,
+  type User,
+} from "./auth.js";
 import { audit, type Db } from "./db.js";
 import { registerHiddenReports } from "./hidden-reports.js";
 import { registerIntake } from "./intake.js";
@@ -42,9 +56,15 @@ function bearer(req: FastifyRequest): string | null {
   return cookie ? decodeURIComponent(cookie[1]) : null;
 }
 
-function guard(roles: Role[]) {
+/** Answered by every staff route while the login still has a password someone else chose. */
+export const PASSWORD_CHANGE_REQUIRED = "password_change_required";
+
+function guard(roles: Role[], opts: { beforePasswordChange?: boolean } = {}) {
   return tagGuard("staff", async (req: FastifyRequest, reply: FastifyReply) => {
     if (!req.user) return reply.code(401).send({ error: "Zaloguj się." });
+    if (req.user.mustChangePassword && !opts.beforePasswordChange) {
+      return reply.code(403).send({ error: "Najpierw ustaw własne hasło.", code: PASSWORD_CHANGE_REQUIRED });
+    }
     if (!roles.includes(req.user.role)) return reply.code(403).send({ error: "Brak uprawnień." });
   });
 }
@@ -53,6 +73,9 @@ function guard(roles: Role[]) {
 function featureGuard(feature: string) {
   return tagGuard("staff", async (req: FastifyRequest, reply: FastifyReply) => {
     if (!req.user) return reply.code(401).send({ error: "Zaloguj się." });
+    if (req.user.mustChangePassword) {
+      return reply.code(403).send({ error: "Najpierw ustaw własne hasło.", code: PASSWORD_CHANGE_REQUIRED });
+    }
     if (!req.user.features.includes(feature)) return reply.code(403).send({ error: "Brak uprawnień." });
   });
 }
@@ -289,7 +312,51 @@ export function buildApp(db: Db, opts: AppOptions = {}): FastifyInstance {
     return { ok: true };
   });
 
-  app.get("/api/me", { config: { access: "staff" }, preHandler: guard(ALL) }, async (req) => req.user);
+  app.get("/api/me", { config: { access: "staff" }, preHandler: guard(ALL, { beforePasswordChange: true }) }, async (req) => req.user);
+
+  // The person's own new password. Required right after the first login for logins made on the server
+  // (temporary password); works any time after that too.
+  app.post<{ Body: { currentPassword: string; newPassword: string } }>(
+    "/api/auth/password",
+    {
+      config: { access: "staff", audited: true },
+      preHandler: guard(ALL, { beforePasswordChange: true }),
+      schema: {
+        body: {
+          type: "object",
+          required: ["currentPassword", "newPassword"],
+          properties: {
+            currentPassword: { type: "string", minLength: 1, maxLength: 200 },
+            newPassword: { type: "string", minLength: 1, maxLength: 200 },
+          },
+        },
+      },
+    },
+    async (req, reply) => {
+      const user = req.user!;
+      const key = `password|${user.login}`;
+      const wait = limiter.retryAfter(req.ip, key);
+      if (wait) {
+        reply.header("retry-after", String(wait));
+        return reply.code(429).send({ error: `Za dużo nieudanych prób. Spróbuj za ${Math.ceil(wait / 60)} min.` });
+      }
+      if (!(await passwordMatches(db, user.id, req.body.currentPassword))) {
+        limiter.fail(req.ip, key);
+        await audit(db, user.id, "user.password_change_failed", "user", user.id, { ip: req.ip });
+        return reply.code(400).send({ error: "Obecne hasło się nie zgadza." });
+      }
+      limiter.succeed(req.ip, key);
+      if (req.body.newPassword.length < MIN_PASSWORD_LENGTH) {
+        return reply.code(400).send({ error: `Nowe hasło musi mieć co najmniej ${MIN_PASSWORD_LENGTH} znaków.` });
+      }
+      if (req.body.newPassword === req.body.currentPassword) {
+        return reply.code(400).send({ error: "Nowe hasło musi być inne niż obecne." });
+      }
+      await changePassword(db, user.id, req.body.newPassword, bearer(req)!);
+      await audit(db, user.id, "user.password_changed", "user", user.id, { ip: req.ip, required: user.mustChangePassword });
+      return { user: { ...user, mustChangePassword: false } };
+    },
+  );
 
   // --- reference data ---------------------------------------------------------------------
   app.get("/api/sites", { config: { access: "staff" }, preHandler: guard(ALL) }, async () => (await db.query("SELECT * FROM sites ORDER BY name")).rows);

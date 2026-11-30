@@ -20,7 +20,7 @@ The first run creates `deploy/.env` with a random database password and a backup
 
 ## First admin and logins
 
-The login is the person's e-mail. The second factor is set up at the first login in the browser.
+The login is the person's e-mail. The password is a temporary one: at the first login, after setting up the second factor in the browser, the person chooses their own password, and nothing else opens until they do (`--keep-password` skips that).
 
 ```bash
 cd opus-magnum/apps/horarium/deploy && docker compose exec -e CLINIC_PASSWORD='at-least-10-chars' app ./node_modules/.bin/tsx scripts/create-user.ts anna@example.com admin "Anna Kowalska"

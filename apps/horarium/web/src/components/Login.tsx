@@ -246,6 +246,70 @@ function BackupCodes({ codes, onDone }: { codes: string[]; onDone: () => void })
   );
 }
 
+/**
+ * The person's own password, right after the first login of an account made on the server with a
+ * temporary one. Nothing else in Horarium opens until this is done.
+ */
+export function ChangePassword({ user, onChanged, onLogout }: { user: User; onChanged: (user: User) => void; onLogout: () => void }) {
+  const [current, setCurrent] = useState("");
+  const [password, setPassword] = useState("");
+  const [repeat, setRepeat] = useState("");
+  const { error, busy, submit, setError } = useSubmit(async () => {
+    const res = await api.changePassword(current, password);
+    onChanged(res.user);
+  }, onLogout);
+  const tooShort = password.length > 0 && password.length < 10;
+  const mismatch = repeat.length > 0 && repeat !== password;
+  const same = password.length > 0 && password === current;
+  return (
+    <Card
+      wide
+      onSubmit={(e) => {
+        e.preventDefault();
+        if (password !== repeat) return setError("Hasła się różnią.");
+        void submit();
+      }}
+    >
+      <div className="space-y-1 text-sm">
+        <p className="font-medium">Ustaw własne hasło</p>
+        <p className="text-muted-foreground">
+          {user.name}, to konto ma hasło tymczasowe. Zanim zaczniesz pracę, wpisz je jeszcze raz i wybierz nowe, znane tylko Tobie.
+        </p>
+      </div>
+      <input type="text" autoComplete="username" value={user.login} readOnly hidden />
+      <div className="space-y-1">
+        <Label htmlFor="current-password">Hasło tymczasowe</Label>
+        <Input
+          id="current-password"
+          type="password"
+          autoComplete="current-password"
+          value={current}
+          onChange={(e) => setCurrent(e.target.value)}
+          autoFocus
+        />
+      </div>
+      <div className="space-y-1">
+        <Label htmlFor="new-password">Nowe hasło (co najmniej 10 znaków)</Label>
+        <Input id="new-password" type="password" autoComplete="new-password" value={password} onChange={(e) => setPassword(e.target.value)} />
+        {tooShort && <p className="text-xs text-destructive">Za krótkie.</p>}
+        {same && <p className="text-xs text-destructive">Nowe hasło musi być inne niż tymczasowe.</p>}
+      </div>
+      <div className="space-y-1">
+        <Label htmlFor="repeat-password">Powtórz nowe hasło</Label>
+        <Input id="repeat-password" type="password" autoComplete="new-password" value={repeat} onChange={(e) => setRepeat(e.target.value)} />
+        {mismatch && <p className="text-xs text-destructive">Hasła się różnią.</p>}
+      </div>
+      <ErrorLine error={error} />
+      <Button type="submit" className="w-full" disabled={busy || !current || password.length < 10 || password !== repeat || same}>
+        {busy ? "Zapisuję…" : "Zapisz hasło i przejdź dalej"}
+      </Button>
+      <Button variant="ghost" className="w-full" onClick={onLogout}>
+        Wyloguj
+      </Button>
+    </Card>
+  );
+}
+
 const ROLE_CHOICES: Array<{ id: RequestableRole; label: string }> = [
   { id: "reception", label: "Recepcja" },
   { id: "doctor", label: "Lekarz" },

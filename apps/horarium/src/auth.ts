@@ -18,6 +18,8 @@ export interface User {
   staffId: number | null;
   /** Features switched on for this login only, e.g. "hidden_reports". */
   features: string[];
+  /** Made with a password someone else chose: the person sets their own before doing anything else. */
+  mustChangePassword: boolean;
 }
 
 /** Reports the clinic does not use yet (tips, client origins, commissions, stock): one login sees them. */
@@ -51,19 +53,38 @@ function toUser(row: Record<string, unknown>): User {
     role: row.role as Role,
     staffId: (row.staff_id as number | null) ?? null,
     features: (row.features as string[] | undefined) ?? [],
+    mustChangePassword: (row.must_change_password as boolean | undefined) ?? false,
   };
 }
 
 export async function createUser(
   db: Db,
-  input: { login: string; name: string; role: Role; password: string; staffId?: number | null; features?: string[] },
+  input: {
+    login: string;
+    name: string;
+    role: Role;
+    password: string;
+    staffId?: number | null;
+    features?: string[];
+    /** The password is a temporary one: the person must set their own at the first login. */
+    mustChangePassword?: boolean;
+  },
 ): Promise<number> {
   if (input.password.length < MIN_PASSWORD_LENGTH) {
     throw new Error(`password must be at least ${MIN_PASSWORD_LENGTH} characters`);
   }
   const { rows } = await db.query<{ id: number }>(
-    "INSERT INTO users (login, name, role, password_hash, staff_id, features) VALUES ($1, $2, $3, $4, $5, $6) RETURNING id",
-    [input.login.toLowerCase(), input.name, input.role, await hashPassword(input.password), input.staffId ?? null, input.features ?? []],
+    `INSERT INTO users (login, name, role, password_hash, staff_id, features, must_change_password)
+     VALUES ($1, $2, $3, $4, $5, $6, $7) RETURNING id`,
+    [
+      input.login.toLowerCase(),
+      input.name,
+      input.role,
+      await hashPassword(input.password),
+      input.staffId ?? null,
+      input.features ?? [],
+      input.mustChangePassword ?? false,
+    ],
   );
   return rows[0].id;
 }
@@ -71,7 +92,7 @@ export async function createUser(
 /** The active user with this login and password, or null. Opens no session. */
 export async function checkCredentials(db: Db, loginName: string, password: string): Promise<User | null> {
   const { rows } = await db.query(
-    "SELECT id, login, name, role, staff_id, features, password_hash FROM users WHERE login = $1 AND active",
+    "SELECT id, login, name, role, staff_id, features, must_change_password, password_hash FROM users WHERE login = $1 AND active",
     [loginName.toLowerCase()],
   );
   const row = rows[0];
@@ -123,7 +144,7 @@ export async function openSession(db: Db, userId: number, opts: { pending?: bool
 /** The user of a pending session, or null. */
 export async function pendingUserForToken(db: Db, token: string): Promise<User | null> {
   const { rows } = await db.query(
-    `SELECT u.id, u.login, u.name, u.role, u.staff_id, u.features
+    `SELECT u.id, u.login, u.name, u.role, u.staff_id, u.features, u.must_change_password
        FROM sessions s JOIN users u ON u.id = s.user_id
       WHERE s.token_hash = $1 AND s.pending AND s.expires_at > now() AND u.active`,
     [sha256(token)],
@@ -153,12 +174,33 @@ export { sha256 as hashToken };
 
 export async function userForToken(db: Db, token: string): Promise<User | null> {
   const { rows } = await db.query(
-    `SELECT u.id, u.login, u.name, u.role, u.staff_id, u.features
+    `SELECT u.id, u.login, u.name, u.role, u.staff_id, u.features, u.must_change_password
        FROM sessions s JOIN users u ON u.id = s.user_id
       WHERE s.token_hash = $1 AND NOT s.pending AND s.expires_at > now() AND u.active`,
     [sha256(token)],
   );
   return rows[0] ? toUser(rows[0]) : null;
+}
+
+/**
+ * Sets a new password chosen by the person themselves (clears "must change"), and ends their other
+ * sessions so an old password typed elsewhere stops working there too. The session `keepToken` stays.
+ */
+export async function changePassword(db: Db, userId: number, newPassword: string, keepToken: string): Promise<void> {
+  if (newPassword.length < MIN_PASSWORD_LENGTH) {
+    throw new Error(`password must be at least ${MIN_PASSWORD_LENGTH} characters`);
+  }
+  await db.query("UPDATE users SET password_hash = $2, must_change_password = false WHERE id = $1", [
+    userId,
+    await hashPassword(newPassword),
+  ]);
+  await db.query("DELETE FROM sessions WHERE user_id = $1 AND token_hash <> $2", [userId, sha256(keepToken)]);
+}
+
+/** Whether this is the login's current password (the user is already known, e.g. from a session). */
+export async function passwordMatches(db: Db, userId: number, password: string): Promise<boolean> {
+  const { rows } = await db.query<{ password_hash: string }>("SELECT password_hash FROM users WHERE id = $1", [userId]);
+  return !!rows[0] && (await verifyPassword(password, rows[0].password_hash));
 }
 
 export async function logout(db: Db, token: string): Promise<void> {

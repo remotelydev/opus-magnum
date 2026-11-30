@@ -8,6 +8,8 @@ export interface User {
   staffId: number | null;
   /** Features switched on for this login only, e.g. "hidden_reports". */
   features: string[];
+  /** Made on the server with a temporary password: the person sets their own before anything else. */
+  mustChangePassword?: boolean;
 }
 /**
  * After the password: a full session (trusted clinic computer), or a pending one that first sets up the
@@ -460,6 +462,8 @@ export const api = {
     request<{ user: User; trustedDevice: boolean; backupCodesLeft: number }>("POST", "/api/auth/2fa/verify", { code, trustDevice }),
   logout: () => request<{ ok: true }>("POST", "/api/auth/logout"),
   me: () => request<User>("GET", "/api/me"),
+  changePassword: (currentPassword: string, newPassword: string) =>
+    request<{ user: User }>("POST", "/api/auth/password", { currentPassword, newPassword }),
   sites: () => request<Site[]>("GET", "/api/sites"),
   staff: () => request<Staff[]>("GET", "/api/staff"),
   services: () => request<Service[]>("GET", "/api/services"),
