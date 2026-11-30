@@ -1,0 +1,42 @@
+# Horarium on the clinic server: real patient data. Started and updated by deploy/install.sh.
+# Never seeds demo data (deploy/start.sh only migrates and serves). Secrets live in deploy/.env (not in git).
+name: horarium
+services:
+  db:
+    image: postgres:16
+    restart: always
+    environment:
+      POSTGRES_USER: horarium
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD missing in deploy/.env}
+      POSTGRES_DB: horarium
+    volumes:
+      - db:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "horarium"]
+      interval: 2s
+      retries: 30
+  app:
+    build:
+      context: ../../..
+      dockerfile: apps/horarium/Dockerfile
+    command: ["sh", "deploy/start.sh"]
+    restart: always
+    environment:
+      DATABASE_URL: postgres://horarium:${POSTGRES_PASSWORD}@db:5432/horarium
+      TG200_HOST: ${TG200_HOST:-}
+      TG200_PORT: ${TG200_PORT:-}
+      TG200_USERNAME: ${TG200_USERNAME:-}
+      TG200_SECRET: ${TG200_SECRET:-}
+      TG200_SPAN: ${TG200_SPAN:-}
+      TG200_ONLY_TO: ${TG200_ONLY_TO:-}
+    volumes:
+      # Versum export files for the import commands, read-only inside the container.
+      - ./import:/import:ro
+    ports:
+      # Reachable from the clinic LAN (and the VPN). Never forward this port on the router.
+      - "${HORARIUM_PORT:-8790}:8790"
+    depends_on:
+      db:
+        condition: service_healthy
+volumes:
+  db:

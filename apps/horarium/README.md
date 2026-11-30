@@ -59,6 +59,10 @@ pnpm --filter horarium seed:demo
 
 Patient registration on the clinic iPads (`/rejestracja`, no staff login on the tablet): see [docs/registration-ipad.md](docs/registration-ipad.md).
 
+## Clinic server
+
+Install, first admin, Versum import and nightly backups to the QNAP: [deploy/README.md](deploy/README.md).
+
 ## Preview (demo data only)
 
 The Mac keeps a local preview at http://127.0.0.1:8791 that follows the most recently updated open pull request by itself (or `main` when none is open). A launchd job runs `preview/watch.sh` every 2 minutes: it asks GitHub for the newest open PR, and when its commit changed, checks it out in its own clone (`.preview/src`, never your working copy), rebuilds the Docker image and shows a macOS notification when it is ready. The preview has its own database with made-up demo data (`preview/start.sh` seeds it) and never touches the clinic database: real patient data stays on the clinic server.

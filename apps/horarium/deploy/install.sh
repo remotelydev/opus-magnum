@@ -1,0 +1,35 @@
+#!/bin/bash
+# Install or update Horarium on the clinic server (Linux with Docker and the compose plugin).
+#   git clone https://github.com/remotelydev/opus-magnum.git && opus-magnum/apps/horarium/deploy/install.sh
+# Running it again updates to the newest main and restarts; the database volume is kept.
+set -euo pipefail
+DIR="$(cd "$(dirname "$0")" && pwd)"
+REPO="$(cd "$DIR/../../.." && pwd)"
+cd "$DIR"
+
+docker compose version >/dev/null 2>&1 || { echo "Docker with the compose plugin is needed first." >&2; exit 1; }
+
+if [[ "${1:-}" != "--no-pull" ]]; then
+  git -C "$REPO" fetch -q origin main && git -C "$REPO" checkout -q --detach origin/main
+fi
+
+if [[ ! -f .env ]]; then
+  umask 077
+  {
+    echo "POSTGRES_PASSWORD=$(openssl rand -hex 24)"
+    echo "RESTIC_PASSWORD=$(openssl rand -hex 24)"
+    echo "# Folder on the QNAP (mounted on this server) that holds the nightly backups."
+    echo "BACKUP_REPO="
+  } > .env
+  echo "Created deploy/.env. Copy RESTIC_PASSWORD somewhere safe off this server: without it the backups cannot be read."
+fi
+mkdir -p import
+set -a; source .env; set +a
+
+docker compose up -d --build
+for _ in $(seq 1 60); do
+  curl -fs "http://127.0.0.1:${HORARIUM_PORT:-8790}/health" >/dev/null 2>&1 && break
+  sleep 2
+done
+curl -fs "http://127.0.0.1:${HORARIUM_PORT:-8790}/health" >/dev/null || { docker compose logs --tail 50 app; exit 1; }
+echo "Horarium is up at http://$(hostname -I | awk '{print $1}'):${HORARIUM_PORT:-8790} ($(git -C "$REPO" rev-parse --short HEAD))"
