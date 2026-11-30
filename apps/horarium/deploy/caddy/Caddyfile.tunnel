@@ -1,0 +1,32 @@
+# Used instead of Caddyfile when the Cloudflare Tunnel is on (docker-compose.tunnel.yml, deploy/tunnel.sh).
+# Doctors' phones and the other clinic reach Horarium from the internet through the tunnel; nothing is
+# opened on the router. The clinic-only name keeps working exactly as before (imported at the end).
+{
+	# Only the tunnel container may say who the visitor is. Cloudflare sets Cf-Connecting-IP itself,
+	# so a visitor cannot pretend to be a clinic computer.
+	servers :8080 {
+		trusted_proxies static 172.30.90.11
+		client_ip_headers Cf-Connecting-IP
+	}
+}
+
+# The tunnel's way in. Not published on the server: only containers on the proxy network can reach it.
+:8080 {
+	# Pairing a registration iPad needs only a password (no second factor): clinic only.
+	@kiosk path /rejestracja /rejestracja/ /api/kiosk/*
+	respond @kiosk "Rejestracja na tablecie działa tylko w klinice." 403
+	# Staff working hours and opening hours are for the reception bot inside the clinic network.
+	@clinicBot path /api/public/staff /api/public/opening-hours
+	respond @clinicBot 404
+
+	encode gzip
+	header Strict-Transport-Security "max-age=31536000"
+	reverse_proxy app:8790 {
+		# The app sees the visitor's real internet address: login lockouts per person, not one shared
+		# address for everybody outside, and an address in TRUSTED_NETWORKS (e.g. the other clinic's
+		# fixed IP) counts as a clinic computer.
+		header_up X-Forwarded-For {client_ip}
+	}
+}
+
+import Caddyfile

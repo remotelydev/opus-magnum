@@ -99,3 +99,39 @@ describe("accounts asked for on a clinic computer", { skip: TEST_DATABASE_URL ? 
     assert.equal((await call("GET", "/api/users")).status, 401);
   });
 });
+
+describe("accounts asked for from outside the clinic (OPEN_SIGNUP)", { skip: TEST_DATABASE_URL ? false : "TEST_DATABASE_URL not set" }, () => {
+  let db: Db;
+  let app: FastifyInstance;
+  const PHONE = "203.0.113.7";
+
+  const ask = (login: string, ip = PHONE) =>
+    app.inject({ method: "POST", url: "/api/auth/register", remoteAddress: ip, payload: { name: "Lekarz Zdalny", login, password: PASSWORD, role: "doctor" } });
+
+  before(async () => {
+    db = await freshDb();
+    app = buildApp(db, {
+      loginLimiter: createLoginLimiter({ maxPerLogin: 1000, maxPerAddress: 1000 }),
+      twoFactor: { key: randomBytes(32), trustedNetworks: ["192.168.1.0/24"], trustedExclude: ["192.168.1.1"], openSignup: true },
+    });
+  });
+
+  after(async () => {
+    await app.close();
+    await db.end();
+  });
+
+  test("anyone may ask; the account stays off until approved", async () => {
+    const allowed = await app.inject({ method: "GET", url: "/api/auth/register", remoteAddress: PHONE });
+    assert.deepEqual(allowed.json(), { allowed: true });
+    assert.equal((await ask("doc@example.com")).statusCode, 200);
+    const early = await app.inject({ method: "POST", url: "/api/auth/login", remoteAddress: PHONE, payload: { login: "doc@example.com", password: PASSWORD } });
+    assert.equal(early.statusCode, 403);
+  });
+
+  test("a full waiting list stops requests from outside, not from the clinic", async () => {
+    for (let i = 0; i < 19; i++) assert.equal((await ask(`flood${i}@example.com`, `198.51.100.${i + 1}`)).statusCode, 200);
+    assert.equal((await ask("one-more@example.com", "198.51.100.200")).statusCode, 429);
+    assert.equal((await ask("desk@example.com", CLINIC_PC)).statusCode, 200);
+  });
+});

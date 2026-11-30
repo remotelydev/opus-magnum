@@ -25,7 +25,7 @@ describe("behind the HTTPS proxy", { skip: TEST_DATABASE_URL ? false : "TEST_DAT
   before(async () => {
     db = await freshDb();
     app = buildApp(db, {
-      twoFactor: { key: randomBytes(32), trustedNetworks: ["192.168.1.0/24"], trustedExclude: ["192.168.1.1"] },
+      twoFactor: { key: randomBytes(32), trustedNetworks: ["192.168.1.0/24", "198.51.100.20"], trustedExclude: ["192.168.1.1"] },
       trustProxy: CADDY,
     });
   });
@@ -38,6 +38,11 @@ describe("behind the HTTPS proxy", { skip: TEST_DATABASE_URL ? false : "TEST_DAT
   test("the proxy passes on the clinic computer's own address", async () => {
     assert.equal(await allowed(CADDY, "192.168.1.50"), true);
     assert.equal(await allowed(CADDY, "10.0.0.6"), false, "the VPN stays the VPN behind the proxy");
+  });
+
+  test("through the tunnel: the internet is not the clinic, the other clinic's fixed IP is", async () => {
+    assert.equal(await allowed(CADDY, "203.0.113.7"), false);
+    assert.equal(await allowed(CADDY, "198.51.100.20"), true);
   });
 
   test("nobody else can pretend to be a clinic computer", async () => {
