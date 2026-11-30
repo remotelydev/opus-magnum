@@ -50,7 +50,7 @@ describe("second factor at login", { skip: TEST_DATABASE_URL ? false : "TEST_DAT
       ["admin@example.com", "admin"],
       ["anna@example.com", "reception"],
       ["piotr@example.com", "doctor"],
-      ["ewa@example.com", "reception"],
+      ["ewa@example.com", "admin"],
       ["jan@example.com", "reception"],
     ] as const) {
       await createUser(db, { login: loginName, name: loginName, role, password: PASSWORD });
@@ -85,7 +85,8 @@ describe("second factor at login", { skip: TEST_DATABASE_URL ? false : "TEST_DAT
       payload: { code: totpCode(setup.body.secret as string, currentStep()) },
     });
     assert.equal(enabled.status, 200);
-    assert.equal((enabled.body.backupCodes as string[]).length, 10);
+    assert.deepEqual(enabled.body.backupCodes, [], "reception gets no backup codes; an admin resets instead");
+    assert.equal((await db.query("SELECT 1 FROM backup_codes b JOIN users u ON u.id = b.user_id WHERE u.login = 'anna@example.com'")).rowCount, 0);
     assert.equal((await call("GET", "/api/me", { token })).status, 200);
     assert.match(enabled.cookies.join(";"), /session=.*Max-Age=43200/);
   });
@@ -107,8 +108,9 @@ describe("second factor at login", { skip: TEST_DATABASE_URL ? false : "TEST_DAT
     assert.equal(replay.status, 400);
   });
 
-  test("a backup code gets in once", async () => {
+  test("an admin gets ten backup codes, and each gets in once", async () => {
     const { backupCodes } = await enroll("ewa@example.com");
+    assert.equal(backupCodes.length, 10);
     const a = await login("ewa@example.com");
     const ok = await call("POST", "/api/auth/2fa/verify", { token: a.body.token as string, payload: { code: backupCodes[0].toUpperCase() } });
     assert.equal(ok.status, 200);
