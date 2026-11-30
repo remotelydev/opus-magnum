@@ -8,6 +8,7 @@
 // - Staff: Versum has one entry per person and clinic ("Paweł Trumpus Turek", "Paweł Trumpus
 //   Poddębice"). The clinic suffix is cut off: one Horarium staff member, the clinic goes on each visit.
 //   "Higieny" becomes one calendar. An entry without a clinic suffix is reported and its visits skipped.
+// - Double bookings (one person, two visits at once) were allowed in Versum: kept, marked overlap_allowed.
 // - Status: removed in Versum → "deleted" (history only); tag "odwołano" → "cancelled"; finalised →
 //   "done"; tag "pacjent potwierdzony" → "confirmed"; otherwise "booked". Other tags are kept as tags.
 // - "Opis" → treatment_notes, as it is (it also holds some reception notes; the clinic chose to keep it
@@ -163,7 +164,7 @@ export interface ImportReport {
   staffCreated: string[];
   /** Visits with more than one staff member; the first one is used. */
   multiStaff: number;
-  /** Visits that clash with another visit of the same person (not imported), as Versum ids. */
+  /** Visits that clash with another visit of the same person: imported, marked overlap_allowed. Versum ids. */
   overlaps: string[];
   missingPatients: number;
 }
@@ -286,45 +287,44 @@ export async function importVisits(
         ]);
         let appointmentId: number = ref.rows[0]?.entity_id;
         const values = [split.siteId, staffId, patientId, serviceId, title, v.startsAt, endsAt, v.status, notes, treatment, v.tags];
-        await client.query("SAVEPOINT row");
-        try {
+        // Versum allowed double bookings; such a visit is kept and marked (overlap_allowed), never dropped.
+        const write = async (overlapAllowed: boolean) => {
           if (appointmentId) {
             await client.query(
               `UPDATE appointments SET site_id = $2, staff_id = $3, patient_id = $4, service_id = $5, title = $6, starts_at = $7,
-                      ends_at = $8, status = $9, notes = $10, treatment_notes = $11, tags = $12, updated_at = now()
+                      ends_at = $8, status = $9, notes = $10, treatment_notes = $11, tags = $12, overlap_allowed = $13, updated_at = now()
                 WHERE id = $1`,
-              [appointmentId, ...values],
+              [appointmentId, ...values, overlapAllowed],
             );
-            report.updated++;
-          } else {
-            appointmentId = (
-              await client.query(
-                `INSERT INTO appointments (site_id, staff_id, patient_id, service_id, title, starts_at, ends_at, status, notes,
-                                           treatment_notes, tags, source)
-                 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, 'import') RETURNING id`,
-                values,
-              )
-            ).rows[0].id;
-            await client.query("INSERT INTO import_refs (source, entity, source_id, entity_id) VALUES ($1, 'appointment', $2, $3)", [
-              SOURCE,
-              v.versumId,
-              appointmentId,
-            ]);
-            report.inserted++;
+            return false;
           }
+          appointmentId = (
+            await client.query(
+              `INSERT INTO appointments (site_id, staff_id, patient_id, service_id, title, starts_at, ends_at, status, notes,
+                                         treatment_notes, tags, overlap_allowed, source)
+               VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, 'import') RETURNING id`,
+              [...values, overlapAllowed],
+            )
+          ).rows[0].id;
+          await client.query("INSERT INTO import_refs (source, entity, source_id, entity_id) VALUES ($1, 'appointment', $2, $3)", [
+            SOURCE,
+            v.versumId,
+            appointmentId,
+          ]);
+          return true;
+        };
+        await client.query("SAVEPOINT row");
+        let inserted: boolean;
+        try {
+          inserted = await write(false);
         } catch (error) {
           if ((error as { code?: string }).code !== "23P01") throw error;
           await client.query("ROLLBACK TO SAVEPOINT row");
+          inserted = await write(true);
           report.overlaps.push(v.versumId);
-          skip("koliduje z inną wizytą tej osoby");
-          await client.query(
-            `INSERT INTO import_raw (source, entity, source_id, data) VALUES ($1, 'appointment', $2, $3)
-             ON CONFLICT (source, entity, source_id) DO UPDATE SET data = $3, imported_at = now()`,
-            [SOURCE, v.versumId, JSON.stringify(rec)],
-          );
-          await client.query("COMMIT");
-          continue;
         }
+        if (inserted) report.inserted++;
+        else report.updated++;
         await client.query("DELETE FROM appointment_payments WHERE appointment_id = $1 AND source = 'import'", [appointmentId]);
         for (const p of v.payments) {
           await client.query(

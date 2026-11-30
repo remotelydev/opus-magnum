@@ -98,10 +98,10 @@ describe("importVisits", { skip: !TEST_DATABASE_URL }, () => {
       deletedVisit(3), // same time as visit 1, but deleted, so it does not clash
       calendarVisit(4, { customer_id: 999 }), // patient not imported yet
       calendarVisit(5, { start: "2025-03-06T10:00:00.000+01:00", end: "2025-03-06T10:30:00.000+01:00", entities: [{ id: 14, type: "employee" }], events_services: [{ full_name: "x", employee_ids: [14] }] }),
-      calendarVisit(6, { start: "2025-03-04T10:15:00.000+01:00", end: "2025-03-04T10:30:00.000+01:00" }), // clashes with 1
+      calendarVisit(6, { start: "2025-03-04T10:15:00.000+01:00", end: "2025-03-04T10:30:00.000+01:00" }), // double booking with 1
     ];
     const report = await importVisits(db, records, STAFF);
-    assert.equal(report.inserted, 3);
+    assert.equal(report.inserted, 4);
     assert.equal(report.missingPatients, 1);
     assert.deepEqual(report.staffWithoutSite, { Rejestracja: 1 });
     assert.deepEqual(report.overlaps, ["6"]);
@@ -113,7 +113,7 @@ describe("importVisits", { skip: !TEST_DATABASE_URL }, () => {
 
     const rows = (
       await db.query(
-        `SELECT r.source_id, a.site_id, a.status, a.treatment_notes, a.tags, a.title, a.source,
+        `SELECT r.source_id, a.site_id, a.status, a.overlap_allowed, a.treatment_notes, a.tags, a.title, a.source,
                 (SELECT sum(amount)::float FROM appointment_payments WHERE appointment_id = a.id) AS paid
            FROM appointments a JOIN import_refs r ON r.entity = 'appointment' AND r.entity_id = a.id ORDER BY r.source_id`,
       )
@@ -124,8 +124,10 @@ describe("importVisits", { skip: !TEST_DATABASE_URL }, () => {
         ["1", "turek", "done"],
         ["2", "poddebice", "cancelled"],
         ["3", "poddebice", "deleted"],
+        ["6", "turek", "done"],
       ],
     );
+    assert.deepEqual(rows.map((r) => r.overlap_allowed), [false, false, false, true], "only the double booking is marked");
     assert.equal(rows[0].treatment_notes, "Wizyta planowa\n36 wyp. kompozyt");
     assert.deepEqual(rows[0].tags, ["sms"]);
     assert.equal(rows[0].title, "Usługa spoza cennika");
@@ -140,5 +142,14 @@ describe("importVisits", { skip: !TEST_DATABASE_URL }, () => {
     const one = (await db.query("SELECT a.treatment_notes, (SELECT count(*)::int FROM appointment_payments p WHERE p.appointment_id = a.id) AS n FROM appointments a JOIN import_refs r ON r.entity_id = a.id AND r.entity = 'appointment' AND r.source_id = '1'")).rows[0];
     assert.equal(one.treatment_notes, "poprawione");
     assert.equal(one.n, 1);
+
+    // The double booking survives a re-run, and the rule still holds for visits booked in Horarium.
+    const rerun = await importVisits(db, [calendarVisit(6, { start: "2025-03-04T10:15:00.000+01:00", end: "2025-03-04T10:30:00.000+01:00" })], STAFF);
+    assert.deepEqual([rerun.updated, rerun.overlaps], [1, ["6"]]);
+    const first = (await db.query("SELECT site_id, staff_id, starts_at, ends_at FROM appointments a JOIN import_refs r ON r.entity_id = a.id AND r.entity = 'appointment' AND r.source_id = '1'")).rows[0];
+    await assert.rejects(
+      db.query("INSERT INTO appointments (site_id, staff_id, starts_at, ends_at, status) VALUES ($1, $2, $3, $4, 'booked')", [first.site_id, first.staff_id, first.starts_at, first.ends_at]),
+      (e: { code?: string }) => e.code === "23P01",
+    );
   });
 });
