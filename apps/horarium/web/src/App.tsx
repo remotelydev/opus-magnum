@@ -13,7 +13,7 @@ import { SmsRemindersPage } from "./components/SmsRemindersPage.tsx";
 import { AccountsPage } from "./components/AccountsPage.tsx";
 import { StaffPage } from "./components/StaffPage.tsx";
 import { StatisticsPage } from "./components/StatisticsPage.tsx";
-import { Login } from "./components/Login.tsx";
+import { ChangePassword, Login } from "./components/Login.tsx";
 import { BottomNav, Sidebar, type View } from "./components/Sidebar.tsx";
 import { api, ApiError, closesVisitsOf, isClinical, seesHiddenReports, type Service, type Site, type Staff, type User } from "./lib/api.ts";
 import { readChoice, saveChoice, selectedIds, workHours, workingIds, type ColumnChoice } from "./lib/columns.ts";
@@ -55,6 +55,18 @@ export function App() {
 
   if (user === undefined) return <div className="p-6 text-sm text-muted-foreground">Ładowanie…</div>;
   if (!user) return <Login onLogin={setUser} />;
+  if (user.mustChangePassword) {
+    return (
+      <ChangePassword
+        user={user}
+        onChanged={setUser}
+        onLogout={async () => {
+          await api.logout().catch(() => {});
+          setUser(null);
+        }}
+      />
+    );
+  }
   return <Workspace user={user} onLogout={() => setUser(null)} />;
 }
 

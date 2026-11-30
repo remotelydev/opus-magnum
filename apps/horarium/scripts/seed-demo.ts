@@ -8,7 +8,7 @@
 //
 // Runs on an empty database. A database this script filled earlier (it has the demo admin) that is still
 // smaller than this scale is emptied and filled again. Any other database with patients is left alone.
-import { createUser, HIDDEN_REPORTS, type Role } from "../src/auth.js";
+import { createUser, hashPassword, HIDDEN_REPORTS, type Role } from "../src/auth.js";
 import { createPool, migrate, type Db } from "../src/db.js";
 import { STAFF_PALETTE } from "../src/settings.js";
 import { importVersumExtras } from "../src/versum-extras.js";
@@ -625,7 +625,8 @@ async function demoSmsReminders(client: Pick<Db, "query">) {
 
 /** Demo logins, all with the demo password: reception, admin, Bartosz (admin who also sees the reports the
  *  clinic does not use yet), a doctor tied to the first person in the calendar, and a hygienist tied to the first
- *  hygienist (both close their own visits). */
+ *  hygienist (both close their own visits). "nowy" is a login made on the server with a temporary password: it
+ *  must set its own at login, and is put back to the demo password at every preview start so it can be tried again. */
 async function demoLogins(client: Pick<Db, "query">) {
   const people: [string, string, Role, string[]][] = [
     ["recepcja", "Recepcja (demo)", "reception", []],
@@ -633,11 +634,15 @@ async function demoLogins(client: Pick<Db, "query">) {
     ["bartosz", "Bartosz (demo)", "admin", [HIDDEN_REPORTS]],
     ["lekarz", "Lekarz (demo)", "doctor", []],
     ["higienistka", "Higienistka (demo)", "hygienist", []],
+    ["nowy", "Nowy pracownik (demo)", "reception", []],
   ];
   for (const [login, name, role, features] of people) {
     const has = await client.query("SELECT 1 FROM users WHERE login = $1", [login]);
     if (!has.rowCount) await createUser(client as Db, { login, name, role, password: DEMO_PASSWORD, features });
   }
+  await client.query("UPDATE users SET password_hash = $1, must_change_password = true WHERE login = 'nowy'", [
+    await hashPassword(DEMO_PASSWORD),
+  ]);
   await client.query(
     `UPDATE users SET staff_id = (SELECT id FROM staff WHERE kind = 'person' AND active ORDER BY sort_order, id LIMIT 1)
       WHERE login = 'lekarz' AND staff_id IS NULL`,
@@ -697,7 +702,7 @@ try {
   await demoLogins(db);
   await demoSmsReminders(db);
   console.log(
-    `demo data: ${counts.staff} staff, ${counts.services} services, ${counts.patients} patients, ${counts.visits} visits, logins recepcja/admin/bartosz/lekarz/higienistka`,
+    `demo data: ${counts.staff} staff, ${counts.services} services, ${counts.patients} patients, ${counts.visits} visits, logins recepcja/admin/bartosz/lekarz/higienistka/nowy`,
   );
 } finally {
   await db.end();
