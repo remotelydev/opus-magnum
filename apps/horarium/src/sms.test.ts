@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import net from "node:net";
 import { test } from "node:test";
-import { createTg200Sender, movedVisitText, parseBlocks, smsCommand, tg200FromEnv, type Tg200Config } from "./sms.js";
+import { createSmsAssembler, createTg200Listener, createTg200Sender, decodeContent, movedVisitText, parseBlocks, smsCommand, tg200FromEnv, type Tg200Config } from "./sms.js";
 
 test("the moved-visit text names the new day, time and clinic in clinic time", () => {
   assert.equal(
@@ -81,6 +81,59 @@ test("sender reports a failed delivery, and refuses numbers off the test list", 
     const preview = await createTg200Sender({ ...config, requireAllowlist: true })("+48600100200", "Test");
     assert.equal(preview.sent, false);
   } finally {
+    server.close();
+  }
+});
+
+test("incoming text content is URL-decoded, and a broken escape is kept as it came", () => {
+  assert.equal(decodeContent("Tak%2C+dzi%C4%99kuj%C4%99"), "Tak, dziękuję");
+  assert.equal(decodeContent("100%"), "100%");
+});
+
+test("a long text in parts comes out whole once every part is in", () => {
+  const assemble = createSmsAssembler();
+  assert.deepEqual(assemble({ Sender: "+48600100200", Content: "TAK" }), { from: "+48600100200", text: "TAK" });
+  assert.equal(assemble({ Sender: "+48600100200", Content: "Dzie%C5%84+dobry%2C+", Index: "1", Total: "2" }), null);
+  assert.deepEqual(assemble({ Sender: "+48600100200", Content: "potwierdzam", Index: "2", Total: "2" }), {
+    from: "+48600100200",
+    text: "Dzień dobry, potwierdzam",
+  });
+});
+
+test("listener logs in, hands over incoming texts, and reconnects after a drop", async () => {
+  let logins = 0;
+  const sockets: net.Socket[] = [];
+  const server = net.createServer((socket) => {
+    sockets.push(socket);
+    socket.setEncoding("utf8");
+    socket.on("data", (chunk: string) => {
+      if (!chunk.startsWith("Action: Login")) return;
+      logins++;
+      socket.write("Response: Success\r\nMessage: Authentication accepted\r\n\r\n");
+      socket.write(
+        `Event: ReceivedSMS\r\nPrivilege: all,smscommand\r\nID: 1\r\nGsmSpan: 2\r\nSender: +48600100200\r\nRecvtime: 2026-12-01 10:00:00\r\nIndex: 1\r\nTotal: 1\r\nSmsc: +48790998250\r\nContent: TAK+${logins}\r\n--END SMS EVENT--\r\n\r\n`,
+      );
+    });
+  });
+  await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
+  const port = (server.address() as net.AddressInfo).port;
+  const got: string[] = [];
+  const quiet = { info() {}, warn() {} };
+  const config: Tg200Config = { host: "127.0.0.1", port, username: "api", secret: "pw", span: 2, onlyTo: null, requireAllowlist: false, timeoutMs: 2000 };
+  const listener = createTg200Listener(config, (sms) => got.push(`${sms.from} ${sms.text}`), quiet, 50);
+  try {
+    const until = async (ok: () => boolean) => {
+      for (let i = 0; i < 100 && !ok(); i++) await new Promise((r) => setTimeout(r, 20));
+      assert.ok(ok());
+    };
+    await until(() => got.length === 1);
+    assert.equal(got[0], "+48600100200 TAK 1");
+    assert.equal(listener.connected(), true);
+    sockets[0].destroy();
+    await until(() => got.length === 2);
+    assert.equal(got[1], "+48600100200 TAK 2");
+  } finally {
+    listener.stop();
     server.close();
   }
 });

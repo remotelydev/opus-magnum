@@ -9,6 +9,7 @@ import { PatientsPage } from "./components/PatientsPage.tsx";
 import { OpeningHoursPage } from "./components/OpeningHoursPage.tsx";
 import { SchedulePage } from "./components/SchedulePage.tsx";
 import { ServicesPage } from "./components/ServicesPage.tsx";
+import { SmsRemindersPage } from "./components/SmsRemindersPage.tsx";
 import { StaffPage } from "./components/StaffPage.tsx";
 import { StatisticsPage } from "./components/StatisticsPage.tsx";
 import { Login } from "./components/Login.tsx";
@@ -336,6 +337,8 @@ function Workspace({ user, onLogout }: { user: User; onLogout: () => void }) {
           <SchedulePage initialStaffId={scheduleStaff} />
         ) : view === "opening" ? (
           <OpeningHoursPage />
+        ) : view === "sms" ? (
+          <SmsRemindersPage canChangeSettings={user.role === "admin"} sites={sites} onOpenVisit={openVisit} />
         ) : view === "intake" ? (
           <IntakePage
             sites={sites}

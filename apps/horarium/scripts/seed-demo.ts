@@ -290,7 +290,7 @@ type Queryable = Pick<Db, "query">;
 
 /** Empties every table the demo seed fills. Logins and sessions stay, so a signed-in browser stays signed in. */
 async function resetDemo(client: Queryable) {
-  await client.query(`TRUNCATE appointment_payments, appointment_services, cash_operations, import_raw, appointments, schedules, work_patterns, staff_sites, patients, services,
+  await client.query(`TRUNCATE sms_inbox, sms_reminders, appointment_payments, appointment_services, cash_operations, import_raw, appointments, schedules, work_patterns, staff_sites, patients, services,
                         opening_hours, opening_exceptions, import_refs, audit_log RESTART IDENTITY`);
   await client.query("UPDATE users SET staff_id = NULL");
   await client.query("DELETE FROM staff");
@@ -559,6 +559,70 @@ async function demoHiddenReports(client: Pick<Db, "query">) {
   );
 }
 
+/**
+ * SMS reminders for the next day's visits in every state (confirmed, waiting, no answer, unclear, cancelled,
+ * not sent) and a few patients' texts, so the demo shows the calendar marks and the "Przypomnienia SMS" page.
+ * Nothing is sent: the rows are written directly. Added again whenever the next 24 hours have none.
+ */
+async function demoSmsReminders(client: Pick<Db, "query">) {
+  const has = await client.query(
+    "SELECT 1 FROM sms_reminders r JOIN appointments a ON a.id = r.appointment_id WHERE a.starts_at BETWEEN now() AND now() + interval '26 hours' LIMIT 1",
+  );
+  if (has.rowCount) return;
+  const { rows } = await client.query<{ id: number; starts_at: Date; phone: string }>(
+    `SELECT a.id, a.starts_at, p.phone FROM appointments a JOIN patients p ON p.id = a.patient_id
+      WHERE a.status = 'booked' AND p.phone IS NOT NULL AND a.starts_at BETWEEN now() + interval '2 hours' AND now() + interval '24 hours'
+      ORDER BY a.id LIMIT 40`,
+  );
+  const plan: Array<[string, string | null, string | null]> = [
+    // [reminder status, the patient's answer, the visit's new status]
+    ["confirmed", "Tak, dziękuję", "confirmed"],
+    ["confirmed", "TAK", "confirmed"],
+    ["sent", null, null],
+    ["confirmed", "tak", "confirmed"],
+    ["no_reply", null, null],
+    ["unclear", "Czy można przełożyć na piątek po 15?", null],
+    ["confirmed", "Potwierdzam", "confirmed"],
+    ["cancelled", "NIE", "cancelled"],
+    ["sent", null, null],
+    ["failed", null, null],
+  ];
+  let n = 0;
+  for (const [i, visit] of rows.entries()) {
+    const [status, answer, visitStatus] = plan[i % plan.length];
+    const sentAt = new Date(Math.min(Date.now() - 3_600_000, visit.starts_at.getTime() - 24 * 3_600_000));
+    const { rows: r } = await client.query<{ id: number }>(
+      `INSERT INTO sms_reminders (appointment_id, starts_at, phone, status, reason, sent_at, replied_at)
+       VALUES ($1, $2, $3, $4, $5, $6, $7) ON CONFLICT DO NOTHING RETURNING id`,
+      [
+        visit.id,
+        visit.starts_at,
+        visit.phone,
+        status,
+        status === "failed" ? "brak połączenia z bramką SMS" : null,
+        status === "failed" ? null : sentAt,
+        answer ? new Date(sentAt.getTime() + 40 * 60_000) : null,
+      ],
+    );
+    if (!r[0]) continue;
+    n++;
+    if (visitStatus) await client.query("UPDATE appointments SET status = $2 WHERE id = $1", [visit.id, visitStatus]);
+    if (answer) {
+      await client.query("INSERT INTO sms_inbox (phone, body, received_at, reminder_id, outcome) VALUES ($1, $2, $3, $4, $5)", [
+        visit.phone,
+        answer,
+        new Date(sentAt.getTime() + 40 * 60_000),
+        r[0].id,
+        status === "unclear" ? "unclear" : status,
+      ]);
+    }
+  }
+  await client.query(
+    "INSERT INTO sms_inbox (phone, body, received_at, outcome) VALUES ('+48600999111', 'Dzień dobry, czy jest wolny termin w sobotę?', now() - interval '2 hours', 'unmatched')",
+  );
+  console.log(`demo data: ${n} SMS reminders`);
+}
+
 /** Demo logins, all with the demo password: reception, admin, Bartosz (admin who also sees the reports the
  *  clinic does not use yet), a doctor tied to the first person in the calendar, and a hygienist tied to the first
  *  hygienist (both close their own visits). */
@@ -603,6 +667,7 @@ try {
       await demoStatistics(db);
       await demoHiddenReports(db);
       await demoLogins(db);
+      await demoSmsReminders(db);
       console.log("demo data already at full scale");
       process.exit(0);
     }
@@ -630,6 +695,7 @@ try {
   await demoStatistics(db);
   await demoHiddenReports(db);
   await demoLogins(db);
+  await demoSmsReminders(db);
   console.log(
     `demo data: ${counts.staff} staff, ${counts.services} services, ${counts.patients} patients, ${counts.visits} visits, logins recepcja/admin/bartosz/lekarz/higienistka`,
   );

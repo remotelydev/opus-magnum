@@ -7,6 +7,7 @@ import { registerHiddenReports } from "./hidden-reports.js";
 import { registerIntake } from "./intake.js";
 import { createLoginLimiter, type LoginLimiter } from "./login-limit.js";
 import { normalizePhone } from "./phone.js";
+import { registerReminders, type SmsGatewayStatus } from "./reminders.js";
 import { movedVisitText, type SendSms } from "./sms.js";
 import { registerServices } from "./services.js";
 import { CLINIC_TZ, registerSettings } from "./settings.js";
@@ -155,12 +156,14 @@ function appointmentRow(r: Record<string, unknown>) {
     notes: r.notes,
     treatmentNotes: r.treatment_notes ?? null,
     tags: (r.tags as string[] | undefined) ?? [],
+    smsReminder: r.sms_reminder ?? null,
   };
 }
 
 const APPOINTMENT_SELECT = `
   SELECT a.*, s.name AS service_name,
-         CASE WHEN p.id IS NULL THEN NULL ELSE p.first_name || ' ' || p.last_name END AS patient_name
+         CASE WHEN p.id IS NULL THEN NULL ELSE p.first_name || ' ' || p.last_name END AS patient_name,
+         (SELECT r.status FROM sms_reminders r WHERE r.appointment_id = a.id AND r.starts_at = a.starts_at) AS sms_reminder
     FROM appointments a
     LEFT JOIN services s ON s.id = a.service_id
     LEFT JOIN patients p ON p.id = a.patient_id`;
@@ -176,6 +179,8 @@ export interface AppOptions {
   loginLimiter?: LoginLimiter;
   /** Texts patients (the clinic's TG200 gateway); without it "Powiadom pacjenta" says SMS is off. */
   sendSms?: SendSms;
+  /** Whether the SMS gateway can send and is listening for answers, for the reminders page. */
+  smsGateway?: () => SmsGatewayStatus;
   /**
    * Second factor after the password (authenticator app, backup codes, trusted clinic computers).
    * Always on in the clinic; `false` only in tests that are not about logging in.
@@ -284,6 +289,7 @@ export function buildApp(db: Db, opts: AppOptions = {}): FastifyInstance {
   registerIntake(app, db, { desk: guard(WRITE_ROLES) }, limiter);
   registerStatistics(app, db, { stats: guard(["admin", "doctor"]), admin: guard(ADMIN), checkout: guard(["admin", "reception", "doctor", "hygienist"]) });
   registerHiddenReports(app, db, { hidden: featureGuard(HIDDEN_REPORTS) });
+  registerReminders(app, db, { desk: guard(WRITE_ROLES), admin: guard(ADMIN) }, opts.smsGateway ?? (() => ({ sending: Boolean(opts.sendSms), receiving: false })));
   if (twoFactor) registerTwoFactor(app, db, { limiter, config: twoFactor, admin: guard(ADMIN) });
 
   // --- patients ---------------------------------------------------------------------------

@@ -1,0 +1,285 @@
+import { Button } from "@opus-magnum/dentaplus-ui/components/button";
+import { Input, Label, Select } from "@opus-magnum/dentaplus-ui/components/field";
+import { useCallback, useEffect, useState, type FormEvent } from "react";
+import { api, SMS_REMINDER_LABEL, type Site, type SmsReminderSettings, type SmsRemindersOverview } from "../lib/api.ts";
+import { toClinicTime } from "../lib/time.ts";
+import { TimeInput } from "./SizedInput.tsx";
+
+const whenFmt = new Intl.DateTimeFormat("pl-PL", {
+  timeZone: "Europe/Warsaw",
+  weekday: "short",
+  day: "numeric",
+  month: "short",
+  hour: "2-digit",
+  minute: "2-digit",
+});
+const when = (iso: string) => whenFmt.format(new Date(iso));
+
+const OUTCOME_LABEL: Record<SmsRemindersOverview["inbox"][number]["outcome"], string> = {
+  confirmed: "potwierdzenie",
+  cancelled: "odwołanie",
+  unclear: "niejasna",
+  unmatched: "bez wizyty",
+};
+
+/**
+ * Reminders: reception's list of visits to call about (no answer, unclear answer, text not sent), the
+ * texts patients sent, and for admins the reminder settings.
+ */
+export function SmsRemindersPage({
+  canChangeSettings,
+  sites,
+  onOpenVisit,
+}: {
+  canChangeSettings: boolean;
+  sites: Site[];
+  onOpenVisit: (siteId: string, day: string, appointmentId: number) => void;
+}) {
+  const [data, setData] = useState<SmsRemindersOverview | null>(null);
+  const [error, setError] = useState<string | null>(null);
+
+  const load = useCallback(() => {
+    api
+      .smsReminders()
+      .then(setData)
+      .catch((e: Error) => setError(e.message));
+  }, []);
+  useEffect(load, [load]);
+
+  const siteName = (id: string) => sites.find((s) => s.id === id)?.name ?? id;
+  const open = (siteId: string, startsAt: string, id: number) => onOpenVisit(siteId, toClinicTime(startsAt).date, id);
+  const done = async (fn: () => Promise<unknown>) => {
+    try {
+      await fn();
+      load();
+    } catch (e) {
+      setError((e as Error).message);
+    }
+  };
+
+  const inbox = data?.inbox ?? [];
+  const toRead = inbox.filter((m) => !m.handled && (m.outcome === "unclear" || m.outcome === "unmatched"));
+  const rest = inbox.filter((m) => !toRead.includes(m));
+
+  return (
+    <div className="min-h-0 flex-1 overflow-auto p-3 sm:p-4">
+      <div className="mx-auto max-w-5xl space-y-4">
+        <h1 className="text-lg font-semibold">Przypomnienia SMS</h1>
+        {error && <p className="text-sm text-destructive">{error}</p>}
+        {data && (
+          <>
+            <Status data={data} />
+
+            <section className="rounded-lg border border-border bg-surface">
+              <h2 className="border-b border-border px-4 py-2.5 text-sm font-semibold">
+                Do obsłużenia {data.attention.length > 0 && <span className="text-muted-foreground">({data.attention.length})</span>}
+              </h2>
+              {data.attention.length === 0 ? (
+                <p className="px-4 py-3 text-sm text-muted-foreground">Nic nie czeka. Tu trafiają wizyty bez odpowiedzi, z niejasną odpowiedzią i te, do których SMS nie wyszedł.</p>
+              ) : (
+                <ul className="divide-y divide-border">
+                  {data.attention.map((r) => (
+                    <li key={r.reminderId} className="flex flex-wrap items-center gap-x-3 gap-y-1 px-4 py-2 text-sm">
+                      <button type="button" className="min-w-0 flex-1 text-left hover:underline" onClick={() => open(r.siteId, r.startsAt, r.appointmentId)}>
+                        <span className="font-medium">{r.patientName ?? "Pacjent"}</span>{" "}
+                        <span className="text-muted-foreground">
+                          · {when(r.startsAt)} · {siteName(r.siteId)} · {r.phone}
+                        </span>
+                      </button>
+                      <span className={r.status === "failed" ? "text-destructive" : "text-amber-700 dark:text-amber-400"}>
+                        {SMS_REMINDER_LABEL[r.status]}
+                        {r.status === "failed" && r.reason ? `: ${r.reason}` : ""}
+                      </span>
+                      <Button size="sm" variant="outline" onClick={() => done(() => api.smsReminderDone(r.reminderId))}>
+                        Obsłużone
+                      </Button>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </section>
+
+            <section className="rounded-lg border border-border bg-surface">
+              <h2 className="border-b border-border px-4 py-2.5 text-sm font-semibold">Wiadomości od pacjentów (14 dni)</h2>
+              {inbox.length === 0 ? (
+                <p className="px-4 py-3 text-sm text-muted-foreground">Brak wiadomości.</p>
+              ) : (
+                <ul className="divide-y divide-border">
+                  {[...toRead, ...rest].map((m) => (
+                    <li key={m.id} className={`flex flex-wrap items-start gap-x-3 gap-y-1 px-4 py-2 text-sm ${m.handled || !toRead.includes(m) ? "opacity-70" : ""}`}>
+                      <div className="min-w-0 flex-1">
+                        <div className="text-xs text-muted-foreground">
+                          {when(m.receivedAt)} · {m.phone}
+                          {m.patientName && m.siteId && m.startsAt && m.appointmentId ? (
+                            <>
+                              {" · "}
+                              <button type="button" className="hover:underline" onClick={() => open(m.siteId!, m.startsAt!, m.appointmentId!)}>
+                                {m.patientName}, wizyta {when(m.startsAt)}
+                              </button>
+                            </>
+                          ) : null}
+                        </div>
+                        <div className="whitespace-pre-wrap break-words">{m.body}</div>
+                      </div>
+                      <span className="text-xs text-muted-foreground">{OUTCOME_LABEL[m.outcome]}</span>
+                      {toRead.includes(m) && (
+                        <Button size="sm" variant="outline" onClick={() => done(() => api.smsInboxDone(m.id))}>
+                          Przeczytane
+                        </Button>
+                      )}
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </section>
+
+            <SettingsCard settings={data.settings} preview={data.preview} canChange={canChangeSettings} onSaved={load} />
+          </>
+        )}
+      </div>
+    </div>
+  );
+}
+
+function Status({ data }: { data: SmsRemindersOverview }) {
+  const { settings, gateway, lastWeek } = data;
+  const n = (k: keyof typeof lastWeek) => lastWeek[k] ?? 0;
+  const sentTotal = Object.entries(lastWeek)
+    .filter(([k]) => k !== "failed" && k !== "sending")
+    .reduce((sum, [, v]) => sum + (v ?? 0), 0);
+  const dot = (ok: boolean) => <span className={`inline-block size-2 rounded-full ${ok ? "bg-emerald-500" : "bg-destructive"}`} aria-hidden="true" />;
+  return (
+    <div className="grid gap-2 text-sm sm:grid-cols-3">
+      <div className="rounded-lg border border-border bg-surface px-4 py-2.5">
+        <div className="flex items-center gap-2">
+          {dot(settings.enabled)} Przypomnienia {settings.enabled ? "włączone" : "wyłączone"}
+        </div>
+        <div className="text-xs text-muted-foreground">
+          {settings.hoursBefore} h przed wizytą, wysyłka {settings.windowStart}–{settings.windowEnd}
+        </div>
+      </div>
+      <div className="rounded-lg border border-border bg-surface px-4 py-2.5">
+        <div className="flex items-center gap-2">
+          {dot(gateway.sending && gateway.receiving)} Bramka SMS
+        </div>
+        <div className="text-xs text-muted-foreground">
+          {!gateway.sending ? "nie skonfigurowana: SMS-y nie wychodzą" : gateway.receiving ? "wysyła i odbiera odpowiedzi" : "wysyła, ale nie odbiera odpowiedzi"}
+        </div>
+      </div>
+      <div className="rounded-lg border border-border bg-surface px-4 py-2.5">
+        <div>Ostatnie 7 dni: {sentTotal} wysłanych</div>
+        <div className="text-xs text-muted-foreground">
+          {n("confirmed")} potwierdzonych · {n("cancelled") + n("no_reply_cancelled")} odwołanych · {n("no_reply")} bez odpowiedzi · {n("failed")} nie wyszło
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function SettingsCard({
+  settings,
+  preview,
+  canChange,
+  onSaved,
+}: {
+  settings: SmsReminderSettings;
+  preview: string;
+  canChange: boolean;
+  onSaved: () => void;
+}) {
+  const [form, setForm] = useState(settings);
+  const [busy, setBusy] = useState(false);
+  const [message, setMessage] = useState<{ ok: boolean; text: string } | null>(null);
+  useEffect(() => setForm(settings), [settings]);
+  const set = (patch: Partial<SmsReminderSettings>) => {
+    setForm({ ...form, ...patch });
+    setMessage(null);
+  };
+
+  const save = async (e: FormEvent) => {
+    e.preventDefault();
+    setBusy(true);
+    try {
+      await api.saveSmsReminderSettings(form);
+      setMessage({ ok: true, text: "Zapisano." });
+      onSaved();
+    } catch (err) {
+      setMessage({ ok: false, text: (err as Error).message });
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <section className="rounded-lg border border-border bg-surface">
+      <h2 className="border-b border-border px-4 py-2.5 text-sm font-semibold">Ustawienia</h2>
+      <form onSubmit={save} className="space-y-3 p-3 sm:p-4">
+        <fieldset disabled={!canChange || busy} className="space-y-3">
+          <label className="flex items-center gap-2 text-sm">
+            <input type="checkbox" checked={form.enabled} onChange={(e) => set({ enabled: e.target.checked })} />
+            Wysyłaj przypomnienia o wizytach
+          </label>
+          <div className="grid gap-3 sm:grid-cols-3">
+            <div>
+              <Label htmlFor="sms-hours">Ile godzin przed wizytą</Label>
+              <Input
+                id="sms-hours"
+                type="number"
+                min={3}
+                max={72}
+                value={form.hoursBefore}
+                onChange={(e) => set({ hoursBefore: Number(e.target.value) })}
+              />
+            </div>
+            <div>
+              <Label>Godziny wysyłki</Label>
+              <div className="flex items-center gap-2">
+                <TimeInput value={form.windowStart} onChange={(e) => set({ windowStart: e.target.value })} aria-label="Wysyłka od" required />
+                <span className="text-muted-foreground">–</span>
+                <TimeInput value={form.windowEnd} onChange={(e) => set({ windowEnd: e.target.value })} aria-label="Wysyłka do" required />
+              </div>
+            </div>
+            <div>
+              <Label htmlFor="sms-reply">Czas na odpowiedź (godziny)</Label>
+              <Input
+                id="sms-reply"
+                type="number"
+                min={1}
+                max={24}
+                value={form.replyHours}
+                onChange={(e) => set({ replyHours: Number(e.target.value) })}
+              />
+            </div>
+          </div>
+          <div>
+            <Label htmlFor="sms-noreply">Brak odpowiedzi</Label>
+            <Select id="sms-noreply" value={form.noReply} onChange={(e) => set({ noReply: e.target.value as SmsReminderSettings["noReply"] })}>
+              <option value="keep">Zostaw wizytę, pokaż recepcji do telefonu</option>
+              <option value="cancel">Odwołaj wizytę i wyślij pacjentowi SMS</option>
+            </Select>
+            <p className="mt-1 text-xs text-muted-foreground">
+              Odwołanie następuje tylko w godzinach wysyłki i co najmniej 2 h przed wizytą. Gdy się nie da, wizyta zostaje i trafia na listę „Do obsłużenia”.
+            </p>
+          </div>
+        </fieldset>
+        <div className="rounded-md bg-muted px-3 py-2 text-xs">
+          <div className="mb-0.5 font-medium">Treść SMS-a</div>
+          {preview}
+        </div>
+        <p className="text-xs text-muted-foreground">
+          Odpowiedź TAK potwierdza wizytę, NIE ją odwołuje (pacjent dostaje potwierdzenie SMS-em). Inne odpowiedzi trafiają tu, do recepcji. Gdy na jeden numer jest kilka wizyt, NIE nie odwołuje żadnej: recepcja dzwoni.
+        </p>
+        {canChange ? (
+          <div className="flex items-center gap-3">
+            <Button type="submit" disabled={busy}>
+              Zapisz
+            </Button>
+            {message && <span className={`text-sm ${message.ok ? "text-muted-foreground" : "text-destructive"}`}>{message.text}</span>}
+          </div>
+        ) : (
+          <p className="text-xs text-muted-foreground">Ustawienia zmienia administrator.</p>
+        )}
+      </form>
+    </section>
+  );
+}

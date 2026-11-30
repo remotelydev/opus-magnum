@@ -3,6 +3,7 @@ import { Input, Label } from "@opus-magnum/dentaplus-ui/components/field";
 import { useEffect, useState } from "react";
 import {
   api,
+  SMS_REMINDER_LABEL,
   STATUS_LABEL,
   type Appointment,
   type AppointmentStatus,
@@ -147,6 +148,7 @@ export function AppointmentPanel({
           <p className="text-muted-foreground">
             {a.serviceName ?? a.title ?? "Usługa spoza cennika"} · {STATUS_LABEL[a.status]}
             {a.source === "bot" ? " · umówione przez bota" : ""}
+            {a.smsReminder ? ` · ${SMS_REMINDER_LABEL[a.smsReminder]}` : ""}
           </p>
         </div>
         <button
