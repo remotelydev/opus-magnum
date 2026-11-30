@@ -34,6 +34,8 @@ export const STAFF_WITHOUT_SUFFIX: Record<string, { name: string; siteId: string
   "Mariusz Drobnik": { name: "Mariusz Drobnik", siteId: "poddebice" },
   // Paweł's own calendar from his MIT practice; the same person as "Paweł Trumpus Turek" (Bartosz, 30.11).
   "Paweł Trumpus MIT": { name: "Paweł Trumpus", siteId: "turek" },
+  // Likewise Bartosz Matusiak's second calendar (Bartosz, 30.11).
+  "Bartosz Matusiak DentaPlus": { name: "Bartosz Matusiak", siteId: "poddebice" },
 };
 
 /** "Paweł  Trumpus Turek" → { name: "Paweł Trumpus", siteId: "turek" }; null when no clinic suffix. */
