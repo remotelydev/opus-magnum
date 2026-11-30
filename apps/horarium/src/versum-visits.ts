@@ -29,16 +29,18 @@ const SITE_SUFFIXES: [RegExp, string][] = [
  * Versum entries without a clinic in the name, and the clinic the clinic says they worked at
  * (Bartosz, 30.11). Keys are the name with single spaces; an entry not listed here is skipped and reported.
  */
-export const STAFF_WITHOUT_SUFFIX: Record<string, string> = {
-  "Stanisław Budecki": "turek",
-  "Mariusz Drobnik": "poddebice",
+export const STAFF_WITHOUT_SUFFIX: Record<string, { name: string; siteId: string }> = {
+  "Stanisław Budecki": { name: "Stanisław Budecki", siteId: "turek" },
+  "Mariusz Drobnik": { name: "Mariusz Drobnik", siteId: "poddebice" },
+  // Paweł's own calendar from his MIT practice; the same person as "Paweł Trumpus Turek" (Bartosz, 30.11).
+  "Paweł Trumpus MIT": { name: "Paweł Trumpus", siteId: "turek" },
 };
 
 /** "Paweł  Trumpus Turek" → { name: "Paweł Trumpus", siteId: "turek" }; null when no clinic suffix. */
-export function splitStaffName(raw: string, known: Record<string, string> = STAFF_WITHOUT_SUFFIX): { name: string; siteId: string } | null {
+export function splitStaffName(raw: string, known: Record<string, { name: string; siteId: string }> = STAFF_WITHOUT_SUFFIX): { name: string; siteId: string } | null {
   const clean = raw.replace(/\s+/g, " ").trim();
   for (const [re, siteId] of SITE_SUFFIXES) if (re.test(clean)) return { name: clean.replace(re, "").trim(), siteId };
-  if (known[clean]) return { name: clean, siteId: known[clean] };
+  if (known[clean]) return { ...known[clean] };
   return null;
 }
 
