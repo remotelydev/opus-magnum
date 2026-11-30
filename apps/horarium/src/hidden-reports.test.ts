@@ -40,7 +40,7 @@ describe("hidden reports: client origins and commissions", { skip: TEST_DATABASE
 
   before(async () => {
     db = await freshDb();
-    app = buildApp(db);
+    app = buildApp(db, { twoFactor: false });
     const staff = await db.query<{ id: number }>("INSERT INTO staff (name) VALUES ('Dr A'), ('Dr B') RETURNING id");
     [drA, drB] = staff.rows.map((r) => r.id);
     await db.query("INSERT INTO staff_sites VALUES ($1, 'turek'), ($1, 'poddebice'), ($2, 'turek')", [drA, drB]);

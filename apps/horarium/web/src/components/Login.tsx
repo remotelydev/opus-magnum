@@ -1,11 +1,239 @@
 import { Button } from "@opus-magnum/dentaplus-ui/components/button";
 import { Input, Label } from "@opus-magnum/dentaplus-ui/components/field";
 import { EyeIcon, EyeSlashIcon } from "@heroicons/react/20/solid";
-import { useState, type FormEvent } from "react";
+import { useEffect, useState, type FormEvent, type ReactNode } from "react";
 import { api, type User } from "../lib/api.ts";
 import { ThemeToggle } from "./ThemeToggle.tsx";
 
+type Stage =
+  | { step: "password" }
+  | { step: "setup" | "verify"; user: User; canTrustDevice: boolean }
+  | { step: "backupCodes"; user: User; codes: string[] };
+
 export function Login({ onLogin }: { onLogin: (user: User) => void }) {
+  const [stage, setStage] = useState<Stage>({ step: "password" });
+  const restart = () => setStage({ step: "password" });
+
+  if (stage.step === "password") {
+    return (
+      <PasswordForm
+        onPassword={(result) =>
+          result.twoFactor
+            ? setStage({ step: result.twoFactor, user: result.user, canTrustDevice: !!result.canTrustDevice })
+            : onLogin(result.user)
+        }
+      />
+    );
+  }
+  if (stage.step === "backupCodes") return <BackupCodes codes={stage.codes} onDone={() => onLogin(stage.user)} />;
+  if (stage.step === "setup") {
+    return (
+      <SetupApp
+        canTrustDevice={stage.canTrustDevice}
+        onEnabled={(user, codes) => setStage({ step: "backupCodes", user, codes })}
+        onExpired={restart}
+      />
+    );
+  }
+  return <VerifyCode canTrustDevice={stage.canTrustDevice} onVerified={onLogin} onExpired={restart} />;
+}
+
+function Card({ children, onSubmit, wide }: { children: ReactNode; onSubmit?: (e: FormEvent) => void; wide?: boolean }) {
+  return (
+    <main className="relative flex h-full overflow-auto bg-background p-4">
+      <ThemeToggle className="absolute top-3 right-3 text-muted-foreground print:hidden" />
+      <form
+        onSubmit={onSubmit ?? ((e) => e.preventDefault())}
+        className={`m-auto w-full ${wide ? "max-w-sm" : "max-w-xs"} space-y-4 rounded-lg border border-border bg-surface p-6 shadow-sm`}
+      >
+        <h1 className="text-lg font-semibold text-primary">Horarium · DentaPlus+</h1>
+        {children}
+      </form>
+    </main>
+  );
+}
+
+function ErrorLine({ error }: { error: string | null }) {
+  return error ? (
+    <p role="alert" className="text-sm text-destructive">
+      {error}
+    </p>
+  ) : null;
+}
+
+function CodeInput({ value, onChange, allowBackup }: { value: string; onChange: (v: string) => void; allowBackup?: boolean }) {
+  return (
+    <div className="space-y-1">
+      <Label htmlFor="code">{allowBackup ? "Kod z aplikacji albo kod awaryjny" : "Kod z aplikacji"}</Label>
+      <Input
+        id="code"
+        inputMode={allowBackup ? "text" : "numeric"}
+        autoComplete="one-time-code"
+        autoCapitalize="none"
+        autoCorrect="off"
+        spellCheck={false}
+        maxLength={allowBackup ? 12 : 6}
+        placeholder="123456"
+        className="text-center font-mono text-lg tracking-widest"
+        value={value}
+        onChange={(e) => onChange(allowBackup ? e.target.value : e.target.value.replace(/\D/g, ""))}
+        autoFocus
+      />
+    </div>
+  );
+}
+
+function TrustDevice({ allowed, checked, onChange }: { allowed: boolean; checked: boolean; onChange: (v: boolean) => void }) {
+  if (!allowed) return null;
+  return (
+    <label className="flex items-start gap-2 text-sm">
+      <input type="checkbox" className="mt-0.5" checked={checked} onChange={(e) => onChange(e.target.checked)} />
+      <span>
+        Zapamiętaj ten komputer na 30 dni
+        <span className="block text-xs text-muted-foreground">Tylko na swoim stanowisku w klinice. Na tym komputerze wystarczy wtedy hasło.</span>
+      </span>
+    </label>
+  );
+}
+
+function useSubmit<T>(run: () => Promise<T>, onExpired: () => void) {
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const submit = async (e?: FormEvent): Promise<T | undefined> => {
+    e?.preventDefault();
+    setBusy(true);
+    setError(null);
+    try {
+      return await run();
+    } catch (err) {
+      if ((err as { status?: number }).status === 401) onExpired();
+      else setError((err as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  };
+  return { error, busy, submit, setError };
+}
+
+function SetupApp({
+  canTrustDevice,
+  onEnabled,
+  onExpired,
+}: {
+  canTrustDevice: boolean;
+  onEnabled: (user: User, codes: string[]) => void;
+  onExpired: () => void;
+}) {
+  const [qr, setQr] = useState<{ secret: string; qrSvg: string } | null>(null);
+  const [code, setCode] = useState("");
+  const [trust, setTrust] = useState(false);
+  const { error, busy, submit, setError } = useSubmit(async () => {
+    const res = await api.twoFactorEnable(code, trust);
+    onEnabled(res.user, res.backupCodes);
+  }, onExpired);
+
+  useEffect(() => {
+    api
+      .twoFactorSetup()
+      .then(setQr)
+      .catch((err) => ((err as { status?: number }).status === 401 ? onExpired() : setError((err as Error).message)));
+  }, []);
+
+  return (
+    <Card onSubmit={submit} wide>
+      <div className="space-y-2 text-sm">
+        <p className="font-medium">Włącz kody logowania w telefonie</p>
+        <ol className="list-decimal space-y-1 pl-5 text-muted-foreground">
+          <li>Zainstaluj aplikację Google Authenticator albo Microsoft Authenticator.</li>
+          <li>W aplikacji dodaj konto i zeskanuj ten kod.</li>
+          <li>Wpisz 6 cyfr, które pokaże aplikacja.</li>
+        </ol>
+      </div>
+      {qr ? (
+        <div className="space-y-2">
+          <div className="mx-auto w-48 rounded bg-white p-2" dangerouslySetInnerHTML={{ __html: qr.qrSvg }} />
+          <details className="text-xs text-muted-foreground">
+            <summary className="cursor-pointer">Nie da się zeskanować? Wpisz klucz ręcznie</summary>
+            <code className="mt-1 block break-all font-mono text-foreground">{qr.secret.replace(/(.{4})/g, "$1 ").trim()}</code>
+          </details>
+        </div>
+      ) : (
+        !error && <p className="text-sm text-muted-foreground">Przygotowuję kod…</p>
+      )}
+      <CodeInput value={code} onChange={setCode} />
+      <TrustDevice allowed={canTrustDevice} checked={trust} onChange={setTrust} />
+      <ErrorLine error={error} />
+      <Button type="submit" className="w-full" disabled={busy || !qr || code.length !== 6}>
+        {busy ? "Sprawdzam…" : "Włącz"}
+      </Button>
+    </Card>
+  );
+}
+
+function VerifyCode({
+  canTrustDevice,
+  onVerified,
+  onExpired,
+}: {
+  canTrustDevice: boolean;
+  onVerified: (user: User) => void;
+  onExpired: () => void;
+}) {
+  const [code, setCode] = useState("");
+  const [trust, setTrust] = useState(false);
+  const { error, busy, submit } = useSubmit(async () => {
+    const res = await api.twoFactorVerify(code, trust);
+    onVerified(res.user);
+  }, onExpired);
+  const looksComplete = /^\d{6}$/.test(code) || code.replace(/[^a-z0-9]/gi, "").length === 8;
+  return (
+    <Card onSubmit={submit}>
+      <p className="text-sm text-muted-foreground">Wpisz kod z aplikacji w telefonie. Bez telefonu użyj jednego z kodów awaryjnych.</p>
+      <CodeInput value={code} onChange={setCode} allowBackup />
+      <TrustDevice allowed={canTrustDevice} checked={trust} onChange={setTrust} />
+      <ErrorLine error={error} />
+      <Button type="submit" className="w-full" disabled={busy || !looksComplete}>
+        {busy ? "Sprawdzam…" : "Zaloguj"}
+      </Button>
+      <Button variant="ghost" className="w-full" onClick={onExpired}>
+        Wróć do hasła
+      </Button>
+    </Card>
+  );
+}
+
+function BackupCodes({ codes, onDone }: { codes: string[]; onDone: () => void }) {
+  const [saved, setSaved] = useState(false);
+  return (
+    <Card wide>
+      <div className="space-y-1 text-sm">
+        <p className="font-medium">Kody awaryjne</p>
+        <p className="text-muted-foreground">
+          Każdy działa raz, gdy nie masz przy sobie telefonu. Wydrukuj je albo zapisz w bezpiecznym miejscu. Nie pokażemy ich drugi raz.
+        </p>
+      </div>
+      <ol className="grid grid-cols-2 gap-x-6 gap-y-1 font-mono text-base">
+        {codes.map((c) => (
+          <li key={c}>{c}</li>
+        ))}
+      </ol>
+      <div className="flex gap-2 print:hidden">
+        <Button variant="outline" className="flex-1" onClick={() => window.print()}>
+          Drukuj
+        </Button>
+      </div>
+      <label className="flex items-center gap-2 text-sm print:hidden">
+        <input type="checkbox" checked={saved} onChange={(e) => setSaved(e.target.checked)} />
+        Mam zapisane kody
+      </label>
+      <Button className="w-full print:hidden" disabled={!saved} onClick={onDone}>
+        Przejdź do Horarium
+      </Button>
+    </Card>
+  );
+}
+
+function PasswordForm({ onPassword }: { onPassword: (result: Awaited<ReturnType<typeof api.login>>) => void }) {
   const [login, setLogin] = useState("");
   const [password, setPassword] = useState("");
   const [showPassword, setShowPassword] = useState(false);
@@ -17,8 +245,7 @@ export function Login({ onLogin }: { onLogin: (user: User) => void }) {
     setBusy(true);
     setError(null);
     try {
-      const { user } = await api.login(login, password);
-      onLogin(user);
+      onPassword(await api.login(login, password));
     } catch (err) {
       setError((err as Error).message);
     } finally {
@@ -32,7 +259,7 @@ export function Login({ onLogin }: { onLogin: (user: User) => void }) {
       <form onSubmit={submit} className="m-auto w-full max-w-xs space-y-4 rounded-lg border border-border bg-surface p-6 shadow-sm">
         <h1 className="text-lg font-semibold text-primary">Horarium · DentaPlus+</h1>
         <div className="space-y-1">
-          <Label htmlFor="login">Login</Label>
+          <Label htmlFor="login">E-mail</Label>
           <Input
             id="login"
             autoComplete="username"

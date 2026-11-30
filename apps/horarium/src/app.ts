@@ -1,7 +1,7 @@
 import { policedFastify, tagGuard } from "./route-policy.js";
 import fastifyStatic from "@fastify/static";
 import { type FastifyInstance, type FastifyReply, type FastifyRequest } from "fastify";
-import { HIDDEN_REPORTS, login, logout, ROLES, userForToken, type Role, type User } from "./auth.js";
+import { checkCredentials, HIDDEN_REPORTS, logout, openSession, ROLES, SESSION_MAX_AGE_SECONDS, userForToken, type Role, type User } from "./auth.js";
 import { audit, type Db } from "./db.js";
 import { registerHiddenReports } from "./hidden-reports.js";
 import { registerIntake } from "./intake.js";
@@ -11,6 +11,7 @@ import { movedVisitText, type SendSms } from "./sms.js";
 import { registerServices } from "./services.js";
 import { CLINIC_TZ, registerSettings } from "./settings.js";
 import { registerStatistics } from "./statistics.js";
+import { afterPassword, registerTwoFactor, type TwoFactorConfig } from "./two-factor.js";
 
 declare module "fastify" {
   interface FastifyRequest {
@@ -175,6 +176,11 @@ export interface AppOptions {
   loginLimiter?: LoginLimiter;
   /** Texts patients (the clinic's TG200 gateway); without it "Powiadom pacjenta" says SMS is off. */
   sendSms?: SendSms;
+  /**
+   * Second factor after the password (authenticator app, backup codes, trusted clinic computers).
+   * Always on in the clinic; `false` only in tests that are not about logging in.
+   */
+  twoFactor?: TwoFactorConfig | false;
 }
 
 // Request logs keep the path only: search queries (?q=surname or phone) must not land in log files.
@@ -191,6 +197,7 @@ export function buildApp(db: Db, opts: AppOptions = {}): FastifyInstance {
     logger: opts.logger ? { serializers: LOG_SERIALIZERS, stream: opts.logStream } : false,
   });
   const limiter = opts.loginLimiter ?? createLoginLimiter();
+  const twoFactor = opts.twoFactor === false ? null : (opts.twoFactor ?? { key: null, trustedNetworks: [], trustedExclude: [] });
 
   // The reception UI is a static build served by this same process: one service to run and watch.
   if (opts.webRoot) {
@@ -245,16 +252,18 @@ export function buildApp(db: Db, opts: AppOptions = {}): FastifyInstance {
           .code(429)
           .send({ error: `Za dużo nieudanych prób. Spróbuj za ${Math.ceil(wait / 60)} min.` });
       }
-      const result = await login(db, req.body.login, req.body.password);
-      if (!result) {
+      const user = await checkCredentials(db, req.body.login, req.body.password);
+      if (!user) {
         limiter.fail(req.ip, req.body.login);
         await audit(db, null, "auth.failed", "login", req.body.login.toLowerCase().slice(0, 64), { ip: req.ip });
         return reply.code(401).send({ error: "Zły login lub hasło." });
       }
       limiter.succeed(req.ip, req.body.login);
-      await audit(db, result.user.id, "auth.login", "user", result.user.id);
-      reply.header("set-cookie", `session=${result.token}; HttpOnly; SameSite=Strict; Path=/; Max-Age=43200`);
-      return result;
+      if (twoFactor) return afterPassword(db, req, reply, user, twoFactor);
+      const token = await openSession(db, user.id);
+      await audit(db, user.id, "auth.login", "user", user.id);
+      reply.header("set-cookie", `session=${token}; HttpOnly; SameSite=Strict; Path=/; Max-Age=${SESSION_MAX_AGE_SECONDS}`);
+      return { token, user };
     },
   );
 
@@ -275,6 +284,7 @@ export function buildApp(db: Db, opts: AppOptions = {}): FastifyInstance {
   registerIntake(app, db, { desk: guard(WRITE_ROLES) }, limiter);
   registerStatistics(app, db, { stats: guard(["admin", "doctor"]), admin: guard(ADMIN), checkout: guard(["admin", "reception", "doctor", "hygienist"]) });
   registerHiddenReports(app, db, { hidden: featureGuard(HIDDEN_REPORTS) });
+  if (twoFactor) registerTwoFactor(app, db, { limiter, config: twoFactor, admin: guard(ADMIN) });
 
   // --- patients ---------------------------------------------------------------------------
   app.get<{ Querystring: { q?: string; limit?: number } }>(

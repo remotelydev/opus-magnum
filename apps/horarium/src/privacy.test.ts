@@ -15,7 +15,7 @@ describe("patient data stays out of logs", { skip: TEST_DATABASE_URL ? false : "
         done();
       },
     });
-    const app = buildApp(db, { logger: true, logStream });
+    const app = buildApp(db, { logger: true, logStream, twoFactor: false });
     await createUser(db, { login: "recepcja", name: "Recepcja", role: "reception", password: "correct-horse-battery" });
     const session = await app.inject({
       method: "POST",

@@ -23,6 +23,11 @@ services:
     restart: always
     environment:
       DATABASE_URL: postgres://horarium:${POSTGRES_PASSWORD}@db:5432/horarium
+      # Encrypts the authenticator-app secrets; not in the database, so a database copy alone cannot make codes.
+      HORARIUM_TOTP_KEY: ${HORARIUM_TOTP_KEY:?HORARIUM_TOTP_KEY missing in deploy/.env}
+      # Computers here may be remembered for 30 days (second factor once a month). Never the VPN.
+      TRUSTED_NETWORKS: ${TRUSTED_NETWORKS:-}
+      TRUSTED_EXCLUDE: ${TRUSTED_EXCLUDE:-}
       TG200_HOST: ${TG200_HOST:-}
       TG200_PORT: ${TG200_PORT:-}
       TG200_USERNAME: ${TG200_USERNAME:-}

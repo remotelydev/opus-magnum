@@ -41,7 +41,7 @@ describe("patient registration on the iPad", { skip: TEST_DATABASE_URL ? false :
 
   before(async () => {
     db = await freshDb();
-    app = buildApp(db, { loginLimiter: createLoginLimiter({ maxPerLogin: 1000, maxPerAddress: 1000 }) });
+    app = buildApp(db, { loginLimiter: createLoginLimiter({ maxPerLogin: 1000, maxPerAddress: 1000 }), twoFactor: false });
     await createUser(db, { login: "recepcja", name: "Recepcja", role: "reception", password: PASSWORD });
     await createUser(db, { login: "dr.nowak", name: "Dr Nowak", role: "doctor", password: PASSWORD });
     desk = (await call("POST", "/api/auth/login", {}, { login: "recepcja", password: PASSWORD })).body.token;

@@ -9,6 +9,16 @@ export interface User {
   /** Features switched on for this login only, e.g. "hidden_reports". */
   features: string[];
 }
+/**
+ * After the password: a full session (trusted clinic computer), or a pending one that first sets up the
+ * authenticator app ("setup") or takes its code ("verify").
+ */
+export interface LoginResult {
+  user: User;
+  twoFactor?: "setup" | "verify";
+  /** Whether this computer is in the clinic network and may be remembered for 30 days. */
+  canTrustDevice?: boolean;
+}
 /** Doctors and hygienists: they treat, they do not book. */
 export const isClinical = (role: User["role"]) => role === "doctor" || role === "hygienist";
 
@@ -346,7 +356,12 @@ const qs = (params: Record<string, string | number | undefined>) =>
   ).toString();
 
 export const api = {
-  login: (login: string, password: string) => request<{ user: User }>("POST", "/api/auth/login", { login, password }),
+  login: (login: string, password: string) => request<LoginResult>("POST", "/api/auth/login", { login, password }),
+  twoFactorSetup: () => request<{ secret: string; uri: string; qrSvg: string }>("POST", "/api/auth/2fa/setup"),
+  twoFactorEnable: (code: string, trustDevice: boolean) =>
+    request<{ user: User; backupCodes: string[]; trustedDevice: boolean }>("POST", "/api/auth/2fa/enable", { code, trustDevice }),
+  twoFactorVerify: (code: string, trustDevice: boolean) =>
+    request<{ user: User; trustedDevice: boolean; backupCodesLeft: number }>("POST", "/api/auth/2fa/verify", { code, trustDevice }),
   logout: () => request<{ ok: true }>("POST", "/api/auth/logout"),
   me: () => request<User>("GET", "/api/me"),
   sites: () => request<Site[]>("GET", "/api/sites"),

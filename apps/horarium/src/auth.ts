@@ -4,6 +4,8 @@ import type { Db } from "./db.js";
 
 const scryptAsync = promisify(scrypt) as (pw: string, salt: Buffer, len: number) => Promise<Buffer>;
 const SESSION_HOURS = 12;
+/** A password-only session lives this long: time to type the code from the phone, nothing more. */
+const PENDING_SESSION_MINUTES = 10;
 export const MIN_PASSWORD_LENGTH = 10;
 
 export const ROLES = ["admin", "reception", "doctor", "hygienist"] as const;
@@ -89,14 +91,46 @@ export async function login(
 ): Promise<{ token: string; user: User } | null> {
   const user = await checkCredentials(db, loginName, password);
   if (!user) return null;
+  return { token: await openSession(db, user.id), user };
+}
+
+/**
+ * Opens a session. A pending one (password checked, second factor not yet) lasts 10 minutes and is
+ * refused by every route except the second-factor ones.
+ */
+export async function openSession(db: Db, userId: number, opts: { pending?: boolean } = {}): Promise<string> {
   await db.query("DELETE FROM sessions WHERE expires_at < now()");
   const token = randomBytes(32).toString("base64url");
   await db.query(
-    "INSERT INTO sessions (token_hash, user_id, expires_at) VALUES ($1, $2, now() + make_interval(hours => $3))",
-    [sha256(token), user.id, SESSION_HOURS],
+    opts.pending
+      ? "INSERT INTO sessions (token_hash, user_id, expires_at, pending) VALUES ($1, $2, now() + make_interval(mins => $3), true)"
+      : "INSERT INTO sessions (token_hash, user_id, expires_at) VALUES ($1, $2, now() + make_interval(hours => $3))",
+    [sha256(token), userId, opts.pending ? PENDING_SESSION_MINUTES : SESSION_HOURS],
   );
-  return { token, user };
+  return token;
 }
+
+/** The user of a pending session, or null. */
+export async function pendingUserForToken(db: Db, token: string): Promise<User | null> {
+  const { rows } = await db.query(
+    `SELECT u.id, u.login, u.name, u.role, u.staff_id, u.features
+       FROM sessions s JOIN users u ON u.id = s.user_id
+      WHERE s.token_hash = $1 AND s.pending AND s.expires_at > now() AND u.active`,
+    [sha256(token)],
+  );
+  return rows[0] ? toUser(rows[0]) : null;
+}
+
+/** Turns a pending session into a full 12-hour one, once the second factor is through. */
+export async function completeSession(db: Db, token: string): Promise<void> {
+  await db.query(
+    "UPDATE sessions SET pending = false, expires_at = now() + make_interval(hours => $2) WHERE token_hash = $1 AND pending",
+    [sha256(token), SESSION_HOURS],
+  );
+}
+
+export const SESSION_MAX_AGE_SECONDS = SESSION_HOURS * 3600;
+export const PENDING_MAX_AGE_SECONDS = PENDING_SESSION_MINUTES * 60;
 
 /** Opaque random token and the hash stored for it (sessions, paired tablets). */
 export function newToken(): { token: string; hash: string } {
@@ -110,7 +144,7 @@ export async function userForToken(db: Db, token: string): Promise<User | null> 
   const { rows } = await db.query(
     `SELECT u.id, u.login, u.name, u.role, u.staff_id, u.features
        FROM sessions s JOIN users u ON u.id = s.user_id
-      WHERE s.token_hash = $1 AND s.expires_at > now() AND u.active`,
+      WHERE s.token_hash = $1 AND NOT s.pending AND s.expires_at > now() AND u.active`,
     [sha256(token)],
   );
   return rows[0] ? toUser(rows[0]) : null;
