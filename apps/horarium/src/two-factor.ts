@@ -38,6 +38,12 @@ export interface TwoFactorConfig {
   trustedNetworks: string[];
   /** Addresses inside those networks that are never trusted, e.g. the router VPN clients come through. */
   trustedExclude: string[];
+  /**
+   * OPEN_SIGNUP=on: anyone may ask for an account, also from outside the clinic (through the tunnel).
+   * The account still stays off until an admin approves it, and needs the second factor at every
+   * login from outside. Computers outside TRUSTED_NETWORKS are still never remembered.
+   */
+  openSignup?: boolean;
 }
 
 const sha256 = (s: string) => createHash("sha256").update(s).digest("hex");
@@ -289,5 +295,6 @@ export function twoFactorFromEnv(env: NodeJS.ProcessEnv): TwoFactorConfig {
     key: parseKey(env.HORARIUM_TOTP_KEY),
     trustedNetworks: list(env.TRUSTED_NETWORKS),
     trustedExclude: list(env.TRUSTED_EXCLUDE),
+    openSignup: ["on", "1", "true", "yes"].includes((env.OPEN_SIGNUP ?? "").trim().toLowerCase()),
   };
 }

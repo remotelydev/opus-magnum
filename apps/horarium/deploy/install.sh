@@ -34,6 +34,11 @@ set -a; source .env; set +a
 COMPOSE=(docker compose -f docker-compose.yml)
 if [[ -n "${HORARIUM_DOMAIN:-}" && -n "${CLOUDFLARE_API_TOKEN:-}" ]]; then
   COMPOSE+=(-f docker-compose.https.yml)
+  if [[ -n "${TUNNEL_TOKEN:-}" ]]; then
+    COMPOSE+=(-f docker-compose.tunnel.yml)
+  fi
+elif [[ -n "${TUNNEL_TOKEN:-}" ]]; then
+  echo "TUNNEL_TOKEN is set but HTTPS is not: run deploy/https.sh first. The tunnel stays off." >&2
 fi
 "${COMPOSE[@]}" up -d --build --remove-orphans
 for _ in $(seq 1 60); do
@@ -42,7 +47,7 @@ for _ in $(seq 1 60); do
 done
 curl -fs "http://127.0.0.1:${HORARIUM_PORT:-8790}/health" >/dev/null || { "${COMPOSE[@]}" logs --tail 50 app; exit 1; }
 echo "Horarium is up at http://$(hostname -I | awk '{print $1}'):${HORARIUM_PORT:-8790} ($(git -C "$REPO" rev-parse --short HEAD))"
-if [[ ${#COMPOSE[@]} -gt 4 ]]; then
+if [[ -n "${HORARIUM_DOMAIN:-}" && -n "${CLOUDFLARE_API_TOKEN:-}" ]]; then
   for _ in $(seq 1 45); do
     curl -fs --resolve "$HORARIUM_DOMAIN:443:127.0.0.1" "https://$HORARIUM_DOMAIN/health" >/dev/null 2>&1 && break
     sleep 2
@@ -52,5 +57,17 @@ if [[ ${#COMPOSE[@]} -gt 4 ]]; then
   else
     echo "HTTPS is not ready yet (certificate). Last Caddy lines:" >&2
     "${COMPOSE[@]}" logs --tail 20 caddy >&2
+  fi
+fi
+if [[ " ${COMPOSE[*]} " == *" docker-compose.tunnel.yml "* ]]; then
+  for _ in $(seq 1 30); do
+    "${COMPOSE[@]}" logs cloudflared 2>&1 | grep -q "Registered tunnel connection" && break
+    sleep 2
+  done
+  if "${COMPOSE[@]}" logs cloudflared 2>&1 | grep -q "Registered tunnel connection"; then
+    echo "Tunnel is connected: Horarium answers at its public hostname from Cloudflare Zero Trust."
+  else
+    echo "The tunnel has not connected yet. Last lines:" >&2
+    "${COMPOSE[@]}" logs --tail 20 cloudflared >&2
   fi
 fi

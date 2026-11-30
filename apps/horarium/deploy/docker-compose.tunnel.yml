@@ -1,0 +1,20 @@
+# Access from outside the clinic through a Cloudflare Tunnel: added by install.sh when deploy/.env has
+# TUNNEL_TOKEN (set with deploy/tunnel.sh) and HTTPS is on. The tunnel connects out to Cloudflare, so
+# nothing is opened on the router. In Cloudflare the public hostname points at http://caddy:8080.
+services:
+  caddy:
+    command: ["caddy", "run", "--config", "/etc/caddy/Caddyfile.tunnel", "--adapter", "caddyfile"]
+    volumes:
+      - ./caddy/Caddyfile.tunnel:/etc/caddy/Caddyfile.tunnel:ro
+  cloudflared:
+    image: cloudflare/cloudflared:2025.8.1
+    restart: always
+    command: ["tunnel", "--no-autoupdate", "run"]
+    environment:
+      TUNNEL_TOKEN: ${TUNNEL_TOKEN:?TUNNEL_TOKEN missing in deploy/.env}
+    networks:
+      proxy:
+        # Caddy trusts the visitor address only from here (Caddyfile.tunnel).
+        ipv4_address: 172.30.90.11
+    depends_on:
+      - caddy
