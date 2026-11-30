@@ -67,6 +67,8 @@ test("splitStaffName cuts the clinic off the name", () => {
   assert.deepEqual(splitStaffName("Weronika Nowak  Poddębice"), { name: "Weronika Nowak", siteId: "poddebice" });
   assert.deepEqual(splitStaffName("Laura Orto Turek"), { name: "Laura Orto", siteId: "turek" });
   assert.equal(splitStaffName("Rejestracja"), null);
+  assert.deepEqual(splitStaffName("Stanisław  Budecki"), { name: "Stanisław Budecki", siteId: "turek" }, "no suffix, clinic known");
+  assert.deepEqual(splitStaffName("Mariusz Drobnik"), { name: "Mariusz Drobnik", siteId: "poddebice" });
 });
 
 test("normalizeVisit maps Versum statuses and tags", () => {

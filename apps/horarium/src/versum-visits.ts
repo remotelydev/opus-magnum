@@ -7,7 +7,8 @@
 // Mapping (agreed with the clinic):
 // - Staff: Versum has one entry per person and clinic ("Paweł Trumpus Turek", "Paweł Trumpus
 //   Poddębice"). The clinic suffix is cut off: one Horarium staff member, the clinic goes on each visit.
-//   "Higieny" becomes one calendar. An entry without a clinic suffix is reported and its visits skipped.
+//   "Higieny" becomes one calendar. An entry without a clinic suffix gets the clinic from STAFF_WITHOUT_SUFFIX,
+//   or is reported and its visits skipped.
 // - Double bookings (one person, two visits at once) were allowed in Versum: kept, marked overlap_allowed.
 // - Status: removed in Versum → "deleted" (history only); tag "odwołano" → "cancelled"; finalised →
 //   "done"; tag "pacjent potwierdzony" → "confirmed"; otherwise "booked". Other tags are kept as tags.
@@ -24,10 +25,20 @@ const SITE_SUFFIXES: [RegExp, string][] = [
   [/\s+Podd[eę]bice$/i, "poddebice"],
 ];
 
+/**
+ * Versum entries without a clinic in the name, and the clinic the clinic says they worked at
+ * (Bartosz, 30.11). Keys are the name with single spaces; an entry not listed here is skipped and reported.
+ */
+export const STAFF_WITHOUT_SUFFIX: Record<string, string> = {
+  "Stanisław Budecki": "turek",
+  "Mariusz Drobnik": "poddebice",
+};
+
 /** "Paweł  Trumpus Turek" → { name: "Paweł Trumpus", siteId: "turek" }; null when no clinic suffix. */
-export function splitStaffName(raw: string): { name: string; siteId: string } | null {
+export function splitStaffName(raw: string, known: Record<string, string> = STAFF_WITHOUT_SUFFIX): { name: string; siteId: string } | null {
   const clean = raw.replace(/\s+/g, " ").trim();
   for (const [re, siteId] of SITE_SUFFIXES) if (re.test(clean)) return { name: clean.replace(re, "").trim(), siteId };
+  if (known[clean]) return { name: clean, siteId: known[clean] };
   return null;
 }
 
