@@ -43,12 +43,19 @@ export function Login({ onLogin }: { onLogin: (user: User) => void }) {
     return (
       <SetupApp
         canTrustDevice={stage.canTrustDevice}
-        onEnabled={(user, codes) => setStage({ step: "backupCodes", user, codes })}
+        onEnabled={(user, codes) => (codes.length ? setStage({ step: "backupCodes", user, codes }) : onLogin(user))}
         onExpired={restart}
       />
     );
   }
-  return <VerifyCode canTrustDevice={stage.canTrustDevice} onVerified={onLogin} onExpired={restart} />;
+  return (
+    <VerifyCode
+      canTrustDevice={stage.canTrustDevice}
+      hasBackupCodes={stage.user.role === "admin"}
+      onVerified={onLogin}
+      onExpired={restart}
+    />
+  );
 }
 
 function Card({ children, onSubmit, wide }: { children: ReactNode; onSubmit?: (e: FormEvent) => void; wide?: boolean }) {
@@ -185,10 +192,12 @@ function SetupApp({
 
 function VerifyCode({
   canTrustDevice,
+  hasBackupCodes,
   onVerified,
   onExpired,
 }: {
   canTrustDevice: boolean;
+  hasBackupCodes: boolean;
   onVerified: (user: User) => void;
   onExpired: () => void;
 }) {
@@ -201,8 +210,11 @@ function VerifyCode({
   const looksComplete = /^\d{6}$/.test(code) || code.replace(/[^a-z0-9]/gi, "").length === 8;
   return (
     <Card onSubmit={submit}>
-      <p className="text-sm text-muted-foreground">Wpisz kod z aplikacji w telefonie. Bez telefonu użyj jednego z kodów awaryjnych.</p>
-      <CodeInput value={code} onChange={setCode} allowBackup />
+      <p className="text-sm text-muted-foreground">
+        Wpisz kod z aplikacji w telefonie.{" "}
+        {hasBackupCodes ? "Bez telefonu użyj jednego z kodów awaryjnych." : "Bez telefonu poproś administratora o reset aplikacji."}
+      </p>
+      <CodeInput value={code} onChange={setCode} allowBackup={hasBackupCodes} />
       <TrustDevice allowed={canTrustDevice} checked={trust} onChange={setTrust} />
       <ErrorLine error={error} />
       <Button type="submit" className="w-full" disabled={busy || !looksComplete}>

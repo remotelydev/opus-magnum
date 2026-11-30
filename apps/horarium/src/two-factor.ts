@@ -189,7 +189,9 @@ export function registerTwoFactor(
         return reply.code(400).send({ error: "Kod się nie zgadza. Sprawdź, czy telefon ma dobrą godzinę, i wpisz nowy kod." });
       }
       limiter.succeed(req.ip, key);
-      const backupCodes = newBackupCodes();
+      // Only admins get backup codes. Reception and doctors who lose their phone ask an admin to reset
+      // the second factor on "Konta" (Bartosz, 30.11), so they never see or have to keep a list of codes.
+      const backupCodes = p.user.role === "admin" ? newBackupCodes() : [];
       await db.query(
         `UPDATE users SET totp_secret = totp_pending_secret, totp_pending_secret = NULL, totp_enabled_at = now(), totp_last_step = $2
           WHERE id = $1`,
