@@ -70,6 +70,7 @@ test("splitStaffName cuts the clinic off the name", () => {
   assert.deepEqual(splitStaffName("Stanisław  Budecki"), { name: "Stanisław Budecki", siteId: "turek" }, "no suffix, clinic known");
   assert.deepEqual(splitStaffName("Mariusz Drobnik"), { name: "Mariusz Drobnik", siteId: "poddebice" });
   assert.deepEqual(splitStaffName("Paweł Trumpus MIT"), { name: "Paweł Trumpus", siteId: "turek" }, "same person as his Turek calendar");
+  assert.deepEqual(splitStaffName("Bartosz Matusiak DentaPlus"), { name: "Bartosz Matusiak", siteId: "poddebice" });
 });
 
 test("normalizeVisit maps Versum statuses and tags", () => {
