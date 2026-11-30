@@ -39,7 +39,8 @@ services:
       - ./import:/import:ro
     ports:
       # Reachable from the clinic LAN (and the VPN). Never forward this port on the router.
-      - "${HORARIUM_PORT:-8790}:8790"
+      # HORARIUM_BIND=127.0.0.1 closes this plain-HTTP port once https://horarium.dentaplus.pl works.
+      - "${HORARIUM_BIND:-0.0.0.0}:${HORARIUM_PORT:-8790}:8790"
     depends_on:
       db:
         condition: service_healthy

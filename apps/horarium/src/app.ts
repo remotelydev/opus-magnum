@@ -182,6 +182,11 @@ export interface AppOptions {
    * Always on in the clinic; `false` only in tests that are not about logging in.
    */
   twoFactor?: TwoFactorConfig | false;
+  /**
+   * Address of the HTTPS proxy in front (Caddy on the clinic server). Only requests coming from it may
+   * name the real client in X-Forwarded-For; everyone else is judged by their own address.
+   */
+  trustProxy?: string;
 }
 
 // Request logs keep the path only: search queries (?q=surname or phone) must not land in log files.
@@ -196,6 +201,7 @@ const LOG_SERIALIZERS = {
 export function buildApp(db: Db, opts: AppOptions = {}): FastifyInstance {
   const app = policedFastify({
     logger: opts.logger ? { serializers: LOG_SERIALIZERS, stream: opts.logStream } : false,
+    ...(opts.trustProxy ? { trustProxy: opts.trustProxy } : {}),
   });
   const limiter = opts.loginLimiter ?? createLoginLimiter();
   const twoFactor = opts.twoFactor === false ? null : (opts.twoFactor ?? { key: null, trustedNetworks: [], trustedExclude: [] });

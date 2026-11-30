@@ -31,10 +31,26 @@ add_setting TRUSTED_EXCLUDE "192.168.1.1"
 mkdir -p import
 set -a; source .env; set +a
 
-docker compose up -d --build
+COMPOSE=(docker compose -f docker-compose.yml)
+if [[ -n "${HORARIUM_DOMAIN:-}" && -n "${CLOUDFLARE_API_TOKEN:-}" ]]; then
+  COMPOSE+=(-f docker-compose.https.yml)
+fi
+"${COMPOSE[@]}" up -d --build --remove-orphans
 for _ in $(seq 1 60); do
   curl -fs "http://127.0.0.1:${HORARIUM_PORT:-8790}/health" >/dev/null 2>&1 && break
   sleep 2
 done
-curl -fs "http://127.0.0.1:${HORARIUM_PORT:-8790}/health" >/dev/null || { docker compose logs --tail 50 app; exit 1; }
+curl -fs "http://127.0.0.1:${HORARIUM_PORT:-8790}/health" >/dev/null || { "${COMPOSE[@]}" logs --tail 50 app; exit 1; }
 echo "Horarium is up at http://$(hostname -I | awk '{print $1}'):${HORARIUM_PORT:-8790} ($(git -C "$REPO" rev-parse --short HEAD))"
+if [[ ${#COMPOSE[@]} -gt 4 ]]; then
+  for _ in $(seq 1 45); do
+    curl -fs --resolve "$HORARIUM_DOMAIN:443:127.0.0.1" "https://$HORARIUM_DOMAIN/health" >/dev/null 2>&1 && break
+    sleep 2
+  done
+  if curl -fs --resolve "$HORARIUM_DOMAIN:443:127.0.0.1" "https://$HORARIUM_DOMAIN/health" >/dev/null 2>&1; then
+    echo "HTTPS is up at https://$HORARIUM_DOMAIN"
+  else
+    echo "HTTPS is not ready yet (certificate). Last Caddy lines:" >&2
+    "${COMPOSE[@]}" logs --tail 20 caddy >&2
+  fi
+fi
