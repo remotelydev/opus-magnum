@@ -2,11 +2,12 @@ import { Button } from "@opus-magnum/dentaplus-ui/components/button";
 import { Input, Label } from "@opus-magnum/dentaplus-ui/components/field";
 import { EyeIcon, EyeSlashIcon } from "@heroicons/react/20/solid";
 import { useEffect, useState, type FormEvent, type ReactNode } from "react";
-import { api, type User } from "../lib/api.ts";
+import { api, type RequestableRole, type User } from "../lib/api.ts";
 import { ThemeToggle } from "./ThemeToggle.tsx";
 
 type Stage =
-  | { step: "password" }
+  | { step: "password"; notice?: string }
+  | { step: "register" }
   | { step: "setup" | "verify"; user: User; canTrustDevice: boolean }
   | { step: "backupCodes"; user: User; codes: string[] };
 
@@ -14,9 +15,21 @@ export function Login({ onLogin }: { onLogin: (user: User) => void }) {
   const [stage, setStage] = useState<Stage>({ step: "password" });
   const restart = () => setStage({ step: "password" });
 
+  if (stage.step === "register") {
+    return (
+      <RegisterForm
+        onCancel={restart}
+        onDone={() =>
+          setStage({ step: "password", notice: "Prośba wysłana. Zalogujesz się, gdy administrator zatwierdzi konto." })
+        }
+      />
+    );
+  }
   if (stage.step === "password") {
     return (
       <PasswordForm
+        notice={stage.notice}
+        onRegister={() => setStage({ step: "register" })}
         onPassword={(result) =>
           result.twoFactor
             ? setStage({ step: result.twoFactor, user: result.user, canTrustDevice: !!result.canTrustDevice })
@@ -233,7 +246,100 @@ function BackupCodes({ codes, onDone }: { codes: string[]; onDone: () => void })
   );
 }
 
-function PasswordForm({ onPassword }: { onPassword: (result: Awaited<ReturnType<typeof api.login>>) => void }) {
+const ROLE_CHOICES: Array<{ id: RequestableRole; label: string }> = [
+  { id: "reception", label: "Recepcja" },
+  { id: "doctor", label: "Lekarz" },
+  { id: "hygienist", label: "Higienistka" },
+];
+
+function RegisterForm({ onCancel, onDone }: { onCancel: () => void; onDone: () => void }) {
+  const [name, setName] = useState("");
+  const [login, setLogin] = useState("");
+  const [password, setPassword] = useState("");
+  const [repeat, setRepeat] = useState("");
+  const [role, setRole] = useState<RequestableRole>("reception");
+  const { error, busy, submit, setError } = useSubmit(async () => {
+    await api.register({ name, login, password, role });
+    onDone();
+  }, onCancel);
+  const tooShort = password.length > 0 && password.length < 10;
+  const mismatch = repeat.length > 0 && repeat !== password;
+  return (
+    <Card
+      wide
+      onSubmit={(e) => {
+        e.preventDefault();
+        if (password !== repeat) return setError("Hasła się różnią.");
+        void submit();
+      }}
+    >
+      <p className="text-sm text-muted-foreground">
+        Załóż swoje konto. Zadziała, gdy administrator je zatwierdzi. Przy pierwszym logowaniu włączysz kody w telefonie.
+      </p>
+      <div className="space-y-1">
+        <Label htmlFor="name">Imię i nazwisko</Label>
+        <Input id="name" autoComplete="name" value={name} onChange={(e) => setName(e.target.value)} autoFocus />
+      </div>
+      <div className="space-y-1">
+        <Label htmlFor="email">E-mail (to będzie login)</Label>
+        <Input
+          id="email"
+          type="email"
+          autoComplete="username"
+          autoCapitalize="none"
+          spellCheck={false}
+          value={login}
+          onChange={(e) => setLogin(e.target.value)}
+        />
+      </div>
+      <fieldset className="space-y-1">
+        <legend className="text-sm font-medium">Stanowisko</legend>
+        <div className="flex gap-3 text-sm">
+          {ROLE_CHOICES.map((r) => (
+            <label key={r.id} className="flex items-center gap-1.5">
+              <input type="radio" name="role" checked={role === r.id} onChange={() => setRole(r.id)} />
+              {r.label}
+            </label>
+          ))}
+        </div>
+      </fieldset>
+      <div className="space-y-1">
+        <Label htmlFor="new-password">Hasło (co najmniej 10 znaków)</Label>
+        <Input id="new-password" type="password" autoComplete="new-password" value={password} onChange={(e) => setPassword(e.target.value)} />
+        {tooShort && <p className="text-xs text-destructive">Za krótkie.</p>}
+      </div>
+      <div className="space-y-1">
+        <Label htmlFor="repeat-password">Powtórz hasło</Label>
+        <Input id="repeat-password" type="password" autoComplete="new-password" value={repeat} onChange={(e) => setRepeat(e.target.value)} />
+        {mismatch && <p className="text-xs text-destructive">Hasła się różnią.</p>}
+      </div>
+      <ErrorLine error={error} />
+      <Button type="submit" className="w-full" disabled={busy || name.trim().length < 3 || !login.includes("@") || password.length < 10 || password !== repeat}>
+        {busy ? "Wysyłam…" : "Wyślij prośbę o konto"}
+      </Button>
+      <Button variant="ghost" className="w-full" onClick={onCancel}>
+        Wróć do logowania
+      </Button>
+    </Card>
+  );
+}
+
+function PasswordForm({
+  onPassword,
+  onRegister,
+  notice,
+}: {
+  onPassword: (result: Awaited<ReturnType<typeof api.login>>) => void;
+  onRegister: () => void;
+  notice?: string;
+}) {
+  const [canRegister, setCanRegister] = useState(false);
+  useEffect(() => {
+    api
+      .registerAllowed()
+      .then((r) => setCanRegister(r.allowed))
+      .catch(() => setCanRegister(false));
+  }, []);
   const [login, setLogin] = useState("");
   const [password, setPassword] = useState("");
   const [showPassword, setShowPassword] = useState(false);
@@ -258,6 +364,11 @@ function PasswordForm({ onPassword }: { onPassword: (result: Awaited<ReturnType<
       <ThemeToggle className="absolute top-3 right-3 text-muted-foreground" />
       <form onSubmit={submit} className="m-auto w-full max-w-xs space-y-4 rounded-lg border border-border bg-surface p-6 shadow-sm">
         <h1 className="text-lg font-semibold text-primary">Horarium · DentaPlus+</h1>
+        {notice && (
+          <p role="status" className="rounded-md bg-muted p-2 text-sm">
+            {notice}
+          </p>
+        )}
         <div className="space-y-1">
           <Label htmlFor="login">E-mail</Label>
           <Input
@@ -306,6 +417,11 @@ function PasswordForm({ onPassword }: { onPassword: (result: Awaited<ReturnType<
         <Button type="submit" className="w-full" disabled={busy || !login || !password}>
           {busy ? "Logowanie…" : "Zaloguj"}
         </Button>
+        {canRegister && (
+          <Button variant="ghost" className="w-full" onClick={onRegister}>
+            Nie masz konta? Załóż je
+          </Button>
+        )}
       </form>
     </main>
   );

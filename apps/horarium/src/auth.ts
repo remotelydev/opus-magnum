@@ -83,6 +83,15 @@ export async function checkCredentials(db: Db, loginName: string, password: stri
   return (await verifyPassword(password, row.password_hash)) ? toUser(row) : null;
 }
 
+/** Whether the password is right for an account that was asked for and is not approved yet. */
+export async function awaitingApproval(db: Db, loginName: string, password: string): Promise<boolean> {
+  const { rows } = await db.query(
+    "SELECT password_hash FROM users WHERE login = $1 AND NOT active AND requested_at IS NOT NULL AND approved_at IS NULL",
+    [loginName.toLowerCase()],
+  );
+  return !!rows[0] && (await verifyPassword(password, rows[0].password_hash));
+}
+
 /** Returns a session token, or null for an unknown login or wrong password. */
 export async function login(
   db: Db,
@@ -107,6 +116,7 @@ export async function openSession(db: Db, userId: number, opts: { pending?: bool
       : "INSERT INTO sessions (token_hash, user_id, expires_at) VALUES ($1, $2, now() + make_interval(hours => $3))",
     [sha256(token), userId, opts.pending ? PENDING_SESSION_MINUTES : SESSION_HOURS],
   );
+  if (!opts.pending) await db.query("UPDATE users SET last_login_at = now() WHERE id = $1", [userId]);
   return token;
 }
 
@@ -127,6 +137,7 @@ export async function completeSession(db: Db, token: string): Promise<void> {
     "UPDATE sessions SET pending = false, expires_at = now() + make_interval(hours => $2) WHERE token_hash = $1 AND pending",
     [sha256(token), SESSION_HOURS],
   );
+  await db.query("UPDATE users SET last_login_at = now() WHERE id = (SELECT user_id FROM sessions WHERE token_hash = $1)", [sha256(token)]);
 }
 
 export const SESSION_MAX_AGE_SECONDS = SESSION_HOURS * 3600;
