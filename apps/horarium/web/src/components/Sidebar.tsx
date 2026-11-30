@@ -12,6 +12,7 @@ import {
   SunIcon,
   ClockIcon,
   IdentificationIcon,
+  KeyIcon,
   TagIcon,
   UsersIcon,
   XMarkIcon,
@@ -20,7 +21,7 @@ import type { ComponentType, ReactNode, SVGProps } from "react";
 import { isClinical, type User } from "../lib/api.ts";
 import { useTheme } from "./ThemeToggle.tsx";
 
-export type View = "calendar" | "patients" | "intake" | "sms" | "stats" | "services" | "staff" | "schedule" | "opening";
+export type View = "calendar" | "patients" | "intake" | "sms" | "stats" | "services" | "staff" | "schedule" | "opening" | "accounts";
 
 type Icon = ComponentType<SVGProps<SVGSVGElement>>;
 
@@ -72,6 +73,7 @@ export function Sidebar({
           { id: "staff" as const, label: "Pracownicy", icon: IdentificationIcon },
           { id: "opening" as const, label: "Godziny otwarcia", icon: BuildingStorefrontIcon },
           { id: "services" as const, label: "Usługi i cennik", icon: TagIcon },
+          { id: "accounts" as const, label: "Konta", icon: KeyIcon },
         ]
       : []),
   ];

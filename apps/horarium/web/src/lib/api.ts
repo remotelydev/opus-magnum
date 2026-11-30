@@ -19,6 +19,22 @@ export interface LoginResult {
   /** Whether this computer is in the clinic network and may be remembered for 30 days. */
   canTrustDevice?: boolean;
 }
+/** A staff login as the admin sees it on "Konta". */
+export interface Account {
+  id: number;
+  login: string;
+  name: string;
+  role: User["role"];
+  staffId: number | null;
+  staffName: string | null;
+  active: boolean;
+  /** Asked for on a clinic computer, not approved yet. */
+  pending: boolean;
+  twoFactor: boolean;
+  requestedAt: string | null;
+  lastLoginAt: string | null;
+}
+export type RequestableRole = "reception" | "doctor" | "hygienist";
 /** Doctors and hygienists: they treat, they do not book. */
 export const isClinical = (role: User["role"]) => role === "doctor" || role === "hygienist";
 
@@ -427,6 +443,14 @@ const qs = (params: Record<string, string | number | undefined>) =>
 
 export const api = {
   login: (login: string, password: string) => request<LoginResult>("POST", "/api/auth/login", { login, password }),
+  registerAllowed: () => request<{ allowed: boolean }>("GET", "/api/auth/register"),
+  register: (body: { name: string; login: string; password: string; role: RequestableRole }) =>
+    request<{ ok: true }>("POST", "/api/auth/register", body),
+  accounts: () => request<Account[]>("GET", "/api/users"),
+  updateAccount: (id: number, body: { role?: User["role"]; staffId?: number | null; active?: boolean }) =>
+    request<{ ok: true }>("PATCH", `/api/users/${id}`, body),
+  rejectAccount: (id: number) => request<{ ok: true }>("DELETE", `/api/users/${id}`),
+  resetTwoFactor: (id: number) => request<{ ok: true }>("POST", `/api/users/${id}/2fa/reset`),
   twoFactorSetup: () => request<{ secret: string; uri: string; qrSvg: string }>("POST", "/api/auth/2fa/setup"),
   twoFactorEnable: (code: string, trustDevice: boolean) =>
     request<{ user: User; backupCodes: string[]; trustedDevice: boolean }>("POST", "/api/auth/2fa/enable", { code, trustDevice }),

@@ -36,7 +36,7 @@ Create the first admin login (password from the environment, at least 10 charact
 CLINIC_PASSWORD='change-me-please' pnpm --filter horarium user:create admin admin "Administrator"
 ```
 
-Use the person's e-mail as the login (any address they already have; Horarium sends no mail). Every login needs a second factor: at the first login the person scans a QR code with an authenticator app (Google or Microsoft Authenticator) and gets ten one-time backup codes; later logins ask for the 6-digit code. A computer in the clinic network (`TRUSTED_NETWORKS`, never the VPN) can be remembered for 30 days, so reception types a code once a month. The secrets are encrypted with `HORARIUM_TOTP_KEY` (64 hex characters, `openssl rand -hex 32`); without it nobody gets past the password. An admin resets someone else's second factor with `POST /api/users/:id/2fa/reset`; their own, or with no other admin, on the server:
+Use the person's e-mail as the login (any address they already have; Horarium sends no mail). Every login needs a second factor: at the first login the person scans a QR code with an authenticator app (Google or Microsoft Authenticator) and gets ten one-time backup codes; later logins ask for the 6-digit code. A computer in the clinic network (`TRUSTED_NETWORKS`, never the VPN) can be remembered for 30 days, so reception types a code once a month. The secrets are encrypted with `HORARIUM_TOTP_KEY` (64 hex characters, `openssl rand -hex 32`); without it nobody gets past the password. Reception, doctors and hygienists ask for their own account on a clinic computer ("Nie masz konta? Załóż je" on the login screen, shown only in `TRUSTED_NETWORKS`); it stays off until an admin approves it on "Konta", where admins also tie doctors to their staff card, block accounts and reset someone else's second factor. Admin accounts are only made on the server. their own, or with no other admin, on the server:
 
 ```bash
 pnpm --filter horarium user:reset-2fa anna@example.com
@@ -135,6 +135,8 @@ Without `TEST_DATABASE_URL` the API tests are skipped. CI runs them against a Po
 | POST | `/api/auth/login`, `/api/auth/logout` | anyone |
 | POST | `/api/auth/2fa/setup`, `/api/auth/2fa/enable`, `/api/auth/2fa/verify` (second factor after the password) | 10-minute session from the password |
 | POST | `/api/users/:id/2fa/reset` (someone else's) | admin |
+| GET / POST | `/api/auth/register` (whether this computer may ask; ask for an account) | clinic network only |
+| GET / PATCH / DELETE | `/api/users`, `/api/users/:id` (approve, role, staff card, block; delete only an unapproved request) | admin |
 | GET | `/api/me`, `/api/sites`, `/api/staff`, `/api/services` | any login |
 | POST / PATCH | `/api/staff`, `/api/staff/:id` (name, title, phone, e-mail, sites, active, column order) | admin |
 | POST | `/api/services` | admin |
