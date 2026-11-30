@@ -1,0 +1,16 @@
+# HTTPS in front of Horarium. The name points at the server's clinic address (192.168.1.185),
+# so it only works inside the clinic and over the VPN.
+{$HORARIUM_DOMAIN} {
+	tls {
+		dns cloudflare {env.CLOUDFLARE_API_TOKEN}
+		resolvers 1.1.1.1
+	}
+	encode gzip
+	header Strict-Transport-Security "max-age=31536000"
+	reverse_proxy app:8790
+}
+
+# The old address typed by hand (http://192.168.1.185) goes to the new one.
+:80 {
+	redir https://{$HORARIUM_DOMAIN}{uri} permanent
+}

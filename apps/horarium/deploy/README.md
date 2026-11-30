@@ -32,6 +32,15 @@ Lost phone and no backup codes: another admin resets it in the app, or on the se
 docker compose exec app ./node_modules/.bin/tsx scripts/reset-2fa.ts anna@example.com
 ```
 
+## HTTPS at horarium.dentaplus.pl
+
+The name only resolves to the server's clinic address, so it works in the clinic and over the VPN, never from the internet.
+
+1. Cloudflare → dentaplus.pl → DNS: `A horarium 192.168.1.185`, proxy off (grey cloud). Add `CAA horarium 0 issue "letsencrypt.org"` too: the apex CAA allows only Netlify's Let's Encrypt account.
+2. Cloudflare → My Profile → API Tokens → Create token → "Edit zone DNS", zone `dentaplus.pl` only.
+3. On the server: `bash ~/opus-magnum/apps/horarium/deploy/https.sh`. It asks for the token without showing it, keeps it only in `deploy/.env` and restarts with Caddy (`docker-compose.https.yml`), which gets the certificate through Cloudflare DNS. Nothing is opened on the router.
+4. Caddy passes the real computer's address on (`TRUST_PROXY`), so trusted clinic computers and sign-ups keep working. Once everyone uses the new address, `HORARIUM_BIND=127.0.0.1` in `deploy/.env` and `install.sh --no-pull` close the old plain-HTTP port 8790.
+
 ## Import from Versum
 
 Copy the export files into `deploy/import/` (it is mounted read-only at `/import`), then in this order:
