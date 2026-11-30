@@ -338,6 +338,8 @@ export interface SmsReminderSettings {
   windowEnd: string;
   replyHours: number;
   noReply: "keep" | "cancel";
+  /** Test mode: reminders only to these numbers while the list is not empty. */
+  testPhones: string[];
 }
 export interface SmsRemindersOverview {
   settings: SmsReminderSettings;

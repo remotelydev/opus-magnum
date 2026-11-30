@@ -152,7 +152,7 @@ function Status({ data }: { data: SmsRemindersOverview }) {
     <div className="grid gap-2 text-sm sm:grid-cols-3">
       <div className="rounded-lg border border-border bg-surface px-4 py-2.5">
         <div className="flex items-center gap-2">
-          {dot(settings.enabled)} Przypomnienia {settings.enabled ? "włączone" : "wyłączone"}
+          {dot(settings.enabled)} Przypomnienia {settings.enabled ? (settings.testPhones.length ? "włączone (tryb testowy)" : "włączone") : "wyłączone"}
         </div>
         <div className="text-xs text-muted-foreground">
           {settings.hoursBefore} h przed wizytą, wysyłka {settings.windowStart}–{settings.windowEnd}
@@ -188,9 +188,13 @@ function SettingsCard({
   onSaved: () => void;
 }) {
   const [form, setForm] = useState(settings);
+  const [testText, setTestText] = useState(settings.testPhones.join(", "));
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState<{ ok: boolean; text: string } | null>(null);
-  useEffect(() => setForm(settings), [settings]);
+  useEffect(() => {
+    setForm(settings);
+    setTestText(settings.testPhones.join(", "));
+  }, [settings]);
   const set = (patch: Partial<SmsReminderSettings>) => {
     setForm({ ...form, ...patch });
     setMessage(null);
@@ -200,7 +204,7 @@ function SettingsCard({
     e.preventDefault();
     setBusy(true);
     try {
-      await api.saveSmsReminderSettings(form);
+      await api.saveSmsReminderSettings({ ...form, testPhones: testText.split(/[,;\n]/).map((n) => n.trim()).filter(Boolean) });
       setMessage({ ok: true, text: "Zapisano." });
       onSaved();
     } catch (err) {
@@ -250,6 +254,22 @@ function SettingsCard({
                 onChange={(e) => set({ replyHours: Number(e.target.value) })}
               />
             </div>
+          </div>
+          <div>
+            <Label htmlFor="sms-test">Tryb testowy: tylko na te numery</Label>
+            <Input
+              id="sms-test"
+              placeholder="np. 501 655 027 (puste = wszyscy pacjenci)"
+              value={testText}
+              onChange={(e) => {
+                setTestText(e.target.value);
+                setMessage(null);
+              }}
+            />
+            <p className="mt-1 text-xs text-muted-foreground">
+              Gdy pole nie jest puste, przypomnienia idą tylko na te numery (kilka oddziel przecinkiem). Pozostałe wizyty czekają
+              nietknięte i dostaną SMS normalnie, gdy wyczyścisz pole.
+            </p>
           </div>
           <div>
             <Label htmlFor="sms-noreply">Brak odpowiedzi</Label>
