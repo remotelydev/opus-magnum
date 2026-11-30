@@ -1,7 +1,7 @@
 import { policedFastify, tagGuard } from "./route-policy.js";
 import fastifyStatic from "@fastify/static";
 import { type FastifyInstance, type FastifyReply, type FastifyRequest } from "fastify";
-import { checkCredentials, HIDDEN_REPORTS, logout, openSession, ROLES, SESSION_MAX_AGE_SECONDS, userForToken, type Role, type User } from "./auth.js";
+import { awaitingApproval, checkCredentials, HIDDEN_REPORTS, logout, openSession, ROLES, SESSION_MAX_AGE_SECONDS, userForToken, type Role, type User } from "./auth.js";
 import { audit, type Db } from "./db.js";
 import { registerHiddenReports } from "./hidden-reports.js";
 import { registerIntake } from "./intake.js";
@@ -12,6 +12,7 @@ import { registerServices } from "./services.js";
 import { CLINIC_TZ, registerSettings } from "./settings.js";
 import { registerStatistics } from "./statistics.js";
 import { afterPassword, registerTwoFactor, type TwoFactorConfig } from "./two-factor.js";
+import { registerAccounts } from "./accounts.js";
 
 declare module "fastify" {
   interface FastifyRequest {
@@ -254,6 +255,9 @@ export function buildApp(db: Db, opts: AppOptions = {}): FastifyInstance {
       }
       const user = await checkCredentials(db, req.body.login, req.body.password);
       if (!user) {
+        if (await awaitingApproval(db, req.body.login, req.body.password)) {
+          return reply.code(403).send({ error: "Konto czeka na zatwierdzenie przez administratora." });
+        }
         limiter.fail(req.ip, req.body.login);
         await audit(db, null, "auth.failed", "login", req.body.login.toLowerCase().slice(0, 64), { ip: req.ip });
         return reply.code(401).send({ error: "Zły login lub hasło." });
@@ -285,6 +289,7 @@ export function buildApp(db: Db, opts: AppOptions = {}): FastifyInstance {
   registerStatistics(app, db, { stats: guard(["admin", "doctor"]), admin: guard(ADMIN), checkout: guard(["admin", "reception", "doctor", "hygienist"]) });
   registerHiddenReports(app, db, { hidden: featureGuard(HIDDEN_REPORTS) });
   if (twoFactor) registerTwoFactor(app, db, { limiter, config: twoFactor, admin: guard(ADMIN) });
+  registerAccounts(app, db, { admin: guard(ADMIN), limiter, twoFactor });
 
   // --- patients ---------------------------------------------------------------------------
   app.get<{ Querystring: { q?: string; limit?: number } }>(
