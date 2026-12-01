@@ -40,6 +40,8 @@ interface Props {
   onOpenPatient?: (patientId: number) => void;
   /** A visit in "Inne wizyty pacjenta": show it in the calendar. */
   onOpenVisit?: (siteId: string, date: string, appointmentId: number) => void;
+  /** "Zmień termin": the doctor's week opens and the next slot tapped there becomes the new term. */
+  onReschedule?: (appointment: Appointment) => void;
 }
 
 /** 1 zmiana, 2–4 zmiany, 5 zmian, 22 zmiany. */
@@ -61,6 +63,7 @@ export function AppointmentPanel({
   onChanged,
   onOpenPatient,
   onOpenVisit,
+  onReschedule,
 }: Props) {
   const start = toClinicTime(a.startsAt);
   const end = toClinicTime(a.endsAt);
@@ -224,6 +227,17 @@ export function AppointmentPanel({
               </Button>
             )}
           </section>
+
+          {onReschedule && a.status !== "done" && a.status !== "cancelled" && (
+            <section>
+              <Button size="sm" disabled={busy} onClick={() => onReschedule(a)}>
+                Zmień termin
+              </Button>
+              <p className="mt-1 text-xs text-muted-foreground">
+                Otwiera tydzień {doctor ? `(${doctor})` : "lekarza"}: wybierz nowy dzień i godzinę.
+              </p>
+            </section>
+          )}
 
           <section className="space-y-2">
             <div className="grid grid-cols-2 gap-2">

@@ -212,6 +212,47 @@ describe("visit history API", { skip: TEST_DATABASE_URL ? false : "TEST_DATABASE
     assert.equal((await call("GET", "/api/appointments/999999/history", "recepcja")).status, 404);
   });
 
+  test("a new term picked in the week view: another day and clinic in one change, and the week lists only that doctor", async () => {
+    const id = (
+      await call("POST", "/api/appointments", "recepcja", {
+        siteId: "turek",
+        staffId: anna,
+        title: "Przegląd",
+        startsAt: "2026-12-07T08:00:00Z",
+        endsAt: "2026-12-07T09:00:00Z",
+      })
+    ).body.id;
+    await call("POST", "/api/appointments", "recepcja", {
+      siteId: "turek",
+      staffId: jan,
+      title: "Inny lekarz",
+      startsAt: "2026-12-08T08:00:00Z",
+      endsAt: "2026-12-08T08:30:00Z",
+    });
+    // What "Zmień termin" sends: the new start (the length is kept) and the clinic of that day's hours.
+    const moved = await call("PATCH", `/api/appointments/${id}`, "recepcja", { startsAt: "2026-12-09T12:00:00Z", siteId: "poddebice" });
+    assert.equal(moved.status, 200);
+    assert.equal(moved.body.endsAt, "2026-12-09T13:00:00.000Z");
+
+    const events = (await call("GET", `/api/appointments/${id}/history`, "recepcja")).body.events as { kind: string; changes: unknown[] }[];
+    assert.deepEqual(events.map((e) => e.kind), ["created", "changed"]);
+    assert.deepEqual(events[1].changes, [
+      {
+        field: "time",
+        from: { startsAt: "2026-12-07T08:00:00.000Z", endsAt: "2026-12-07T09:00:00.000Z" },
+        to: { startsAt: "2026-12-09T12:00:00.000Z", endsAt: "2026-12-09T13:00:00.000Z" },
+      },
+      { field: "site", from: "Turek", to: "Poddębice" },
+    ]);
+
+    const week = await call("GET", `/api/appointments?site=all&from=2026-12-06T23:00:00Z&to=2026-12-13T23:00:00Z&staffId=${anna}`, "recepcja");
+    assert.equal(week.status, 200);
+    assert.deepEqual(
+      (week.body as { id: number; staffId: number; siteId: string }[]).map((a) => [a.id, a.staffId, a.siteId]),
+      [[id, anna, "poddebice"]],
+    );
+  });
+
   test("an SMS answer shows as the patient's, not a person's", async () => {
     const id = (
       await call("POST", "/api/appointments", "recepcja", { siteId: "turek", staffId: jan, title: "X", startsAt: "2026-12-05T09:00:00Z", endsAt: "2026-12-05T09:30:00Z" })

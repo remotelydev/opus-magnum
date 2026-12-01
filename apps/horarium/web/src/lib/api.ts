@@ -542,8 +542,8 @@ export const api = {
     request<{ ok: true }>("POST", "/api/kiosk/pair", body),
   kioskUnpair: (login: string, password: string) => request<{ ok: true }>("POST", "/api/kiosk/unpair", { login, password }),
   kioskSubmit: (answers: Answers) => request<{ ok: true }>("POST", "/api/kiosk/submissions", { answers }),
-  appointments: (site: string, from: string, to: string) =>
-    request<Appointment[]>("GET", `/api/appointments?${qs({ site, from, to })}`),
+  appointments: (site: string, from: string, to: string, staffId?: number) =>
+    request<Appointment[]>("GET", `/api/appointments?${qs({ site, from, to, ...(staffId ? { staffId } : {}) })}`),
   schedules: (site: string, from: string, to: string) =>
     request<ScheduleBlock[]>("GET", `/api/schedules?${qs({ site, from, to })}`),
   createAppointment: (body: {

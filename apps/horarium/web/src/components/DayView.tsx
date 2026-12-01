@@ -55,6 +55,8 @@ interface Props {
   initialSelected?: number | null;
   onOpenPatient?: (patientId: number) => void;
   onOpenVisit?: (siteId: string, date: string, appointmentId: number) => void;
+  /** "Zmień termin" in the visit panel: pick the new term in the doctor's week. */
+  onReschedule?: (appointment: Appointment) => void;
 }
 
 type Booking = { staffId: number; startMin: number; siteId: string | null };
@@ -80,6 +82,7 @@ export function DayView({
   initialSelected = null,
   onOpenPatient,
   onOpenVisit,
+  onReschedule,
 }: Props) {
   const all = site === ALL_SITES;
   const [notice, setNotice] = useState<string | null>(null);
@@ -368,6 +371,7 @@ export function DayView({
           services={services}
           onOpenPatient={onOpenPatient}
           onOpenVisit={onOpenVisit}
+          onReschedule={onReschedule}
           canEdit={canEdit}
           canSeeHistory={canSeeHistory}
           canDescribe={canDescribe}

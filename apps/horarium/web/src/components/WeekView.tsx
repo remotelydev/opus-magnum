@@ -1,0 +1,437 @@
+import { Button } from "@opus-magnum/dentaplus-ui/components/button";
+import { statusClasses } from "@opus-magnum/dentaplus-ui/components/status";
+import { calendar } from "@opus-magnum/dentaplus-ui/tokens";
+import { useEffect, useMemo, useRef, useState, type CSSProperties, type DragEvent } from "react";
+import { api, SMS_REMINDER_LABEL, SMS_REMINDER_MARK, type Appointment, type ScheduleBlock, type Service, type Site, type Staff } from "../lib/api.ts";
+import { siteColor, siteName } from "../lib/sites.ts";
+import {
+  DAY_END_MIN,
+  DAY_START_MIN,
+  SLOT_MIN,
+  formatMinutes,
+  fromClinicTime,
+  layoutColumn,
+  slotAt,
+  toClinicTime,
+  todayInClinic,
+} from "../lib/time.ts";
+import { dayLabel, dayPlan, siteAt, weekDays } from "../lib/week.ts";
+import { AppointmentPanel } from "./AppointmentPanel.tsx";
+import { BookingDialog } from "./BookingDialog.tsx";
+import { MoveDialog } from "./MoveDialog.tsx";
+
+const PX_PER_MIN = calendar.pxPerMinute;
+/** Six days fit an iPad held upright (6rem a day); phones scroll sideways, about three days a screen. */
+const COLUMN = "min-w-0 flex-1 basis-0";
+const ROW = "flex min-w-[calc(3rem+var(--cols)*6rem)] sm:min-w-[calc(3.5rem+var(--cols)*6rem)]";
+const HOURS = Array.from({ length: (DAY_END_MIN - DAY_START_MIN) / 60 }, (_, i) => DAY_START_MIN + i * 60);
+
+interface Props {
+  /** Whose week this is; one person, as in Versum's week view. */
+  person: Staff;
+  monday: string;
+  /** The site on screen (or "all"): where a visit booked on a day off goes. */
+  site: string;
+  sites: Site[];
+  /** Everyone, for names in the dialogs and the booking form's doctor list. */
+  staff: Staff[];
+  services: Service[];
+  appointments: Appointment[];
+  schedules: ScheduleBlock[];
+  error: string | null;
+  reload: () => void;
+  canEdit: boolean;
+  canSeeHistory?: boolean;
+  canDescribe?: boolean;
+  closesVisitsOf?: "all" | number | null;
+  showCancelled?: boolean;
+  /** A visit whose new term is being chosen: the next free slot tapped proposes it. */
+  moving: Appointment | null;
+  onCancelMove: () => void;
+  /** The visit being moved got its new term. */
+  onMoved: () => void;
+  onReschedule: (appointment: Appointment) => void;
+  /** A day's header: open that day in the day view. */
+  onOpenDay: (date: string) => void;
+  onOpenPatient?: (patientId: number) => void;
+  onOpenVisit?: (siteId: string, date: string, appointmentId: number) => void;
+}
+
+type Move = { appt: Appointment; date: string; startMin: number; siteId: string };
+type Hover = { date: string; startMin: number };
+
+const lengthOf = (a: Appointment) => (new Date(a.endsAt).getTime() - new Date(a.startsAt).getTime()) / 60_000;
+
+export function WeekView({
+  person,
+  monday,
+  site,
+  sites,
+  staff,
+  services,
+  appointments,
+  schedules,
+  error,
+  reload,
+  canEdit,
+  canSeeHistory = false,
+  canDescribe = false,
+  closesVisitsOf = null,
+  showCancelled = true,
+  moving,
+  onCancelMove,
+  onMoved,
+  onReschedule,
+  onOpenDay,
+  onOpenPatient,
+  onOpenVisit,
+}: Props) {
+  const [selected, setSelected] = useState<number | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
+  const [booking, setBooking] = useState<{ date: string; startMin: number; siteId: string | null } | null>(null);
+  const [move, setMove] = useState<Move | null>(null);
+  const [moveBusy, setMoveBusy] = useState(false);
+  const [moveError, setMoveError] = useState<string | null>(null);
+  const [hover, setHover] = useState<Hover | null>(null);
+  const dragOffsetMin = useRef(0);
+  const scroller = useRef<HTMLDivElement>(null);
+  const today = todayInClinic();
+
+  const days = useMemo(() => weekDays(monday, schedules, appointments), [monday, schedules, appointments]);
+  const plans = useMemo(() => new Map(days.map((d) => [d, dayPlan(d, schedules)])), [days, schedules]);
+
+  // Escape leaves the choice of a new term, unless a dialog is open (it closes first).
+  useEffect(() => {
+    if (!moving || move) return;
+    const onKey = (e: KeyboardEvent) => e.key === "Escape" && onCancelMove();
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [moving, move, onCancelMove]);
+
+  // Choosing a new term: bring the visit being moved into view.
+  const scrolled = useRef(false);
+  useEffect(() => {
+    if (scrolled.current || !scroller.current) return;
+    const target = moving ? scroller.current.querySelector(`[data-appt="${moving.id}"]`) : null;
+    if (target) {
+      scrolled.current = true;
+      target.scrollIntoView({ block: "center", inline: "center" });
+    }
+  });
+
+  const visitsOn = (date: string) =>
+    appointments.filter(
+      (a) =>
+        toClinicTime(a.startsAt).date === date &&
+        (showCancelled || (a.status !== "cancelled" && a.status !== "no_show")),
+    );
+  const blocksOn = (date: string) =>
+    schedules.filter((b) => toClinicTime(b.startsAt).date <= date && toClinicTime(b.endsAt).date >= date);
+
+  const minutesFromEvent = (e: { clientY: number; currentTarget: HTMLElement }) =>
+    slotAt(e.clientY - e.currentTarget.getBoundingClientRect().top, PX_PER_MIN);
+
+  const propose = (appt: Appointment, date: string, startMin: number) => {
+    const siteId = siteAt(date, startMin, schedules, appt.siteId);
+    const same =
+      date === toClinicTime(appt.startsAt).date &&
+      startMin === toClinicTime(appt.startsAt).minutes &&
+      appt.staffId === person.id &&
+      siteId === appt.siteId;
+    if (same) return;
+    setMoveError(null);
+    setMove({ appt, date, startMin, siteId });
+  };
+
+  const onDrop = (e: DragEvent<HTMLDivElement>, date: string) => {
+    e.preventDefault();
+    const id = Number(e.dataTransfer.getData("text/appointment"));
+    const appt = appointments.find((a) => a.id === id);
+    if (!appt) return;
+    const rect = e.currentTarget.getBoundingClientRect();
+    const raw = DAY_START_MIN + (e.clientY - rect.top) / PX_PER_MIN - dragOffsetMin.current;
+    propose(appt, date, Math.max(DAY_START_MIN, Math.round(raw / SLOT_MIN) * SLOT_MIN));
+  };
+
+  const confirmMove = async (notifyPatient: boolean) => {
+    if (!move) return;
+    setMoveBusy(true);
+    setMoveError(null);
+    try {
+      const res = await api.updateAppointment(move.appt.id, {
+        startsAt: fromClinicTime(move.date, move.startMin).toISOString(),
+        ...(move.appt.staffId !== person.id ? { staffId: person.id } : {}),
+        ...(move.siteId !== move.appt.siteId ? { siteId: move.siteId } : {}),
+        ...(notifyPatient ? { notifyPatient: true } : {}),
+      });
+      const parts = [`Nowy termin: ${dayLabel(move.date)}, ${formatMinutes(move.startMin)}, ${siteName(sites, move.siteId)}.`];
+      if (res.sms) parts.push(res.sms);
+      if (res.warnings.length) parts.push(`Uwaga: ${res.warnings.join(" ")}`);
+      // The moved visit stays open beside the week, with the change in its history.
+      setNotice(parts.join(" "));
+      setMove(null);
+      setSelected(move.appt.id);
+      if (moving?.id === move.appt.id) onMoved();
+      reload();
+    } catch (err) {
+      setMoveError((err as Error).message);
+    } finally {
+      setMoveBusy(false);
+    }
+  };
+
+  const staffName = (id: number) => staff.find((s) => s.id === id)?.name ?? (id === person.id ? person.name : "?");
+  const selectedAppt = appointments.find((a) => a.id === selected) ?? null;
+  // The visit being moved can sit in another week or with another doctor: its length still drives the preview.
+  const ghostLength = moving ? lengthOf(moving) : SLOT_MIN;
+
+  return (
+    <div className="flex min-h-0 min-w-0 flex-1">
+      <div className="flex min-w-0 flex-1 flex-col">
+        {moving && (
+          <div
+            className="flex flex-wrap items-center gap-x-3 gap-y-1 border-b border-primary/40 bg-primary/10 px-3 py-2 text-sm sm:px-4"
+            role="status"
+            data-testid="moving-banner"
+          >
+            <span>
+              <span className="font-medium">Zmiana terminu:</span> {moving.patientName ?? moving.title ?? "Blokada"} · było{" "}
+              {dayLabel(toClinicTime(moving.startsAt).date)} {formatMinutes(toClinicTime(moving.startsAt).minutes)} ·{" "}
+              {lengthOf(moving)} min. Kliknij wolne miejsce w tygodniu.
+            </span>
+            <Button size="sm" variant="outline" className="ml-auto" onClick={onCancelMove}>
+              Anuluj
+            </Button>
+          </div>
+        )}
+        {(error || notice) && (
+          <div className="flex flex-wrap items-center gap-x-4 gap-y-1 border-b border-border px-3 py-1 text-xs text-muted-foreground sm:px-4">
+            {error && <span className="text-destructive">Brak połączenia: {error}</span>}
+            {notice && (
+              <button className="ml-auto text-foreground underline-offset-2 hover:underline" onClick={() => setNotice(null)}>
+                {notice} ✕
+              </button>
+            )}
+          </div>
+        )}
+        <div
+          ref={scroller}
+          className="min-h-0 flex-1 overflow-auto overscroll-contain max-sm:snap-x max-sm:snap-mandatory max-sm:scroll-pl-12"
+          style={{ "--cols": days.length } as CSSProperties}
+          data-testid="week-view"
+        >
+          <div className="sticky top-0 z-20 border-b border-border bg-surface">
+            <div className={ROW}>
+              <div className="sticky left-0 z-10 w-12 shrink-0 bg-surface sm:w-14" />
+              {days.map((d) => {
+                const plan = plans.get(d)!;
+                return (
+                  <button
+                    key={d}
+                    type="button"
+                    onClick={() => onOpenDay(d)}
+                    title="Pokaż ten dzień"
+                    className={`${COLUMN} border-t-4 border-l border-l-border px-2 py-1 text-left text-xs hover:bg-muted pointer-coarse:py-2 ${d === today ? "bg-primary/5" : ""}`}
+                    style={{ borderTopColor: plan.siteId ? siteColor(plan.siteId) : "transparent" }}
+                    data-testid={`day-${d}`}
+                  >
+                    <span className={`block font-medium ${d === today ? "text-primary" : ""}`}>{dayLabel(d)}</span>
+                    <span className="block truncate text-muted-foreground">
+                      {plan.siteId ? `${siteName(sites, plan.siteId)} ${plan.hours}` : plan.absent ? "nieobecność" : "wolne"}
+                      {plan.siteId && plan.absent ? " · nieobecność" : ""}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+          <div className={`${ROW} relative`} style={{ height: (DAY_END_MIN - DAY_START_MIN) * PX_PER_MIN + 8 }}>
+            <div className="sticky left-0 z-[15] w-12 shrink-0 bg-surface text-[11px] text-muted-foreground sm:w-14">
+              {HOURS.map((h) => (
+                <div key={h} className="absolute right-1.5 sm:right-2" style={{ top: (h - DAY_START_MIN) * PX_PER_MIN + 2 }}>
+                  {formatMinutes(h)}
+                </div>
+              ))}
+            </div>
+            {days.map((d) => {
+              const placed = layoutColumn(
+                visitsOn(d).map((a) => ({
+                  a,
+                  startMin: toClinicTime(a.startsAt).minutes,
+                  endMin: toClinicTime(a.endsAt).date === d ? toClinicTime(a.endsAt).minutes : DAY_END_MIN,
+                })),
+              );
+              return (
+                <div
+                  key={d}
+                  className={`${COLUMN} relative mt-2 snap-start border-l border-border bg-calendar-off`}
+                  onClick={(e) => {
+                    if (!canEdit || e.target !== e.currentTarget) return;
+                    const startMin = minutesFromEvent(e);
+                    if (moving) return propose(moving, d, startMin);
+                    const planned = siteAt(d, startMin, schedules, "");
+                    setBooking({ date: d, startMin, siteId: planned || (site === "all" ? null : site) });
+                  }}
+                  onPointerMove={(e) => {
+                    if (!canEdit || e.pointerType !== "mouse" || e.target !== e.currentTarget || e.buttons) {
+                      if (hover) setHover(null);
+                      return;
+                    }
+                    const startMin = minutesFromEvent(e);
+                    if (hover?.date !== d || hover.startMin !== startMin) setHover({ date: d, startMin });
+                  }}
+                  onPointerLeave={() => setHover(null)}
+                  onDragOver={(e) => canEdit && e.preventDefault()}
+                  onDrop={(e) => onDrop(e, d)}
+                  data-testid={`week-column-${d}`}
+                >
+                  {blocksOn(d).map((b) => {
+                    const start = toClinicTime(b.startsAt);
+                    const end = toClinicTime(b.endsAt);
+                    const top = Math.max(start.date === d ? start.minutes : 0, DAY_START_MIN) - DAY_START_MIN;
+                    const bottom = Math.min(end.date === d ? end.minutes : DAY_END_MIN, DAY_END_MIN) - DAY_START_MIN;
+                    if (bottom <= top) return null;
+                    const tint = `color-mix(in srgb, ${siteColor(b.siteId)} 12%, transparent)`;
+                    return (
+                      <div
+                        key={b.id}
+                        style={{
+                          top: top * PX_PER_MIN,
+                          height: (bottom - top) * PX_PER_MIN,
+                          // The clinic of the day's hours, lightly tinted: Turek blue, Poddębice orange.
+                          ...(b.kind === "work" ? { backgroundImage: `linear-gradient(${tint}, ${tint})` } : {}),
+                        }}
+                        className={`pointer-events-none absolute inset-x-0 ${
+                          b.kind === "work"
+                            ? "bg-calendar-on"
+                            : "bg-[repeating-linear-gradient(45deg,transparent,transparent_6px,var(--dp-muted)_6px,var(--dp-muted)_12px)]"
+                        }`}
+                        title={b.kind === "absence" ? "Nieobecność" : undefined}
+                      />
+                    );
+                  })}
+                  {HOURS.map((h) => (
+                    <div
+                      key={h}
+                      className="pointer-events-none absolute inset-x-0 border-t border-border/60"
+                      style={{ top: (h - DAY_START_MIN) * PX_PER_MIN }}
+                    />
+                  ))}
+                  {hover?.date === d && (
+                    <div
+                      className={`pointer-events-none absolute inset-x-0 z-[5] rounded-sm px-1 text-[11px] font-medium leading-4 text-foreground ring-1 ring-inset ${
+                        moving ? "bg-primary/20 ring-primary" : "bg-primary/10 ring-primary/40"
+                      }`}
+                      style={{
+                        top: (hover.startMin - DAY_START_MIN) * PX_PER_MIN,
+                        height: Math.min(ghostLength, DAY_END_MIN - hover.startMin) * PX_PER_MIN,
+                      }}
+                      data-testid="hover-slot"
+                    >
+                      {formatMinutes(hover.startMin)}
+                      {moving ? `–${formatMinutes(hover.startMin + ghostLength)}` : ""}
+                    </div>
+                  )}
+                  {placed.map(({ item: { a, startMin, endMin }, top, height, lane, lanes }) => (
+                    <button
+                      key={a.id}
+                      draggable={canEdit && a.status !== "cancelled"}
+                      onDragStart={(e) => {
+                        const rect = e.currentTarget.getBoundingClientRect();
+                        dragOffsetMin.current = (e.clientY - rect.top) / PX_PER_MIN;
+                        e.dataTransfer.setData("text/appointment", String(a.id));
+                        e.dataTransfer.effectAllowed = "move";
+                      }}
+                      onClick={() => setSelected(a.id)}
+                      className={`absolute z-10 overflow-hidden rounded-sm border-l-4 px-1 py-0.5 text-left text-[11px] leading-tight shadow-sm ${statusClasses(
+                        a.status,
+                      )} ${selected === a.id ? "ring-2 ring-ring" : ""} ${moving?.id === a.id ? "outline-2 outline-dashed outline-primary" : ""}`}
+                      style={{
+                        top: top * PX_PER_MIN,
+                        height: height * PX_PER_MIN - 1,
+                        left: `calc(${(lane / lanes) * 100}% + 2px)`,
+                        width: `calc(${100 / lanes}% - 4px)`,
+                        borderLeftColor: siteColor(a.siteId),
+                      }}
+                      title={`${formatMinutes(startMin)}–${formatMinutes(endMin)} ${a.patientName ?? a.title ?? "Blokada"} · ${siteName(sites, a.siteId)}`}
+                      data-site={a.siteId}
+                      data-appt={a.id}
+                    >
+                      <span className="font-medium">{formatMinutes(startMin)}</span>{" "}
+                      <span>{a.patientName ?? a.title ?? "Blokada"}</span>
+                      {a.smsReminder && (
+                        <span className="ml-1 font-semibold" title={SMS_REMINDER_LABEL[a.smsReminder]} aria-label={SMS_REMINDER_LABEL[a.smsReminder]}>
+                          {SMS_REMINDER_MARK[a.smsReminder]}
+                        </span>
+                      )}
+                      {height >= 30 && (
+                        <span className="block truncate opacity-80">{a.serviceName ?? (a.patientName ? a.title ?? "" : "")}</span>
+                      )}
+                    </button>
+                  ))}
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      </div>
+      {selectedAppt && (
+        <AppointmentPanel
+          // A new term refreshes the panel's time and length fields too.
+          key={`${selectedAppt.id}-${selectedAppt.startsAt}-${selectedAppt.endsAt}`}
+          appointment={selectedAppt}
+          staff={staff.some((s) => s.id === person.id) ? staff : [...staff, person]}
+          sites={sites}
+          services={services}
+          onOpenPatient={onOpenPatient}
+          onOpenVisit={onOpenVisit}
+          onReschedule={(a) => {
+            setSelected(null);
+            onReschedule(a);
+          }}
+          canEdit={canEdit}
+          canSeeHistory={canSeeHistory}
+          canDescribe={canDescribe}
+          canClose={closesVisitsOf === "all" || (closesVisitsOf !== null && closesVisitsOf === selectedAppt.staffId)}
+          onClose={() => setSelected(null)}
+          onChanged={(message) => {
+            setNotice(message);
+            reload();
+          }}
+        />
+      )}
+      {booking && (
+        <BookingDialog
+          siteId={booking.siteId}
+          sites={sites}
+          date={booking.date}
+          staff={staff.some((s) => s.id === person.id) ? staff : [...staff, person]}
+          services={services}
+          initial={{ staffId: person.id, startMin: booking.startMin }}
+          onClose={() => setBooking(null)}
+          onBooked={(message) => {
+            setBooking(null);
+            setNotice(message);
+            reload();
+          }}
+        />
+      )}
+      {move && (
+        <MoveDialog
+          appointment={move.appt}
+          from={{
+            date: toClinicTime(move.appt.startsAt).date,
+            startMin: toClinicTime(move.appt.startsAt).minutes,
+            staffName: staffName(move.appt.staffId),
+            siteName: siteName(sites, move.appt.siteId),
+          }}
+          to={{ date: move.date, startMin: move.startMin, staffName: person.name, siteName: siteName(sites, move.siteId) }}
+          busy={moveBusy}
+          error={moveError}
+          onConfirm={confirmMove}
+          onCancel={() => setMove(null)}
+        />
+      )}
+    </div>
+  );
+}
