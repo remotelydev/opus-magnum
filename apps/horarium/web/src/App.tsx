@@ -16,7 +16,7 @@ import { StaffPage } from "./components/StaffPage.tsx";
 import { StatisticsPage } from "./components/StatisticsPage.tsx";
 import { ChangePassword, Login } from "./components/Login.tsx";
 import { BottomNav, Sidebar, type View } from "./components/Sidebar.tsx";
-import { api, ApiError, closesVisitsOf, isClinical, seesHiddenReports, type Appointment, type Service, type Site, type Staff, type User } from "./lib/api.ts";
+import { api, ApiError, canBook, closesVisitsOf, isClinical, seesHiddenReports, type Appointment, type Service, type Site, type Staff, type User } from "./lib/api.ts";
 import { only, readChoice, saveChoice, selectedIds, showAll, workHours, workingIds, type ColumnChoice } from "./lib/columns.ts";
 import { readCollapsed, saveCollapsed } from "./lib/sidebar.ts";
 import { ALL_SITES, calendarColumns, siteColor } from "./lib/sites.ts";
@@ -453,6 +453,7 @@ function Workspace({ user, onLogout }: { user: User; onLogout: () => void }) {
             site={site}
             staff={staff}
             canEdit={!isClinical(user.role)}
+            canBook={canBook(user.role)}
             canSeeHistory={user.role === "admin"}
             canSetOrigin={seesHiddenReports(user)}
             userName={user.name}
@@ -475,7 +476,8 @@ function Workspace({ user, onLogout }: { user: User; onLogout: () => void }) {
                 schedules={weekData.schedules}
                 error={weekData.error}
                 reload={weekData.reload}
-                canEdit={!isClinical(user.role)}
+                canEdit={canBook(user.role)}
+                canWriteNotes={!isClinical(user.role)}
                 canSeeHistory={user.role === "admin"}
                 canDescribe={user.role === "admin" || isClinical(user.role)}
                 closesVisitsOf={closesVisitsOf(user)}
@@ -513,7 +515,8 @@ function Workspace({ user, onLogout }: { user: User; onLogout: () => void }) {
               error={day.error}
               reload={day.reload}
               services={services}
-              canEdit={!isClinical(user.role)}
+              canEdit={canBook(user.role)}
+              canWriteNotes={!isClinical(user.role)}
               canSeeHistory={user.role === "admin"}
               canDescribe={user.role === "admin" || isClinical(user.role)}
               closesVisitsOf={closesVisitsOf(user)}

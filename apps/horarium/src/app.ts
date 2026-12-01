@@ -38,6 +38,8 @@ declare module "fastify" {
 }
 
 const WRITE_ROLES: Role[] = ["admin", "reception"];
+/** Who books and edits visits (and adds a new patient while booking): reception, admins and doctors. */
+const BOOKING_ROLES: Role[] = ["admin", "reception", "doctor"];
 const ADMIN: Role[] = ["admin"];
 const ALL: Role[] = [...ROLES];
 
@@ -747,7 +749,7 @@ export function buildApp(db: Db, opts: AppOptions = {}): FastifyInstance {
   app.post<{ Body: PatientBody }>(
     "/api/patients",
     { config: { access: "staff", audited: true },
-      preHandler: guard(WRITE_ROLES),
+      preHandler: guard(BOOKING_ROLES),
       schema: { body: { type: "object", required: ["firstName", "lastName"], properties: patientProps } },
     },
     async (req, reply) => {
@@ -1060,7 +1062,7 @@ export function buildApp(db: Db, opts: AppOptions = {}): FastifyInstance {
   app.post<{ Body: AppointmentBody }>(
     "/api/appointments",
     { config: { access: "staff", audited: true },
-      preHandler: guard(WRITE_ROLES),
+      preHandler: guard(BOOKING_ROLES),
       schema: {
         body: {
           type: "object",
@@ -1084,6 +1086,8 @@ export function buildApp(db: Db, opts: AppOptions = {}): FastifyInstance {
     async (req, reply) => {
       const b = req.body;
       const note = b.kind === "note";
+      // Notes in the calendar stay reception's and admins'; doctors book and edit visits only.
+      if (note && !WRITE_ROLES.includes(req.user!.role)) return reply.code(403).send({ error: "Brak uprawnień." });
       if (note) {
         if (b.patientId || b.serviceId) return reply.code(400).send({ error: "Notatka w grafiku nie ma pacjenta ani usługi." });
         if (!b.notes?.trim()) return reply.code(400).send({ error: "Wpisz treść notatki." });
@@ -1137,7 +1141,7 @@ export function buildApp(db: Db, opts: AppOptions = {}): FastifyInstance {
   }>(
     "/api/appointments/:id",
     { config: { access: "staff", audited: true },
-      preHandler: guard(WRITE_ROLES),
+      preHandler: guard(BOOKING_ROLES),
       schema: {
         params: { type: "object", properties: { id: { type: "integer" } } },
         body: {
@@ -1164,6 +1168,7 @@ export function buildApp(db: Db, opts: AppOptions = {}): FastifyInstance {
       const { notifyPatient, allowOverlap, ...b } = req.body;
       if ((notifyPatient !== undefined || allowOverlap !== undefined) && !Object.keys(b).length) noFields();
       const note = current.kind === "note";
+      if (note && !WRITE_ROLES.includes(req.user!.role)) return reply.code(403).send({ error: "Brak uprawnień." });
       if (note && (b.serviceId || b.title)) return reply.code(400).send({ error: "Notatka w grafiku nie ma usługi." });
       if (note && b.notes !== undefined && !b.notes?.trim()) return reply.code(400).send({ error: "Notatka nie może być pusta. Usuń ją, jeśli jest zbędna." });
       const next = {

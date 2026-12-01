@@ -100,6 +100,8 @@ export interface Placed<T> {
   height: number;
   lane: number;
   lanes: number;
+  /** Items that overlap, directly or through others, share a cluster number (and the lane count). */
+  cluster: number;
 }
 
 /**
@@ -112,6 +114,7 @@ export function layoutColumn<T extends { startMin: number; endMin: number }>(ite
   let cluster: Placed<T>[] = [];
   let clusterEnd = -Infinity;
   let laneEnds: number[] = [];
+  let clusterNo = -1;
 
   const flush = () => {
     for (const p of cluster) p.lanes = laneEnds.length;
@@ -123,6 +126,7 @@ export function layoutColumn<T extends { startMin: number; endMin: number }>(ite
     if (item.startMin >= clusterEnd) {
       flush();
       clusterEnd = -Infinity;
+      clusterNo++;
     }
     let lane = laneEnds.findIndex((end) => end <= item.startMin);
     if (lane === -1) {
@@ -133,7 +137,7 @@ export function layoutColumn<T extends { startMin: number; endMin: number }>(ite
     }
     const top = Math.max(item.startMin, DAY_START_MIN) - DAY_START_MIN;
     const bottom = Math.min(item.endMin, DAY_END_MIN) - DAY_START_MIN;
-    const p: Placed<T> = { item, top, height: Math.max(bottom - top, SLOT_MIN), lane, lanes: 1 };
+    const p: Placed<T> = { item, top, height: Math.max(bottom - top, SLOT_MIN), lane, lanes: 1, cluster: clusterNo };
     cluster.push(p);
     placed.push(p);
     clusterEnd = Math.max(clusterEnd, item.endMin);
@@ -141,3 +145,44 @@ export function layoutColumn<T extends { startMin: number; endMin: number }>(ite
   flush();
   return placed;
 }
+
+/** Share of a column, on its right, that cancelled and no-show visits take. The rest of their time stays
+ *  free, so a new patient can be booked in a cancelled visit's place with one click. */
+export const CANCELLED_BAND = 0.4;
+/** Empty strip on the right of every column (px): a click there beside a visit books a second visit at that
+ *  time ("podwójna wizyta"). */
+export const DOUBLE_GUTTER_PX = 18;
+
+export interface PlacedVisit<T> extends Placed<T> {
+  /** Left edge and width as fractions of the column's width (without the gutter). */
+  left: number;
+  width: number;
+}
+
+/**
+ * Lay out a column's visits. Live visits share the column in lanes (double visits side by side); cancelled
+ * and no-show ones sit in a narrow band on the right, and live visits beside them leave that band free.
+ */
+export function layoutVisits<T extends { startMin: number; endMin: number; live: boolean }>(items: T[]): PlacedVisit<T>[] {
+  const dead = layoutColumn(items.filter((i) => !i.live));
+  const live = layoutColumn(items.filter((i) => i.live));
+  const narrowed = new Set<number>();
+  for (const p of live) {
+    if (dead.some((d) => d.item.startMin < p.item.endMin && d.item.endMin > p.item.startMin)) narrowed.add(p.cluster);
+  }
+  return [
+    ...dead.map((p) => ({ ...p, left: 1 - CANCELLED_BAND + (p.lane * CANCELLED_BAND) / p.lanes, width: CANCELLED_BAND / p.lanes })),
+    ...live.map((p) => {
+      const area = narrowed.has(p.cluster) ? 1 - CANCELLED_BAND : 1;
+      return { ...p, left: (p.lane * area) / p.lanes, width: area / p.lanes };
+    }),
+  ];
+}
+
+/** True when a live visit takes the given minute: a click beside it books a double visit. `blocks: false`
+ *  (a note in the calendar) is live on screen but never makes the time taken. */
+export const liveVisitAt = (items: { startMin: number; endMin: number; live: boolean; blocks?: boolean }[], minute: number) =>
+  items.some((i) => (i.blocks ?? i.live) && i.startMin <= minute && i.endMin > minute);
+
+/** Statuses that no longer hold their time in the calendar. */
+export const isLiveStatus = (status: string) => status !== "cancelled" && status !== "no_show" && status !== "deleted";

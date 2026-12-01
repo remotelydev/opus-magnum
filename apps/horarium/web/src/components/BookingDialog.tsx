@@ -20,6 +20,8 @@ interface Props {
   pickDate?: boolean;
   /** "Druga wizyta w tym czasie" from a visit's panel: booked as a double visit from the start. */
   double?: boolean;
+  /** "Notatka" (a note without a patient) offered too: reception and admins only. */
+  allowNote?: boolean;
   onClose: () => void;
   onBooked: (message: string) => void;
 }
@@ -36,6 +38,7 @@ export function BookingDialog({
   initialPatient = null,
   pickDate = false,
   double: initialDouble = false,
+  allowNote = true,
   onClose,
   onBooked,
 }: Props) {
@@ -87,7 +90,7 @@ export function BookingDialog({
   // The doctor already has a visit then: reception may save it as a double visit instead.
   const [conflict, setConflict] = useState(false);
   // "Notatka": a note in the doctor's column with no patient, so no SMS goes out for it.
-  const canNote = !initialDouble && !initialPatient;
+  const canNote = allowNote && !initialDouble && !initialPatient;
   const [mode, setMode] = useState<"visit" | "note">("visit");
   const [noteText, setNoteText] = useState("");
   const [noteMinutes, setNoteMinutes] = useState(15);

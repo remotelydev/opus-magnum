@@ -24,6 +24,8 @@ interface Props {
   /** The clinic picked in the calendar (or ALL_SITES): "Umów wizytę" books there, or asks when both. */
   site: string;
   canEdit: boolean;
+  /** "Umów wizytę" on the card: reception, admins and doctors (who do not edit the card itself). */
+  canBook?: boolean;
   canSeeHistory: boolean;
   /** Logins with hidden reports set where a patient came from (for "Pochodzenie klientów"). */
   canSetOrigin?: boolean;
@@ -50,6 +52,7 @@ export function PatientsPage({
   services,
   site,
   canEdit,
+  canBook = canEdit,
   canSeeHistory,
   canSetOrigin = false,
   userName = "",
@@ -117,6 +120,7 @@ export function PatientsPage({
             services={services}
             site={site}
             canEdit={canEdit}
+            canBook={canBook}
             canSeeHistory={canSeeHistory}
             canSetOrigin={canSetOrigin}
             userName={userName}
@@ -238,6 +242,7 @@ function PatientCardView({
   services,
   site,
   canEdit,
+  canBook = canEdit,
   canSeeHistory,
   canSetOrigin = false,
   userName = "",
@@ -316,7 +321,7 @@ function PatientCardView({
           </div>
         </div>
         <div className="flex gap-2">
-          {canEdit && bookable.length > 0 && (
+          {canBook && bookable.length > 0 && (
             <Button size="sm" onClick={() => setBooking(true)}>
               Umów wizytę
             </Button>
