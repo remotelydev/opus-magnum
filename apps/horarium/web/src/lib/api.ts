@@ -525,6 +525,9 @@ export const api = {
   listPatients: (q: string, page: number, pageSize: number) =>
     request<PatientPage>("GET", `/api/patients/list?${qs({ q, page, pageSize })}`),
   patient: (id: number) => request<Patient & PatientCardDetails & { appointments: Appointment[] }>("GET", `/api/patients/${id}`),
+  /** The same card for "Drukuj"; the server logs it as a printout. */
+  patientPrint: (id: number) =>
+    request<Patient & PatientCardDetails & { appointments: Appointment[] }>("GET", `/api/patients/${id}/print`),
   appointmentHistory: (id: number) => request<VisitHistoryData>("GET", `/api/appointments/${id}/history`),
   patientHistory: (id: number) => request<HistoryEntry[]>("GET", `/api/patients/${id}/history`),
   createPatient: (body: Partial<Patient>) => request<{ id: number }>("POST", "/api/patients", body),
