@@ -6,6 +6,8 @@ import {
   addDays,
   fromClinicTime,
   layoutColumn,
+  layoutVisits,
+  liveVisitAt,
   nowLineAt,
   parseHhmm,
   slotAt,
@@ -65,4 +67,32 @@ test("nowLineAt: only on the clinic's today and within the calendar's hours", ()
   // Just after midnight in Warsaw is already the next day there, and before the calendar opens.
   assert.equal(nowLineAt("2026-12-02", new Date("2026-12-01T23:30:00Z")), null);
   assert.equal(nowLineAt("2026-12-01", new Date("2026-12-01T22:30:00Z")), null);
+});
+
+test("layoutVisits: cancelled visits take a narrow band, live ones beside them leave it free", () => {
+  const cancelled = { id: "x", startMin: 540, endMin: 570, live: false };
+  const instead = { id: "n", startMin: 540, endMin: 570, live: true };
+  const alone = { id: "a", startMin: 600, endMin: 630, live: true };
+  const pairA = { id: "p", startMin: 660, endMin: 720, live: true };
+  const pairB = { id: "q", startMin: 660, endMin: 690, live: true };
+  const out = Object.fromEntries(layoutVisits([cancelled, instead, alone, pairA, pairB]).map((p) => [p.item.id, p]));
+  assert.deepEqual([out.x.left, out.x.width].map((v) => +v.toFixed(3)), [0.6, 0.4]);
+  assert.deepEqual([out.n.left, +out.n.width.toFixed(3)], [0, 0.6]);
+  assert.deepEqual([out.a.left, out.a.width], [0, 1]);
+  // A double visit: side by side, half the column each.
+  assert.deepEqual([out.p.left, out.p.width, out.q.left, out.q.width], [0, 0.5, 0.5, 0.5]);
+  // A cancelled visit alone still leaves most of its time free to click.
+  const lone = layoutVisits([cancelled]);
+  assert.equal(+lone[0].left.toFixed(3), 0.6);
+});
+
+test("liveVisitAt: only live visits count, end exclusive", () => {
+  const items = [
+    { startMin: 540, endMin: 570, live: false },
+    { startMin: 600, endMin: 630, live: true },
+  ];
+  assert.equal(liveVisitAt(items, 545), false);
+  assert.equal(liveVisitAt(items, 600), true);
+  assert.equal(liveVisitAt(items, 629), true);
+  assert.equal(liveVisitAt(items, 630), false);
 });

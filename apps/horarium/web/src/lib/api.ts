@@ -39,6 +39,8 @@ export interface Account {
 export type RequestableRole = "reception" | "doctor" | "hygienist";
 /** Doctors and hygienists: they treat, they do not book. */
 export const isClinical = (role: User["role"]) => role === "doctor" || role === "hygienist";
+/** Who books and edits visits in the calendar: reception, admins and doctors (not hygienists). */
+export const canBook = (role: User["role"]) => role !== "hygienist";
 
 export type PaymentMethod = "cash" | "card";
 export const PAYMENT_METHOD_LABEL: Record<PaymentMethod, string> = { cash: "Gotówka", card: "Karta" };

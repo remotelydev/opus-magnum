@@ -38,6 +38,8 @@ declare module "fastify" {
 }
 
 const WRITE_ROLES: Role[] = ["admin", "reception"];
+/** Who books and edits visits (and adds a new patient while booking): reception, admins and doctors. */
+const BOOKING_ROLES: Role[] = ["admin", "reception", "doctor"];
 const ADMIN: Role[] = ["admin"];
 const ALL: Role[] = [...ROLES];
 
@@ -745,7 +747,7 @@ export function buildApp(db: Db, opts: AppOptions = {}): FastifyInstance {
   app.post<{ Body: PatientBody }>(
     "/api/patients",
     { config: { access: "staff", audited: true },
-      preHandler: guard(WRITE_ROLES),
+      preHandler: guard(BOOKING_ROLES),
       schema: { body: { type: "object", required: ["firstName", "lastName"], properties: patientProps } },
     },
     async (req, reply) => {
@@ -1056,7 +1058,7 @@ export function buildApp(db: Db, opts: AppOptions = {}): FastifyInstance {
   app.post<{ Body: AppointmentBody }>(
     "/api/appointments",
     { config: { access: "staff", audited: true },
-      preHandler: guard(WRITE_ROLES),
+      preHandler: guard(BOOKING_ROLES),
       schema: {
         body: {
           type: "object",
@@ -1122,7 +1124,7 @@ export function buildApp(db: Db, opts: AppOptions = {}): FastifyInstance {
   }>(
     "/api/appointments/:id",
     { config: { access: "staff", audited: true },
-      preHandler: guard(WRITE_ROLES),
+      preHandler: guard(BOOKING_ROLES),
       schema: {
         params: { type: "object", properties: { id: { type: "integer" } } },
         body: {

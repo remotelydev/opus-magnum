@@ -11,7 +11,10 @@ import {
   formatMinutes,
   slotAt,
   fromClinicTime,
-  layoutColumn,
+  DOUBLE_GUTTER_PX,
+  isLiveStatus,
+  layoutVisits,
+  liveVisitAt,
   toClinicTime,
 } from "../lib/time.ts";
 import { AppointmentPanel } from "./AppointmentPanel.tsx";
@@ -69,7 +72,8 @@ interface Props {
 }
 
 type Booking = { staffId: number; startMin: number; siteId: string | null; double?: boolean };
-type Hover = { key: string; startMin: number };
+/** `double`: the mouse is beside a visit, so a click books a second visit at that time. */
+type Hover = { key: string; startMin: number; double: boolean };
 type Move = { appt: Appointment; staffId: number; siteId: string; startMin: number };
 
 export function DayView({
@@ -294,20 +298,23 @@ export function DayView({
             {columns.map((c, i) => {
               const s = c.staff;
               const col = byColumn.get(c.key)!;
-              const placed = layoutColumn(
-                col.appts.map((a) => ({
-                  a,
-                  startMin: toClinicTime(a.startsAt).minutes,
-                  endMin: toClinicTime(a.endsAt).date === date ? toClinicTime(a.endsAt).minutes : DAY_END_MIN,
-                })),
-              );
+              const items = col.appts.map((a) => ({
+                a,
+                startMin: toClinicTime(a.startsAt).minutes,
+                endMin: toClinicTime(a.endsAt).date === date ? toClinicTime(a.endsAt).minutes : DAY_END_MIN,
+                live: isLiveStatus(a.status),
+              }));
+              const placed = layoutVisits(items);
+              // With editing, an empty strip on the right: a click there beside a visit books a double visit.
+              const gutter = canEdit ? DOUBLE_GUTTER_PX : 0;
               return (
                 <div
                   key={c.key}
                   className={`${COLUMN} relative mt-2 snap-start border-l border-border bg-calendar-off`}
                   onClick={(e) => {
                     if (!canEdit || e.target !== e.currentTarget) return;
-                    setBooking({ staffId: s.id, startMin: minutesFromEvent(e), siteId: c.siteId ?? (all ? null : site) });
+                    const startMin = minutesFromEvent(e);
+                    setBooking({ staffId: s.id, startMin, siteId: c.siteId ?? (all ? null : site), double: liveVisitAt(items, startMin) });
                   }}
                   onPointerMove={(e) => {
                     if (!canEdit || e.pointerType !== "mouse" || e.target !== e.currentTarget || e.buttons) {
@@ -315,7 +322,8 @@ export function DayView({
                       return;
                     }
                     const startMin = minutesFromEvent(e);
-                    if (hover?.key !== c.key || hover.startMin !== startMin) setHover({ key: c.key, startMin });
+                    const double = liveVisitAt(items, startMin);
+                    if (hover?.key !== c.key || hover.startMin !== startMin || hover.double !== double) setHover({ key: c.key, startMin, double });
                   }}
                   onPointerLeave={() => setHover(null)}
                   onDragOver={(e) => canEdit && e.preventDefault()}
@@ -362,13 +370,20 @@ export function DayView({
                       style={{ top: (hover.startMin - DAY_START_MIN) * PX_PER_MIN, height: SLOT_MIN * PX_PER_MIN }}
                       data-testid="hover-slot"
                     >
-                      {formatMinutes(hover.startMin)}
+                      {hover.double ? (
+                        // Beside a visit only the gutter shows: "+" there means a second visit at that time.
+                        <span className="absolute inset-y-0 right-0 flex items-center justify-center text-primary" style={{ width: gutter }} title={`${formatMinutes(hover.startMin)}: druga wizyta w tym czasie`}>
+                          +
+                        </span>
+                      ) : (
+                        formatMinutes(hover.startMin)
+                      )}
                     </div>
                   )}
-                  {placed.map(({ item: { a, startMin, endMin }, top, height, lane, lanes }) => (
+                  {placed.map(({ item: { a, startMin, endMin, live }, top, height, left, width }) => (
                     <button
                       key={a.id}
-                      draggable={canEdit && a.status !== "cancelled"}
+                      draggable={canEdit && live}
                       onDragStart={(e) => {
                         const rect = e.currentTarget.getBoundingClientRect();
                         dragOffsetMin.current = (e.clientY - rect.top) / PX_PER_MIN;
@@ -378,16 +393,21 @@ export function DayView({
                       onClick={() => setSelected(a.id)}
                       className={`absolute z-10 overflow-hidden rounded-sm border-l-4 px-1.5 py-0.5 text-left text-[11px] leading-tight shadow-sm ${
                         statusClasses(a.status)
-                      } ${selected === a.id ? "ring-2 ring-ring" : ""}`}
+                      } ${selected === a.id ? "ring-2 ring-ring" : ""} ${live ? "" : "whitespace-nowrap"}`}
                       style={{
                         top: top * PX_PER_MIN,
                         height: height * PX_PER_MIN - 1,
-                        left: `calc(${(lane / lanes) * 100}% + 2px)`,
-                        width: `calc(${100 / lanes}% - 4px)`,
+                        left: `calc((100% - ${gutter}px) * ${left} + 2px)`,
+                        width: `calc((100% - ${gutter}px) * ${width} - 4px)`,
+                        ...(live ? {} : { zIndex: 5 }),
                         // Both clinics: the stripe on the left edge in the clinic's colour.
                         ...(all ? { borderLeftColor: siteColor(a.siteId) } : {}),
                       }}
-                      title={all ? siteName(sites, a.siteId) : undefined}
+                      title={
+                        live
+                          ? all ? siteName(sites, a.siteId) : undefined
+                          : `${a.patientName ?? a.title ?? "Blokada"} (${a.status === "cancelled" ? "odwołana" : "nie przyszedł"}): termin wolny`
+                      }
                       data-site={a.siteId}
                       data-appt={a.id}
                     >
@@ -440,6 +460,9 @@ export function DayView({
             canEdit
               ? (v) => setBooking({ staffId: v.staffId, startMin: toClinicTime(v.startsAt).minutes, siteId: v.siteId, double: true })
               : undefined
+          }
+          onBookInPlace={
+            canEdit ? (v) => setBooking({ staffId: v.staffId, startMin: toClinicTime(v.startsAt).minutes, siteId: v.siteId }) : undefined
           }
           canEdit={canEdit}
           canSeeHistory={canSeeHistory}

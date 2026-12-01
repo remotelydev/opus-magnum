@@ -126,7 +126,7 @@ describe("horarium API", { skip: TEST_DATABASE_URL ? false : "TEST_DATABASE_URL 
     assert.ok((await call("GET", "/api/services?all=true", "admin")).body.some((s: { id: number }) => s.id === hidden.body.id));
   });
 
-  test("patients: phone normalised, search by name and phone, doctor cannot write", async () => {
+  test("patients: phone normalised, search by name and phone, doctor cannot edit the card", async () => {
     const created = await call("POST", "/api/patients", "recepcja.turek", {
       firstName: "Jan",
       lastName: "Testowy",
@@ -135,7 +135,7 @@ describe("horarium API", { skip: TEST_DATABASE_URL ? false : "TEST_DATABASE_URL 
       smsConsent: true,
     });
     assert.equal(created.status, 201);
-    assert.equal((await call("POST", "/api/patients", "dr.kowalska", { firstName: "A", lastName: "B" })).status, 403);
+    assert.equal((await call("PATCH", `/api/patients/${created.body.id}`, "dr.kowalska", { notes: "x" })).status, 403);
     assert.equal(
       (await call("POST", "/api/patients", "recepcja.turek", { firstName: "A", lastName: "B", phone: "12" })).status,
       400,
@@ -377,6 +377,38 @@ describe("horarium API", { skip: TEST_DATABASE_URL ? false : "TEST_DATABASE_URL 
     const day = await call("GET", "/api/appointments?site=turek&from=2026-12-03T00:00:00Z&to=2026-12-04T00:00:00Z", "recepcja.turek");
     const flag = (id: number) => day.body.find((v: { id: number }) => v.id === id).overlapAllowed;
     assert.deepEqual([flag(a.body.id), flag(b.body.id), flag(c.body.id)], [false, true, true]);
+  });
+
+  test("doctors book and edit visits, add a patient while booking, still cannot manage the schedule", async () => {
+    const staffId = (await call("GET", "/api/staff", "admin")).body[0].id;
+    const patient = await call("POST", "/api/patients", "dr.kowalska", { firstName: "Ola", lastName: "Odlekarza" });
+    assert.equal(patient.status, 201);
+    const visit = await call("POST", "/api/appointments", "dr.kowalska", {
+      siteId: "turek",
+      staffId,
+      patientId: patient.body.id,
+      startsAt: "2026-12-04T09:00:00Z",
+      endsAt: "2026-12-04T09:30:00Z",
+    });
+    assert.equal(visit.status, 201);
+    const moved = await call("PATCH", `/api/appointments/${visit.body.id}`, "dr.kowalska", { startsAt: "2026-12-04T10:00:00Z", notes: "kontrola" });
+    assert.equal(moved.status, 200);
+    assert.equal((await call("PATCH", `/api/appointments/${visit.body.id}`, "dr.kowalska", { status: "cancelled" })).status, 200);
+    // The cancelled visit's time is free again, for a new patient, booked by the doctor too.
+    const instead = await call("POST", "/api/appointments", "dr.kowalska", {
+      siteId: "turek",
+      staffId,
+      title: "Konsultacja",
+      startsAt: "2026-12-04T10:00:00Z",
+      endsAt: "2026-12-04T10:30:00Z",
+    });
+    assert.equal(instead.status, 201);
+    const log = await db.query("SELECT action FROM audit_log WHERE entity = 'appointment' AND entity_id = $1 ORDER BY id", [String(visit.body.id)]);
+    assert.deepEqual(log.rows.map((r) => r.action), ["appointment.create", "appointment.update", "appointment.update"]);
+    assert.equal(
+      (await call("POST", "/api/schedules", "dr.kowalska", { staffId, siteId: "turek", startsAt: "2026-12-05T07:00:00Z", endsAt: "2026-12-05T15:00:00Z" })).status,
+      403,
+    );
   });
 
   test("first-time patient: marked until a visit of theirs has taken place, Versum history included", async () => {

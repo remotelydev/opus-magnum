@@ -46,6 +46,8 @@ interface Props {
   onReschedule?: (appointment: Appointment) => void;
   /** "Druga wizyta w tym czasie": book a double visit with the same person at the same time. */
   onBookAlongside?: (appointment: Appointment) => void;
+  /** A cancelled or no-show visit: book someone else at the same time with the same person. */
+  onBookInPlace?: (appointment: Appointment) => void;
 }
 
 /** 1 zmiana, 2–4 zmiany, 5 zmian, 22 zmiany. */
@@ -67,6 +69,7 @@ export function AppointmentPanel({
   onOpenVisit,
   onReschedule,
   onBookAlongside,
+  onBookInPlace,
 }: Props) {
   const start = toClinicTime(a.startsAt);
   const end = toClinicTime(a.endsAt);
@@ -228,7 +231,10 @@ export function AppointmentPanel({
       {canEdit && (
         <>
           <section className="flex flex-wrap gap-1.5">
-            {statusActions(a.status, !!a.patientId, start.date <= toClinicTime(new Date()).date).map((s) => (
+            {statusActions(a.status, !!a.patientId, start.date <= toClinicTime(new Date()).date)
+              // A doctor edits any visit but closes (services and payment) only their own.
+              .filter((s) => !(s === "done" && a.patientId && !canClose))
+              .map((s) => (
               <Button
                 key={s}
                 size="sm"
@@ -250,7 +256,7 @@ export function AppointmentPanel({
                 Cofnij „Obecny”
               </Button>
             )}
-            {a.status === "done" && a.patientId && (
+            {a.status === "done" && a.patientId && canClose && (
               <Button size="sm" variant="outline" disabled={busy} onClick={() => setCheckout(true)}>
                 Usługi i płatność
               </Button>
@@ -264,6 +270,17 @@ export function AppointmentPanel({
               </Button>
               <p className="mt-1 text-xs text-muted-foreground">
                 Podwójna wizyta u {doctor || "tego lekarza"}, obok tej (np. drugi fotel, asystentka).
+              </p>
+            </section>
+          )}
+
+          {onBookInPlace && (a.status === "cancelled" || a.status === "no_show") && (
+            <section>
+              <Button size="sm" disabled={busy} onClick={() => onBookInPlace(a)} data-testid="book-in-place">
+                + Umów nową wizytę w tym terminie
+              </Button>
+              <p className="mt-1 text-xs text-muted-foreground">
+                Ten termin jest wolny: wizyta {a.status === "cancelled" ? "odwołana" : "nieodbyta"} go nie blokuje.
               </p>
             </section>
           )}
