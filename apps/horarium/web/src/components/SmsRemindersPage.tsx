@@ -5,6 +5,7 @@ import { renderSmsText, smsLength, type SmsTextKey } from "../../../src/sms-text
 import { api, SMS_REMINDER_LABEL, type Site, type SmsReminderSettings, type SmsRemindersOverview, type SmsTextEntry } from "../lib/api.ts";
 import { toClinicTime } from "../lib/time.ts";
 import { TimeInput } from "./SizedInput.tsx";
+import { SmsLog } from "./SmsLog.tsx";
 
 const whenFmt = new Intl.DateTimeFormat("pl-PL", {
   timeZone: "Europe/Warsaw",
@@ -31,11 +32,14 @@ export function SmsRemindersPage({
   canChangeSettings,
   sites,
   onOpenVisit,
+  onOpenPatient,
 }: {
   canChangeSettings: boolean;
   sites: Site[];
   onOpenVisit: (siteId: string, day: string, appointmentId: number) => void;
+  onOpenPatient: (patientId: number) => void;
 }) {
+  const [logOpen, setLogOpen] = useState(false);
   const [data, setData] = useState<SmsRemindersOverview | null>(null);
   const [error, setError] = useState<string | null>(null);
 
@@ -133,6 +137,11 @@ export function SmsRemindersPage({
                 </ul>
               )}
             </section>
+
+            <details className="rounded-lg border border-border bg-surface" onToggle={(e) => setLogOpen(e.currentTarget.open)}>
+              <summary className="cursor-pointer px-4 py-2.5 text-sm font-semibold">Łączność: wszystkie SMS-y z 30 dni</summary>
+              <div className="p-3 pt-0 sm:p-4 sm:pt-0">{logOpen && <SmsLog onOpenPatient={onOpenPatient} />}</div>
+            </details>
 
             <SettingsCard settings={data.settings} preview={data.preview} canChange={canChangeSettings} onSaved={load} />
 

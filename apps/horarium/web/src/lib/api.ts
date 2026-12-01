@@ -415,6 +415,23 @@ export interface SmsTextEntry {
   when: string;
   vars: string[];
 }
+export interface SmsLogEntry {
+  direction: "out" | "in";
+  id: number;
+  at: string;
+  phone: string;
+  body: string;
+  kind: SmsTextKey | null;
+  sent: boolean | null;
+  reason: string | null;
+  outcome: "confirmed" | "cancelled" | "unclear" | "unmatched" | null;
+  patientId: number | null;
+  patientName: string | null;
+  userName: string | null;
+  appointmentId: number | null;
+  startsAt: string | null;
+  siteId: string | null;
+}
 export interface ScheduleBlock {
   id: number;
   staffId: number;
@@ -599,6 +616,7 @@ export const api = {
     request<{ id: number }>("POST", "/api/cash", body),
   smsReminders: () => request<SmsRemindersOverview>("GET", "/api/sms-reminders"),
   saveSmsReminderSettings: (body: SmsReminderSettings) => request<SmsReminderSettings>("PUT", "/api/sms-reminders/settings", body),
+  smsLog: (patientId?: number) => request<SmsLogEntry[]>("GET", patientId ? `/api/sms-log?patient=${patientId}` : "/api/sms-log"),
   saveSmsTexts: (texts: Partial<Record<SmsTextKey, string | null>>) => request<{ ok: true }>("PUT", "/api/sms-texts", { texts }),
   smsReminderDone: (id: number) => request<{ ok: true }>("POST", `/api/sms-reminders/${id}/done`),
   smsInboxDone: (id: number) => request<{ ok: true }>("POST", `/api/sms-inbox/${id}/done`),

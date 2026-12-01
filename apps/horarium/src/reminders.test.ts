@@ -21,12 +21,13 @@ test("parseReply: a clear TAK or NIE, with polite extras, and nothing it could m
   }
 });
 
-test("reminder text is the clinic's Versum wording, with the cancel line only under the cancel policy", () => {
+test("reminder text is the clinic's Versum wording plus the phone line, with the cancel line only under the cancel policy", () => {
   assert.equal(
     reminderText(new Date("2026-11-30T12:45:00Z")),
     "Klinika DentaPlus+ przypomina o wizycie umówionej na dzień 30.11.2026, o godzinie 13:45.\n\n" +
       "Potwierdź odpisując TAK, odwołaj odpisując NIE.\n\n" +
       "Brak potwierdzenia oznacza rezygnację z wizyty.\n\n" +
+      "W razie pytań zadzwoń na numer 690649589.\n\n" +
       "Pozdrawiamy!",
   );
   assert.doesNotMatch(reminderText(new Date("2026-11-30T12:45:00Z"), "keep"), /Brak potwierdzenia/);
@@ -110,7 +111,7 @@ describe("SMS reminders", { skip: TEST_DATABASE_URL ? false : "TEST_DATABASE_URL
   beforeEach(async () => {
     outbox = [];
     gatewayUp = true;
-    await db.query("DELETE FROM sms_inbox; DELETE FROM sms_reminders; DELETE FROM appointments; DELETE FROM patients; DELETE FROM sms_texts;");
+    await db.query("DELETE FROM sms_outbox; DELETE FROM sms_inbox; DELETE FROM sms_reminders; DELETE FROM appointments; DELETE FROM patients; DELETE FROM sms_texts;");
     await db.query("UPDATE sms_reminder_settings SET enabled = true, no_reply = 'keep', hours_before = 24, reply_hours = 6, window_start = '09:00', window_end = '20:00', test_phones = '{}'");
   });
 
@@ -313,6 +314,44 @@ describe("SMS reminders", { skip: TEST_DATABASE_URL ? false : "TEST_DATABASE_URL
 
     await call("PUT", "/api/sms-texts", "admin", { texts: { reminder: "", confirmed: SMS_TEXT_DEFAULTS.confirmed } });
     assert.equal((await db.query("SELECT count(*)::int AS n FROM sms_texts")).rows[0].n, 0, "empty or default: back to the default");
+  });
+
+  test("łączność: every text sent and every answer, per patient and for everyone", async () => {
+    const id = await visit(hours(22));
+    const patientId = (await db.query("SELECT patient_id FROM appointments WHERE id = $1", [id])).rows[0].patient_id;
+    const other = await visit(hours(21), "600100201");
+    gatewayUp = true;
+    await remindersTick(db, send, NOW);
+    await handleIncomingSms(db, send, { from: "+48600100200", text: "Tak, dziękuję" }, hours(0.5));
+    await handleIncomingSms(db, send, { from: "+48600100200", text: "Do zobaczenia" }, hours(0.6));
+
+    assert.equal((await call("GET", `/api/sms-log?patient=${patientId}`, "lekarz")).status, 403);
+    const mine = await call("GET", `/api/sms-log?patient=${patientId}`, "recepcja");
+    assert.equal(mine.status, 200);
+    assert.deepEqual(
+      mine.body.map((m: { direction: string; kind: string | null; body: string }) => [m.direction, m.kind ?? m.body]),
+      [
+        ["in", "Do zobaczenia"],
+        ["out", "confirmed"],
+        ["in", "Tak, dziękuję"],
+        ["out", "reminder"],
+      ],
+      "newest first; a thank-you after TAK gets no \"nie rozpoznaliśmy\" text back",
+    );
+    assert.equal(mine.body[3].body, reminderText(hours(22), "keep"));
+    assert.equal(mine.body[3].sent, true);
+    assert.equal(mine.body[3].appointmentId, id);
+
+    const all = await call("GET", "/api/sms-log", "recepcja");
+    assert.equal(all.body.filter((m: { direction: string }) => m.direction === "out").length, 3, "two reminders and one confirmation");
+    assert.ok(all.body.some((m: { appointmentId: number; patientName: string }) => m.appointmentId === other && m.patientName === "Jan Kowalski"));
+
+    // A send that fails is kept too, with the reason.
+    gatewayUp = false;
+    await visit(hours(23), "600100202");
+    await remindersTick(db, send, NOW);
+    const failed = (await call("GET", "/api/sms-log", "recepcja")).body.find((m: { sent: boolean | null }) => m.sent === false);
+    assert.equal(failed.reason, "brak połączenia z bramką SMS");
   });
 
   test("the calendar shows each visit's reminder state", async () => {

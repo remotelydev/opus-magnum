@@ -141,6 +141,26 @@ export async function loadReminderSettings(db: Pick<Db, "query">): Promise<Remin
   };
 }
 
+/**
+ * Sends a text and keeps it in sms_outbox, sent or not, for the patient's "Łączność" view. The patient
+ * comes from the visit when not given.
+ */
+export async function sendLogged(
+  db: Pick<Db, "query">,
+  send: SendSms,
+  to: string,
+  text: string,
+  meta: { kind: SmsTextKey; appointmentId?: number | null; patientId?: number | null; userId?: number | null; now?: Date },
+): Promise<Awaited<ReturnType<SendSms>>> {
+  const result = await send(to, text);
+  await db.query(
+    `INSERT INTO sms_outbox (phone, body, kind, sent, reason, appointment_id, patient_id, user_id, created_at)
+     VALUES ($1, $2, $3, $4, $5, $6::int, coalesce($7::int, (SELECT patient_id FROM appointments WHERE id = $6::int)), $8, coalesce($9, now()))`,
+    [to, text, meta.kind, result.sent, result.sent ? null : (result.reason ?? null), meta.appointmentId ?? null, meta.patientId ?? null, meta.userId ?? null, meta.now ?? null],
+  );
+  return result;
+}
+
 export interface TickResult {
   sent: number;
   failed: number;
@@ -194,7 +214,7 @@ export async function remindersTick(db: Db, send: SendSms, now = new Date()): Pr
       if (!claimed[0]) continue;
       const id = claimed[0].id;
       const outcome = phone
-        ? await send(phone, reminderText(visit.starts_at, settings.noReply, texts, visit.site_name))
+        ? await sendLogged(db, send, phone, reminderText(visit.starts_at, settings.noReply, texts, visit.site_name), { kind: "reminder", appointmentId: visit.id, now })
         : { sent: false, reason: "nieprawidłowy numer telefonu pacjenta" };
       if (outcome.sent) {
         result.sent++;
@@ -240,7 +260,7 @@ export async function remindersTick(db: Db, send: SendSms, now = new Date()): Pr
     if (!rowCount) continue;
     await db.query("UPDATE sms_reminders SET status = 'no_reply_cancelled', updated_at = $2 WHERE id = $1", [r.id, now]);
     await audit(db, null, "appointment.update", "appointment", r.appointment_id, { status: "cancelled", via: "sms", why: "no_reply" });
-    await send(r.phone, noReplyCancelledText(r.starts_at, texts));
+    await sendLogged(db, send, r.phone, noReplyCancelledText(r.starts_at, texts), { kind: "noReplyCancelled", appointmentId: r.appointment_id, now });
     result.cancelled++;
   }
   return result;
@@ -287,7 +307,7 @@ export async function handleIncomingSms(db: Db, send: SendSms, sms: IncomingSms,
       await db.query("UPDATE sms_reminders SET status = 'confirmed', replied_at = $2, updated_at = $2 WHERE id = $1", [r.id, now]);
       await audit(db, null, "appointment.update", "appointment", r.appointment_id, { status: "confirmed", via: "sms" });
     }
-    await send(phone, confirmedText(open[0].starts_at, texts));
+    await sendLogged(db, send, phone, confirmedText(open[0].starts_at, texts), { kind: "confirmed", appointmentId: open[0].appointment_id, now });
     return keep("confirmed", open[0].id);
   }
   if (answer === "no" && pending.length === 1) {
@@ -295,9 +315,12 @@ export async function handleIncomingSms(db: Db, send: SendSms, sms: IncomingSms,
     await db.query("UPDATE appointments SET status = 'cancelled', updated_at = now() WHERE id = $1", [r.appointment_id]);
     await db.query("UPDATE sms_reminders SET status = 'cancelled', replied_at = $2, updated_at = $2 WHERE id = $1", [r.id, now]);
     await audit(db, null, "appointment.update", "appointment", r.appointment_id, { status: "cancelled", via: "sms", why: "patient_reply" });
-    await send(phone, cancelledText(r.starts_at, texts));
+    await sendLogged(db, send, phone, cancelledText(r.starts_at, texts), { kind: "cancelled", appointmentId: r.appointment_id, now });
     return keep("cancelled", r.id);
   }
+  // Something else after the visit was already confirmed ("Dziękuję", "Do zobaczenia"): reception can read
+  // it, but no "we did not understand" text back.
+  if (!open.length && answer !== "no") return keep("unclear", pending[0].id);
   // Unclear, or NIE with several visits on one number (a parent booking for children): reception decides.
   const firstUnclear = pending.every((r) => r.status !== "unclear");
   for (const r of pending) {
@@ -305,7 +328,14 @@ export async function handleIncomingSms(db: Db, send: SendSms, sms: IncomingSms,
     await db.query("UPDATE sms_reminders SET status = 'unclear', replied_at = $2, updated_at = $2 WHERE id = $1", [r.id, now]);
   }
   // One automatic answer per visit, so two automated phones cannot text each other forever.
-  if (firstUnclear) await send(phone, answer === "no" ? severalVisitsText(texts) : unclearText(texts));
+  if (firstUnclear) {
+    const kind = answer === "no" ? "severalVisits" : "unclear";
+    await sendLogged(db, send, phone, kind === "severalVisits" ? severalVisitsText(texts) : unclearText(texts), {
+      kind,
+      appointmentId: pending[0].appointment_id,
+      now,
+    });
+  }
   return keep("unclear", pending[0].id);
 }
 
@@ -425,6 +455,61 @@ export function registerReminders(
       texts: SMS_TEXT_KEYS.map((key) => ({ key, body: texts[key], default: SMS_TEXT_DEFAULTS[key], ...SMS_TEXT_INFO[key] })),
     };
   });
+
+  // "Łączność": texts sent to patients and their answers, newest first. Without `patient`, everyone's
+  // from the last 30 days; with it, that patient's (answers matched by visit, or else by phone number).
+  app.get<{ Querystring: { patient?: number } }>(
+    "/api/sms-log",
+    {
+      config: { access: "staff" },
+      preHandler: guards.desk,
+      schema: { querystring: { type: "object", properties: { patient: { type: "integer" } } } },
+    },
+    async (req) => {
+      const patient = req.query.patient ?? null;
+      const { rows } = await db.query(
+        `WITH me AS (SELECT nullif(right(regexp_replace(coalesce(phone, ''), '\\D', '', 'g'), 9), '') AS tail FROM patients WHERE id = $1)
+         SELECT * FROM (
+           SELECT 'out' AS direction, o.id, o.created_at AS at, o.phone, o.body, o.kind, o.sent, o.reason, NULL AS outcome,
+                  o.patient_id, u.name AS user_name, a.starts_at, a.site_id, o.appointment_id
+             FROM sms_outbox o
+             LEFT JOIN users u ON u.id = o.user_id
+             LEFT JOIN appointments a ON a.id = o.appointment_id
+            WHERE ($1::int IS NULL AND o.created_at > now() - interval '30 days') OR o.patient_id = $1
+           UNION ALL
+           SELECT 'in', i.id, i.received_at, i.phone, i.body, NULL, NULL, NULL, i.outcome,
+                  a.patient_id, NULL, a.starts_at, a.site_id, a.id
+             FROM sms_inbox i
+             LEFT JOIN sms_reminders r ON r.id = i.reminder_id
+             LEFT JOIN appointments a ON a.id = r.appointment_id
+            WHERE ($1::int IS NULL AND i.received_at > now() - interval '30 days')
+               OR a.patient_id = $1
+               OR (i.reminder_id IS NULL AND right(regexp_replace(i.phone, '\\D', '', 'g'), 9) = (SELECT tail FROM me))
+         ) x
+         LEFT JOIN LATERAL (SELECT p.first_name || ' ' || p.last_name AS patient_name FROM patients p WHERE p.id = x.patient_id) p ON true
+         ORDER BY x.at DESC, x.id DESC
+         LIMIT 300`,
+        [patient],
+      );
+      return rows.map((r) => ({
+        direction: r.direction as "out" | "in",
+        id: r.id,
+        at: (r.at as Date).toISOString(),
+        phone: r.phone,
+        body: r.body,
+        kind: r.kind,
+        sent: r.sent,
+        reason: r.reason,
+        outcome: r.outcome,
+        patientId: r.patient_id,
+        patientName: r.patient_name ?? null,
+        userName: r.user_name,
+        appointmentId: r.appointment_id,
+        startsAt: r.starts_at?.toISOString() ?? null,
+        siteId: r.site_id ?? null,
+      }));
+    },
+  );
 
   // The wording of the texts. A text left empty, or set back to the default, goes back to the default.
   app.put<{ Body: { texts: Partial<Record<SmsTextKey, string | null>> } }>(

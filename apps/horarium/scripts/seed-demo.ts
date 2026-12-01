@@ -11,6 +11,7 @@
 import { createUser, hashPassword, HIDDEN_REPORTS, type Role } from "../src/auth.js";
 import { createPool, migrate, type Db } from "../src/db.js";
 import { STAFF_PALETTE } from "../src/settings.js";
+import { renderSmsText, SMS_TEXT_DEFAULTS, type SmsTextKey } from "../src/sms-texts.js";
 import { importVersumExtras } from "../src/versum-extras.js";
 import { importVersumPatients } from "../src/versum-patients.js";
 import { demoVersumAssets, demoVersumExtras, demoVersumPatients } from "./versum/demo-patients.js";
@@ -290,7 +291,7 @@ type Queryable = Pick<Db, "query">;
 
 /** Empties every table the demo seed fills. Logins and sessions stay, so a signed-in browser stays signed in. */
 async function resetDemo(client: Queryable) {
-  await client.query(`TRUNCATE sms_inbox, sms_reminders, appointment_payments, appointment_services, cash_operations, import_raw, appointments, schedules, work_patterns, staff_sites, patients, services,
+  await client.query(`TRUNCATE sms_outbox, sms_texts, sms_inbox, sms_reminders, appointment_payments, appointment_services, cash_operations, import_raw, appointments, schedules, work_patterns, staff_sites, patients, services,
                         opening_hours, opening_exceptions, import_refs, audit_log RESTART IDENTITY`);
   await client.query("UPDATE users SET staff_id = NULL");
   await client.query("DELETE FROM staff");
@@ -744,6 +745,16 @@ async function demoSmsReminders(client: Pick<Db, "query">) {
     );
     if (!r[0]) continue;
     n++;
+    // What "Łączność" shows: the reminder, then the automatic answer to the patient's text.
+    const outbox = (kind: SmsTextKey, at: Date, sent = true) =>
+      client.query(
+        `INSERT INTO sms_outbox (phone, body, kind, sent, reason, appointment_id, patient_id, created_at)
+         VALUES ($1, $2, $3, $4, $5, $6, (SELECT patient_id FROM appointments WHERE id = $6), $7)`,
+        [visit.phone, renderSmsText(SMS_TEXT_DEFAULTS[kind], { startsAt: visit.starts_at }), kind, sent, sent ? null : "brak połączenia z bramką SMS", visit.id, at],
+      );
+    await outbox("reminder", status === "failed" ? new Date(Date.now() - 3_600_000) : sentAt, status !== "failed");
+    const reply: Partial<Record<string, SmsTextKey>> = { confirmed: "confirmed", cancelled: "cancelled", unclear: "unclear" };
+    if (answer && reply[status]) await outbox(reply[status]!, new Date(sentAt.getTime() + 41 * 60_000));
     if (visitStatus) await client.query("UPDATE appointments SET status = $2 WHERE id = $1", [visit.id, visitStatus]);
     if (answer) {
       await client.query("INSERT INTO sms_inbox (phone, body, received_at, reminder_id, outcome) VALUES ($1, $2, $3, $4, $5)", [

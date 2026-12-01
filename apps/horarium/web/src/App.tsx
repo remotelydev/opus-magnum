@@ -426,7 +426,7 @@ function Workspace({ user, onLogout }: { user: User; onLogout: () => void }) {
         ) : view === "opening" ? (
           <OpeningHoursPage />
         ) : view === "sms" ? (
-          <SmsRemindersPage canChangeSettings={user.role === "admin"} sites={sites} onOpenVisit={openVisit} />
+          <SmsRemindersPage canChangeSettings={user.role === "admin"} sites={sites} onOpenVisit={openVisit} onOpenPatient={openPatientCard} />
         ) : view === "intake" ? (
           <IntakePage
             sites={sites}

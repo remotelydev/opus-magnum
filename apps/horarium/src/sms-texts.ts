@@ -44,6 +44,7 @@ export const SMS_TEXT_DEFAULTS: SmsTexts = {
     "Klinika DentaPlus+ przypomina o wizycie umówionej na dzień {data}, o godzinie {godzina}.\n\n" +
     "Potwierdź odpisując TAK, odwołaj odpisując NIE.\n\n" +
     "{brak_potwierdzenia}\n\n" +
+    "W razie pytań zadzwoń na numer 690649589.\n\n" +
     "Pozdrawiamy!",
   moved: "DentaPlus+: Państwa wizyta została przeniesiona na {data} godz. {godzina}, {placówka}. W razie pytań prosimy o kontakt z rejestracją.",
   confirmed: "DentaPlus+: dziękujemy, wizyta {data} godz. {godzina} jest potwierdzona. Do zobaczenia!",
