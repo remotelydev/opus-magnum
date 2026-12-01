@@ -185,6 +185,8 @@ export interface ImportReport {
   /** Visits that clash with another visit of the same person: imported, marked overlap_allowed. Versum ids. */
   overlaps: string[];
   missingPatients: number;
+  /** History-only runs: visits whose raw Versum record (and so their "Historia wizyty") was refreshed. */
+  historyUpdated?: number;
 }
 
 /** Find or create the Horarium staff member for a Versum staff entry. Cached per run. */
@@ -228,7 +230,15 @@ export async function importVisits(
   pool: Db,
   records: AsyncIterable<ExportedVisit> | Iterable<ExportedVisit>,
   staffList: { id: number | string; name: string }[],
-  opts: { onProgress?: (r: ImportReport) => void } = {},
+  opts: {
+    onProgress?: (r: ImportReport) => void;
+    /**
+     * Only refresh the raw Versum record of visits that are already in Horarium (import_raw, which the
+     * "Historia wizyty" window reads). The appointments themselves, their payments and visits not
+     * imported yet are left alone, so changes made in Horarium since go-live are never rolled back.
+     */
+    historyOnly?: boolean;
+  } = {},
 ): Promise<ImportReport> {
   const report: ImportReport = {
     read: 0,
@@ -253,6 +263,18 @@ export async function importVisits(
     for await (const rec of records) {
       report.read++;
       if (report.read % 1000 === 0) opts.onProgress?.(report);
+      if (opts.historyOnly) {
+        const raw = await client.query(
+          `INSERT INTO import_raw (source, entity, source_id, data)
+           SELECT $1, 'appointment', $2, $3 WHERE EXISTS
+             (SELECT 1 FROM import_refs WHERE source = $1 AND entity = 'appointment' AND source_id = $2)
+           ON CONFLICT (source, entity, source_id) DO UPDATE SET data = $3, imported_at = now()`,
+          [SOURCE, String(rec.id), JSON.stringify(rec)],
+        );
+        if (raw.rowCount) report.historyUpdated = (report.historyUpdated ?? 0) + 1;
+        else skip("wizyty nie ma w Horarium (tryb tylko historia)");
+        continue;
+      }
       const v = normalizeVisit(rec, staffNames);
       if (!v) {
         skip("brak danych wizyty");
@@ -362,7 +384,7 @@ export async function importVisits(
       }
     }
     await client.query("INSERT INTO audit_log (user_id, action, entity, entity_id, changes) VALUES (NULL, 'import.versum_visits', 'import', 'versum', $1)", [
-      JSON.stringify({ read: report.read, inserted: report.inserted, updated: report.updated, skipped: report.skipped }),
+      JSON.stringify({ read: report.read, inserted: report.inserted, updated: report.updated, historyOnly: !!opts.historyOnly, historyUpdated: report.historyUpdated ?? 0, skipped: report.skipped }),
     ]);
   } finally {
     client.release();
