@@ -17,6 +17,7 @@ import {
   type User,
 } from "./auth.js";
 import { audit, type Db } from "./db.js";
+import { visitHistory } from "./visit-history.js";
 import { registerHiddenReports } from "./hidden-reports.js";
 import { registerIntake } from "./intake.js";
 import { createLoginLimiter, type LoginLimiter } from "./login-limit.js";
@@ -682,6 +683,17 @@ export function buildApp(db: Db, opts: AppOptions = {}): FastifyInstance {
     },
   );
 
+  // The story of one visit: booked when and by whom, then every move, change of doctor or clinic and status.
+  app.get<{ Params: { id: number } }>(
+    "/api/appointments/:id/history",
+    { config: { access: "staff" }, preHandler: guard(ALL), schema: { params: { type: "object", properties: { id: { type: "integer" } } } } },
+    async (req, reply) => {
+      const history = await visitHistory(db, req.params.id);
+      if (!history) return reply.code(404).send({ error: "Nie ma takiej wizyty." });
+      return history;
+    },
+  );
+
   // --- schedules --------------------------------------------------------------------------
   app.get<{ Querystring: { site: string; from: string; to: string } }>(
     "/api/schedules",
@@ -916,6 +928,7 @@ export function buildApp(db: Db, opts: AppOptions = {}): FastifyInstance {
         staffId: b.staffId,
         startsAt: b.startsAt,
         endsAt,
+        source: b.source ?? "desk",
       });
       return reply.code(201).send({ id: rows[0].id, endsAt, warnings });
     },
@@ -975,10 +988,30 @@ export function buildApp(db: Db, opts: AppOptions = {}): FastifyInstance {
                 service_id = $8, title = $9, updated_at = now() WHERE id = $1`,
         [req.params.id, next.staffId, next.siteId, next.startsAt, next.endsAt, next.status, next.notes, next.serviceId, next.title],
       );
+      // Old and new value of what really changed, for the visit's history. Notes are only named, never copied.
+      const was: typeof next = {
+        staffId: current.staff_id,
+        siteId: current.site_id,
+        startsAt: current.starts_at.toISOString(),
+        endsAt: current.ends_at.toISOString(),
+        status: current.status,
+        notes: current.notes,
+        serviceId: current.service_id,
+        title: current.title,
+      };
+      const changed = (Object.keys(next) as (keyof typeof next)[]).filter(
+        (k) => (k === "startsAt" || k === "endsAt" ? new Date(next[k]).getTime() !== new Date(was[k]).getTime() : next[k] !== was[k]),
+      );
+      // A new time is always logged as the whole term, start and end together.
+      if (changed.includes("startsAt") !== changed.includes("endsAt")) changed.push(changed.includes("startsAt") ? "endsAt" : "startsAt");
+      const kept = changed.filter((k) => k !== "notes");
       await audit(db, req.user!.id, "appointment.update", "appointment", req.params.id, {
         fields: Object.keys(b),
         status: b.status,
         startsAt: b.startsAt ? next.startsAt : undefined,
+        before: Object.fromEntries(kept.map((k) => [k, was[k]])),
+        after: Object.fromEntries(kept.map((k) => [k, k === "startsAt" || k === "endsAt" ? new Date(next[k]).toISOString() : next[k]])),
+        ...(changed.includes("notes") ? { notesChanged: true } : {}),
       });
       const sms = notifyPatient ? await notifyMoved(req.user!.id, req.params.id, current.patient_id, next) : undefined;
       return { ok: true, endsAt: next.endsAt, warnings, ...(sms ? { sms } : {}) };

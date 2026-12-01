@@ -11,7 +11,9 @@ import {
   type Service,
   type Site,
   type Staff,
+  type VisitHistoryData,
 } from "../lib/api.ts";
+import { AppointmentHistory, createdLine } from "./AppointmentHistory.tsx";
 import { siteName } from "../lib/sites.ts";
 import { CheckoutDialog } from "./CheckoutDialog.tsx";
 import { MoveDialog } from "./MoveDialog.tsx";
@@ -38,6 +40,10 @@ interface Props {
   /** A visit in "Inne wizyty pacjenta": show it in the calendar. */
   onOpenVisit?: (siteId: string, date: string, appointmentId: number) => void;
 }
+
+/** 1 zmiana, 2–4 zmiany, 5 zmian, 22 zmiany. */
+const changesWord = (n: number) =>
+  n === 1 ? "zmiana" : n % 10 >= 2 && n % 10 <= 4 && (n % 100 < 12 || n % 100 > 14) ? "zmiany" : "zmian";
 
 const STATUS_ACTIONS: AppointmentStatus[] = ["confirmed", "done", "no_show", "cancelled", "booked"];
 
@@ -79,6 +85,20 @@ export function AppointmentPanel({
   useEffect(() => {
     if (a.patientId) api.patient(a.patientId).then(setPatient).catch(() => setPatient(null));
   }, [a.patientId]);
+
+  // The visit's own story; read again after every change made here.
+  const [visitHistory, setVisitHistory] = useState<VisitHistoryData | null>(null);
+  useEffect(() => {
+    let live = true;
+    api
+      .appointmentHistory(a.id)
+      .then((h) => live && setVisitHistory(h))
+      .catch(() => live && setVisitHistory(null));
+    return () => {
+      live = false;
+    };
+  }, [a.id, a.startsAt, a.endsAt, a.staffId, a.siteId, a.status, a.notes, a.serviceId]);
+  const changeCount = visitHistory?.events.filter((e) => e.kind === "changed" || e.kind === "closed").length ?? 0;
 
   const run = async (body: Parameters<typeof api.updateAppointment>[1], done: string): Promise<boolean> => {
     setBusy(true);
@@ -150,6 +170,9 @@ export function AppointmentPanel({
             {a.source === "bot" ? " · umówione przez bota" : ""}
             {a.smsReminder ? ` · ${SMS_REMINDER_LABEL[a.smsReminder]}` : ""}
           </p>
+          {visitHistory && createdLine(visitHistory) && (
+            <p className="text-xs text-muted-foreground">{createdLine(visitHistory)}</p>
+          )}
         </div>
         <button
           onClick={onClose}
@@ -302,9 +325,21 @@ export function AppointmentPanel({
         </section>
       )}
 
+      {visitHistory && (
+        <details className="border-t border-border pt-3" open={changeCount > 0 && changeCount <= 3}>
+          <summary className="cursor-pointer text-xs font-medium text-muted-foreground">
+            Historia wizyty
+            {changeCount ? ` · ${changeCount} ${changesWord(changeCount)}` : " · bez zmian"}
+          </summary>
+          <div className="mt-2">
+            <AppointmentHistory history={visitHistory} />
+          </div>
+        </details>
+      )}
+
       {canSeeHistory && a.patientId && (
         <details className="border-t border-border pt-3" onToggle={(e) => setHistoryOpen(e.currentTarget.open)}>
-          <summary className="cursor-pointer text-xs font-medium text-muted-foreground">Historia zmian</summary>
+          <summary className="cursor-pointer text-xs font-medium text-muted-foreground">Historia zmian pacjenta</summary>
           <div className="mt-2">{historyOpen && <PatientHistory patientId={a.patientId} />}</div>
         </details>
       )}

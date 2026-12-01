@@ -272,6 +272,31 @@ export interface HistoryEntry {
   changes: Record<string, unknown> | null;
   userName: string | null;
 }
+/** One visit's story (GET /api/appointments/:id/history). */
+export interface VisitTerm {
+  startsAt: string;
+  endsAt: string;
+}
+export type VisitChange =
+  | { field: "time"; from: VisitTerm | null; to: VisitTerm }
+  | { field: "status"; from: AppointmentStatus | null; to: AppointmentStatus }
+  | { field: "staff" | "site" | "service" | "patient"; from: string | null; to: string | null }
+  | { field: "tags"; added: string[]; removed: string[] }
+  | { field: "notes" | "description" | "payment" | "treatment" };
+export interface VisitEvent {
+  at: string;
+  by: string | null;
+  kind: "created" | "changed" | "reminder" | "notified" | "closed";
+  via?: "versum" | "sms" | "bot";
+  changes: VisitChange[];
+  note?: string;
+}
+export interface VisitHistoryData {
+  createdAt: string | null;
+  createdBy: string | null;
+  createdVia: "versum" | "bot" | null;
+  events: VisitEvent[];
+}
 /** "deleted" only comes from the Versum import: a visit removed there, kept for the history. */
 export type AppointmentStatus = "booked" | "confirmed" | "cancelled" | "no_show" | "done" | "deleted";
 export interface Payment {
@@ -491,6 +516,7 @@ export const api = {
   listPatients: (q: string, page: number, pageSize: number) =>
     request<PatientPage>("GET", `/api/patients/list?${qs({ q, page, pageSize })}`),
   patient: (id: number) => request<Patient & PatientCardDetails & { appointments: Appointment[] }>("GET", `/api/patients/${id}`),
+  appointmentHistory: (id: number) => request<VisitHistoryData>("GET", `/api/appointments/${id}/history`),
   patientHistory: (id: number) => request<HistoryEntry[]>("GET", `/api/patients/${id}/history`),
   createPatient: (body: Partial<Patient>) => request<{ id: number }>("POST", "/api/patients", body),
   updatePatient: (id: number, body: Partial<Omit<Patient, "id">>) =>
