@@ -51,6 +51,26 @@ const LIVE_STATUSES = new Set(["booked", "confirmed", "arrived", "done"]);
 /** `site=all` in the calendar's reads: both clinics at once ("Wszystkie" in the site switcher). */
 const ALL_SITES = "all";
 
+/** Largest file reception can add to a patient card. */
+export const MAX_ATTACHMENT_MB = 20;
+const MAX_ATTACHMENT_BYTES = MAX_ATTACHMENT_MB * 1024 * 1024;
+/** Image types the browser shows as a photo on the card (and opens inline). */
+const PHOTO_TYPES = /^image\/(png|jpeg|gif|webp)$/;
+
+/** Name, type and kind of an uploaded file, from what the browser said about it. */
+export function attachmentUpload(q: { name: string; type?: string; description?: string }) {
+  // Keep the base name only, without control characters; the name is shown and offered on download.
+  const name = q.name.split(/[\\/]/).pop()!.replace(/[\u0000-\u001f\u007f]/g, "").trim().slice(0, 255) || "plik";
+  const type = (q.type ?? "").trim().toLowerCase();
+  const contentType = /^[a-z0-9][\w.+-]*\/[\w.+-]+$/.test(type) ? type : "application/octet-stream";
+  return {
+    name,
+    contentType,
+    kind: PHOTO_TYPES.test(contentType) ? ("photo" as const) : ("file" as const),
+    description: q.description?.trim() || null,
+  };
+}
+
 const isoDateTime = { type: "string", format: "date-time" } as const;
 
 function bearer(req: FastifyRequest): string | null {
@@ -286,6 +306,7 @@ export function buildApp(db: Db, opts: AppOptions = {}): FastifyInstance {
     if (code === PG_UNIQUE_VIOLATION) return reply.code(409).send({ error: "Taki wpis już istnieje." });
     if (code === PG_FK_VIOLATION) return reply.code(400).send({ error: "Nieznany pacjent, lekarz, usługa lub placówka." });
     const status = (error as { statusCode?: number }).statusCode ?? 500;
+    if (status === 413) return reply.code(413).send({ error: `Plik jest za duży (najwyżej ${MAX_ATTACHMENT_MB} MB).` });
     if (status >= 500) app.log.error(error);
     return reply.code(status).send({ error: status >= 500 ? "Błąd serwera." : (error as Error).message });
   });
@@ -505,8 +526,9 @@ export function buildApp(db: Db, opts: AppOptions = {}): FastifyInstance {
           [req.params.id],
         ),
         db.query(
-          `SELECT id, kind, name, content_type, size, description, added_at
-             FROM patient_attachments WHERE patient_id = $1 ORDER BY added_at DESC, id DESC`,
+          `SELECT f.id, f.kind, f.name, f.content_type, f.size, f.description, f.added_at, f.added_by, u.name AS added_by_name
+             FROM patient_attachments f LEFT JOIN users u ON u.id = f.added_by
+            WHERE f.patient_id = $1 ORDER BY f.added_at DESC, f.id DESC`,
           [req.params.id],
         ),
       ]);
@@ -532,6 +554,8 @@ export function buildApp(db: Db, opts: AppOptions = {}): FastifyInstance {
           size: f.size,
           description: f.description,
           addedAt: (f.added_at as Date).toISOString(),
+          addedById: f.added_by ?? null,
+          addedByName: f.added_by_name ?? null,
         })),
       };
     };
@@ -570,6 +594,73 @@ export function buildApp(db: Db, opts: AppOptions = {}): FastifyInstance {
           `${inline ? "inline" : "attachment"}; filename*=UTF-8''${encodeURIComponent(rows[0].name)}`,
         )
         .send(rows[0].data);
+    },
+  );
+
+  // Adding a file to the card: the raw bytes as the body (application/octet-stream), the file's name, type
+  // and an optional description in the query. Any staff login may add one; up to MAX_ATTACHMENT_BYTES.
+  app.addContentTypeParser("application/octet-stream", { parseAs: "buffer", bodyLimit: MAX_ATTACHMENT_BYTES }, (_req, body, done) =>
+    done(null, body),
+  );
+  app.post<{ Params: { id: number }; Querystring: { name: string; type?: string; description?: string }; Body: Buffer }>(
+    "/api/patients/:id/attachments",
+    {
+      config: { access: "staff", audited: true },
+      preHandler: guard(ALL),
+      bodyLimit: MAX_ATTACHMENT_BYTES,
+      schema: {
+        params: { type: "object", properties: { id: { type: "integer" } } },
+        querystring: {
+          type: "object",
+          required: ["name"],
+          properties: {
+            name: { type: "string", minLength: 1, maxLength: 255 },
+            type: { type: "string", maxLength: 255 },
+            description: { type: "string", maxLength: 500 },
+          },
+        },
+      },
+    },
+    async (req, reply) => {
+      if (!Buffer.isBuffer(req.body) || req.body.length === 0) return reply.code(400).send({ error: "Plik jest pusty." });
+      const upload = attachmentUpload(req.query);
+      const { rows } = await db.query<{ id: number }>(
+        `INSERT INTO patient_attachments (patient_id, kind, name, content_type, size, data, description, added_by)
+         SELECT id, $2, $3, $4, $5, $6, $7, $8 FROM patients WHERE id = $1 RETURNING id`,
+        [req.params.id, upload.kind, upload.name, upload.contentType, req.body.length, req.body, upload.description, req.user!.id],
+      );
+      if (!rows[0]) return reply.code(404).send({ error: "Nie ma takiego pacjenta." });
+      // No file name in the change log: it can say what the patient is treated for.
+      await audit(db, req.user!.id, "patient.attachment_add", "patient", req.params.id, {
+        attachmentId: rows[0].id,
+        kind: upload.kind,
+        size: req.body.length,
+      });
+      return reply.code(201).send({ id: rows[0].id });
+    },
+  );
+
+  // Removing a file added by mistake: the person who added it, or an admin. Files from Versum stay.
+  app.delete<{ Params: { id: number; attachmentId: number } }>(
+    "/api/patients/:id/attachments/:attachmentId",
+    {
+      config: { access: "staff", audited: true },
+      preHandler: guard(ALL),
+      schema: { params: { type: "object", properties: { id: { type: "integer" }, attachmentId: { type: "integer" } } } },
+    },
+    async (req, reply) => {
+      const { rows } = await db.query<{ added_by: number | null }>(
+        "SELECT added_by FROM patient_attachments WHERE id = $1 AND patient_id = $2",
+        [req.params.attachmentId, req.params.id],
+      );
+      if (!rows[0]) return reply.code(404).send({ error: "Nie ma takiego pliku." });
+      if (rows[0].added_by === null) return reply.code(403).send({ error: "Plików z Versum nie można usuwać." });
+      if (rows[0].added_by !== req.user!.id && req.user!.role !== "admin") {
+        return reply.code(403).send({ error: "Plik może usunąć tylko osoba, która go dodała, albo administrator." });
+      }
+      await db.query("DELETE FROM patient_attachments WHERE id = $1", [req.params.attachmentId]);
+      await audit(db, req.user!.id, "patient.attachment_delete", "patient", req.params.id, { attachmentId: req.params.attachmentId });
+      return { ok: true };
     },
   );
 
