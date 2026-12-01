@@ -354,6 +354,37 @@ describe("SMS reminders", { skip: TEST_DATABASE_URL ? false : "TEST_DATABASE_URL
     assert.equal(failed.reason, "brak połączenia z bramką SMS");
   });
 
+  test("a text of reception's own wording: sent to the patient's number and kept in Łączność with who sent it", async () => {
+    const id = await visit(hours(30), "600 100 200");
+    const patientId = (await db.query("SELECT patient_id FROM appointments WHERE id = $1", [id])).rows[0].patient_id;
+    const text = "DentaPlus+: z powodu choroby lekarza prosimy o kontakt w sprawie nowego terminu.";
+    assert.equal((await call("POST", `/api/patients/${patientId}/sms`, "lekarz", { text })).status, 403);
+    assert.equal((await call("POST", `/api/patients/${patientId}/sms`, "recepcja", { text: "   " })).status, 400);
+    const sent = await call("POST", `/api/patients/${patientId}/sms`, "recepcja", { text });
+    assert.equal(sent.status, 200);
+    assert.deepEqual(outbox, [{ to: "+48600100200", text }]);
+
+    gatewayUp = false;
+    const failed = await call("POST", `/api/patients/${patientId}/sms`, "recepcja", { text: "Druga wiadomość" });
+    assert.equal(failed.status, 502);
+    assert.match(failed.body.error, /brak połączenia/);
+
+    const log = (await call("GET", `/api/sms-log?patient=${patientId}`, "recepcja")).body;
+    assert.deepEqual(
+      log.map((m: { kind: string; sent: boolean; userName: string }) => [m.kind, m.sent, m.userName]),
+      [
+        ["custom", false, "Recepcja"],
+        ["custom", true, "Recepcja"],
+      ],
+    );
+    const audit = (await db.query("SELECT changes FROM audit_log WHERE action = 'patient.sms' ORDER BY id DESC LIMIT 1")).rows[0].changes;
+    assert.doesNotMatch(JSON.stringify(audit), /Druga/, "no message text in the change log");
+
+    const nophone = await visit(hours(31), null);
+    const nophonePatient = (await db.query("SELECT patient_id FROM appointments WHERE id = $1", [nophone])).rows[0].patient_id;
+    assert.equal((await call("POST", `/api/patients/${nophonePatient}/sms`, "recepcja", { text })).status, 400);
+  });
+
   test("the calendar shows each visit's reminder state", async () => {
     const id = await visit(hours(20));
     await remindersTick(db, send, NOW);
