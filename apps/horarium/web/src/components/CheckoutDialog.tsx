@@ -17,6 +17,8 @@ interface Props {
   services: Service[];
   onDone: (message: string) => void;
   onCancel: () => void;
+  /** Doctors, hygienists and admins write the treatment description here too; absent for reception. */
+  treatment?: { text: string; onSaved: (text: string) => void };
 }
 
 /**
@@ -24,7 +26,7 @@ interface Props {
  * text, as on a receipt; clicking it lets reception change it. Nothing on screen says it can be changed,
  * so a patient looking at the monitor does not see room to haggle.
  */
-export function CheckoutDialog({ appointment: a, services, onDone, onCancel }: Props) {
+export function CheckoutDialog({ appointment: a, services, onDone, onCancel, treatment }: Props) {
   const nextKey = useRef(1);
   const [lines, setLines] = useState<Line[] | null>(null);
   const [method, setMethod] = useState<PaymentMethod | null>(null);
@@ -34,6 +36,7 @@ export function CheckoutDialog({ appointment: a, services, onDone, onCancel }: P
   const [editing, setEditing] = useState<number | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [description, setDescription] = useState(treatment?.text ?? "");
   const active = useMemo(() => services.filter((s) => s.active), [services]);
 
   const line = (s: Pick<Service, "id" | "name">, price: number): Line => ({ key: nextKey.current++, serviceId: s.id, name: s.name, price });
@@ -97,7 +100,19 @@ export function CheckoutDialog({ appointment: a, services, onDone, onCancel }: P
         payments,
       );
       const how = payments.length > 1 ? "gotówka i karta" : PAYMENT_METHOD_LABEL[payments[0].method].toLowerCase();
-      onDone(`Wizyta zakończona: ${formatMoney(res.total)}, ${how}.`);
+      const closed = `Wizyta zakończona: ${formatMoney(res.total)}, ${how}.`;
+      const text = description.trim();
+      if (treatment && text !== (a.treatmentNotes ?? "")) {
+        try {
+          await api.saveTreatment(a.id, text || null);
+          treatment.onSaved(text);
+        } catch (e) {
+          // The visit is closed; only the description is missing, so say so and let it be saved in the panel.
+          treatment.onSaved(description);
+          return onDone(`${closed} Opisu leczenia nie zapisano (${(e as Error).message}), zapisz go w panelu wizyty.`);
+        }
+      }
+      onDone(closed);
     } catch (e) {
       setError((e as Error).message);
     } finally {
@@ -204,6 +219,22 @@ export function CheckoutDialog({ appointment: a, services, onDone, onCancel }: P
             </div>
           )}
         </fieldset>
+
+        {treatment && (
+          <div className="space-y-1">
+            <label htmlFor="checkout-treatment" className="text-xs font-medium text-muted-foreground">
+              Opis leczenia
+            </label>
+            <textarea
+              id="checkout-treatment"
+              rows={3}
+              value={description}
+              onChange={(e) => setDescription(e.target.value)}
+              className="w-full rounded-md border border-input bg-surface px-3 py-2 text-sm"
+              placeholder="Co zostało zrobione, zalecenia, plan na następną wizytę"
+            />
+          </div>
+        )}
 
         {error && (
           <p role="alert" className="text-destructive">

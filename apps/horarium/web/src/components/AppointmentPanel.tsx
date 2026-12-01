@@ -374,6 +374,7 @@ export function AppointmentPanel({
           appointment={a}
           services={services}
           onCancel={() => setCheckout(false)}
+          treatment={canDescribe && a.patientId ? { text: treatment, onSaved: setTreatment } : undefined}
           onDone={(message) => {
             setCheckout(false);
             onChanged(message);
