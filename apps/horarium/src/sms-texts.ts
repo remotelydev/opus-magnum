@@ -13,12 +13,12 @@ export const SMS_TEXT_INFO: Record<SmsTextKey, { label: string; when: string; va
   reminder: {
     label: "Przypomnienie o wizycie",
     when: "Przed wizytą, zgodnie z ustawieniami powyżej.",
-    vars: ["data", "godzina", "placówka", "brak_potwierdzenia"],
+    vars: ["data", "godzina", "placówka", "telefon", "brak_potwierdzenia"],
   },
   moved: {
     label: "Przeniesienie wizyty",
     when: "Gdy recepcja przeniesie wizytę i wybierze „Powiadom pacjenta”.",
-    vars: ["data", "godzina", "placówka"],
+    vars: ["data", "godzina", "placówka", "telefon"],
   },
   confirmed: { label: "Po odpowiedzi TAK", when: "Gdy pacjent potwierdzi wizytę.", vars: ["data", "godzina"] },
   cancelled: { label: "Po odpowiedzi NIE", when: "Gdy pacjent odwoła wizytę.", vars: ["data", "godzina"] },
@@ -44,9 +44,9 @@ export const SMS_TEXT_DEFAULTS: SmsTexts = {
     "Klinika DentaPlus+ przypomina o wizycie umówionej na dzień {data}, o godzinie {godzina}.\n\n" +
     "Potwierdź odpisując TAK, odwołaj odpisując NIE.\n\n" +
     "{brak_potwierdzenia}\n\n" +
-    "W razie pytań zadzwoń na numer 690649589.\n\n" +
+    "W razie pytań zadzwoń: {telefon} ({placówka}).\n\n" +
     "Pozdrawiamy!",
-  moved: "DentaPlus+: Państwa wizyta została przeniesiona na {data} godz. {godzina}, {placówka}. W razie pytań prosimy o kontakt z rejestracją.",
+  moved: "DentaPlus+: Państwa wizyta została przeniesiona na {data} godz. {godzina}, {placówka}. W razie pytań zadzwoń: {telefon}.",
   confirmed: "DentaPlus+: dziękujemy, wizyta {data} godz. {godzina} jest potwierdzona. Do zobaczenia!",
   cancelled: "DentaPlus+: wizyta {data} godz. {godzina} została odwołana. Aby umówić nowy termin, prosimy o kontakt z rejestracją.",
   noReplyCancelled:
@@ -63,6 +63,8 @@ const timeFmt = new Intl.DateTimeFormat("pl-PL", { timeZone: "Europe/Warsaw", ho
 export interface SmsTextValues {
   startsAt?: Date;
   site?: string;
+  /** The clinic's phone number, for {telefon}. */
+  phone?: string;
   noReply?: "keep" | "cancel";
 }
 
@@ -72,6 +74,7 @@ export function renderSmsText(template: string, v: SmsTextValues = {}): string {
     data: v.startsAt ? dayFmt.format(v.startsAt) : "",
     godzina: v.startsAt ? timeFmt.format(v.startsAt) : "",
     placówka: v.site ?? "",
+    telefon: v.phone ?? "",
     brak_potwierdzenia: (v.noReply ?? "cancel") === "cancel" ? NO_REPLY_LINE : "",
   };
   return template

@@ -46,8 +46,8 @@ export function tg200FromEnv(env: NodeJS.ProcessEnv = process.env): Tg200Config 
 }
 
 /** The text a patient gets after their visit is moved (the clinic's wording, or the default). */
-export function movedVisitText(startsAt: Date, siteName: string, template = SMS_TEXT_DEFAULTS.moved): string {
-  return renderSmsText(template, { startsAt, site: siteName });
+export function movedVisitText(startsAt: Date, siteName: string, template = SMS_TEXT_DEFAULTS.moved, sitePhone = ""): string {
+  return renderSmsText(template, { startsAt, site: siteName, phone: sitePhone });
 }
 
 /** The message as the gateway's "gsm send sms" command takes it: one line, quotes and backslashes escaped. */

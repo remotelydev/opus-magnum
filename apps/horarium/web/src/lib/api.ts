@@ -120,6 +120,8 @@ export interface CashReport {
 export interface Site {
   id: string;
   name: string;
+  /** For {telefon} in the texts to patients. */
+  phone?: string | null;
 }
 export interface Staff {
   id: number;

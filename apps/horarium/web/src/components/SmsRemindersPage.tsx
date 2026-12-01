@@ -145,7 +145,7 @@ export function SmsRemindersPage({
 
             <SettingsCard settings={data.settings} preview={data.preview} canChange={canChangeSettings} onSaved={load} />
 
-            <TextsCard texts={data.texts} noReply={data.settings.noReply} site={sites[0]?.name ?? ""} canChange={canChangeSettings} onSaved={load} />
+            <TextsCard texts={data.texts} noReply={data.settings.noReply} site={sites[0]?.name ?? ""} phone={sites[0]?.phone ?? ""} canChange={canChangeSettings} onSaved={load} />
           </>
         )}
       </div>
@@ -323,12 +323,14 @@ function TextsCard({
   texts,
   noReply,
   site,
+  phone,
   canChange,
   onSaved,
 }: {
   texts: SmsTextEntry[];
   noReply: SmsReminderSettings["noReply"];
   site: string;
+  phone: string;
   canChange: boolean;
   onSaved: () => void;
 }) {
@@ -381,13 +383,13 @@ function TextsCard({
       <h2 className="border-b border-border px-4 py-2.5 text-sm font-semibold">Treści SMS-ów</h2>
       <form onSubmit={save} className="space-y-5 p-3 sm:p-4">
         <p className="text-xs text-muted-foreground">
-          Wstawki w nawiasach klamrowych Horarium uzupełnia przy wysyłce, np. {"{data}"} to data wizyty. Kliknij wstawkę pod polem, żeby ją dodać.
+          Wstawki w nawiasach klamrowych Horarium uzupełnia przy wysyłce, np. {"{data}"} to data wizyty. {"{telefon}"} to numer placówki, w której jest wizyta. Kliknij wstawkę pod polem, żeby ją dodać.
           {" {brak_potwierdzenia}"} to zdanie „Brak potwierdzenia oznacza rezygnację z wizyty.”, dodawane tylko wtedy, gdy przy braku odpowiedzi
           wizyta jest odwoływana. Polskie znaki skracają jeden SMS do 70 znaków; dłuższy tekst idzie w kilku częściach.
         </p>
         {texts.map((t) => {
           const body = form[t.key];
-          const preview = renderSmsText(body.trim() || t.default, { startsAt: sample, site, noReply });
+          const preview = renderSmsText(body.trim() || t.default, { startsAt: sample, site, phone, noReply });
           const len = smsLength(preview);
           return (
             <div key={t.key} className="space-y-1.5">
