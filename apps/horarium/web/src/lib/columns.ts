@@ -91,9 +91,10 @@ export function workHours(date: string, schedules: Pick<ScheduleBlock, "staffId"
 
 /**
  * "auto": whoever works that day (the default). "manual": the people the user ticked, kept as the
- * day changes until they go back to "by schedule".
+ * day changes until they go back to "by schedule". A choice made with "tylko" (one person, from the
+ * column header or the panel) remembers in `back` what was shown before, for the way back.
  */
-export type ColumnChoice = { mode: "auto" } | { mode: "manual"; ids: number[] };
+export type ColumnChoice = { mode: "auto" } | { mode: "manual"; ids: number[]; back?: ColumnChoice };
 
 export const AUTO: ColumnChoice = { mode: "auto" };
 
@@ -103,7 +104,8 @@ export function parseChoice(raw: string | null | undefined): ColumnChoice {
   try {
     const value = raw ? JSON.parse(raw) : null;
     if (value?.mode === "manual" && Array.isArray(value.ids) && value.ids.every(Number.isInteger)) {
-      return { mode: "manual", ids: value.ids };
+      const back = value.back ? parseChoice(JSON.stringify({ ...value.back, back: undefined })) : undefined;
+      return back ? { mode: "manual", ids: value.ids, back } : { mode: "manual", ids: value.ids };
     }
   } catch {
     /* damaged entry: start again from the schedule */
@@ -140,4 +142,24 @@ export function toggle(current: Set<number>, id: number): ColumnChoice {
   if (next.has(id)) next.delete(id);
   else next.add(id);
   return { mode: "manual", ids: [...next] };
+}
+
+/**
+ * "tylko": only this person, remembering what was shown before. Picking another person while one is
+ * already shown alone keeps the first way back, so "Pokaż wszystkich" still returns to everyone.
+ */
+export function only(current: ColumnChoice, selected: Set<number>, id: number): ColumnChoice {
+  if (current.mode === "manual" && current.back) return { mode: "manual", ids: [id], back: current.back };
+  // Nothing else was shown: there is nothing to go back to but the day's schedule.
+  if (selected.size === 1 && selected.has(id)) return { mode: "manual", ids: [id] };
+  return { mode: "manual", ids: [id], back: current };
+}
+
+/**
+ * Where "Pokaż wszystkich" leads from one person shown alone: what was shown before "tylko", else
+ * the day's schedule. Null when there is nowhere to go (the schedule itself shows one person).
+ */
+export function showAll(current: ColumnChoice): ColumnChoice | null {
+  if (current.mode === "auto") return null;
+  return current.back ?? AUTO;
 }

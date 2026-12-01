@@ -57,6 +57,12 @@ interface Props {
   onOpenVisit?: (siteId: string, date: string, appointmentId: number) => void;
   /** "Zmień termin" in the visit panel: pick the new term in the doctor's week. */
   onReschedule?: (appointment: Appointment) => void;
+  /** A tap on a doctor's name: only that doctor, as "tylko" in the staff panel. */
+  onOnly?: (staffId: number) => void;
+  /** One doctor shown alone: back to what was shown before. Absent when there is nowhere to go. */
+  onShowAll?: () => void;
+  /** One doctor shown alone: their week. */
+  onOpenWeek?: (staffId: number) => void;
 }
 
 type Booking = { staffId: number; startMin: number; siteId: string | null };
@@ -83,6 +89,9 @@ export function DayView({
   onOpenPatient,
   onOpenVisit,
   onReschedule,
+  onOnly,
+  onShowAll,
+  onOpenWeek,
 }: Props) {
   const all = site === ALL_SITES;
   const [notice, setNotice] = useState<string | null>(null);
@@ -211,15 +220,58 @@ export function DayView({
           <div className={`sticky top-0 z-20 border-b border-border bg-surface`}>
             <div className={ROW}>
               <div className="sticky left-0 z-10 w-12 shrink-0 bg-surface sm:w-14" />
-              {columns.map((c, i) => (
-                <div
-                  key={c.key}
-                  className={`${COLUMN} border-t-4 border-l border-l-border px-2 py-1 text-xs font-medium`}
-                  style={{ borderTopColor: staffColor(c.staff) }}
-                >
-                  <span className="line-clamp-2">{c.staff.name}</span>
-                </div>
-              ))}
+              {columns.map((c) => {
+                // A tap on the name shows only that doctor (as Versum does); with one doctor left,
+                // the same tap, or "Wszyscy", brings the others back.
+                const alone = columns.length === 1;
+                const action = alone ? onShowAll : onOnly && (() => onOnly(c.staff.id));
+                const label = alone ? "Pokaż wszystkich" : `Pokaż tylko: ${c.staff.name}`;
+                return (
+                  <div
+                    key={c.key}
+                    className={`${COLUMN} flex items-stretch border-t-4 border-l border-l-border text-xs font-medium`}
+                    style={{ borderTopColor: staffColor(c.staff) }}
+                  >
+                    {action ? (
+                      <button
+                        type="button"
+                        onClick={action}
+                        title={label}
+                        aria-label={`${c.staff.name}. ${label}`}
+                        className="min-w-0 flex-1 px-2 py-1 text-left hover:bg-muted pointer-coarse:min-h-11 pointer-coarse:py-2"
+                        data-testid={`column-head-${c.key}`}
+                      >
+                        <span className="line-clamp-2">{c.staff.name}</span>
+                      </button>
+                    ) : (
+                      <span className="line-clamp-2 min-w-0 flex-1 px-2 py-1">{c.staff.name}</span>
+                    )}
+                    {alone && (onOpenWeek || onShowAll) && (
+                      <div className="flex shrink-0 items-center gap-1 pr-1.5">
+                        {onOpenWeek && (
+                          <button
+                            type="button"
+                            onClick={() => onOpenWeek(c.staff.id)}
+                            title={`Tydzień: ${c.staff.name}`}
+                            className="rounded-full border border-input px-2.5 py-0.5 font-normal text-muted-foreground hover:bg-muted hover:text-foreground pointer-coarse:py-1.5"
+                          >
+                            Tydzień
+                          </button>
+                        )}
+                        {onShowAll && (
+                          <button
+                            type="button"
+                            onClick={onShowAll}
+                            className="flex items-center gap-1 rounded-full border border-primary bg-primary-soft px-2.5 py-0.5 text-primary hover:bg-primary/15 pointer-coarse:py-1.5"
+                          >
+                            <span aria-hidden="true">✕</span> Wszyscy
+                          </button>
+                        )}
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
             </div>
           </div>
           <div className={`${ROW} relative`} style={{ height: (DAY_END_MIN - DAY_START_MIN) * PX_PER_MIN + 8 }}>

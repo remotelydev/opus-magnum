@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { addMonths, AUTO, formatMonth, monthGrid, parseChoice, selectedIds, staffColor, toggle, workHours, workingIds } from "./columns.ts";
+import { addMonths, AUTO, formatMonth, monthGrid, only, parseChoice, selectedIds, showAll, staffColor, toggle, workHours, workingIds } from "./columns.ts";
 import { fromClinicTime } from "./time.ts";
 
 const at = (date: string, hhmm: string) => {
@@ -69,4 +69,34 @@ test("a saved choice is read back, and anything damaged falls back to the schedu
 test("a person without a saved colour still gets a stable one", () => {
   assert.equal(staffColor({ id: 3, color: "#aabbcc" }), "#aabbcc");
   assert.equal(staffColor({ id: 3, color: null }), staffColor({ id: 3, color: null }));
+});
+
+test("'tylko' shows one person and remembers what was shown before", () => {
+  const before = { mode: "manual" as const, ids: [1, 2, 3] };
+  const one = only(before, new Set([1, 2, 3]), 2);
+  assert.deepEqual(one, { mode: "manual", ids: [2], back: before });
+  assert.deepEqual(showAll(one), before);
+  // From the day's schedule, the way back is the schedule again.
+  assert.deepEqual(showAll(only(AUTO, new Set([1, 2]), 1)), AUTO);
+});
+
+test("another 'tylko' keeps the first way back; a manual tick forgets it", () => {
+  const one = only(AUTO, new Set([1, 2, 3]), 1);
+  const other = only(one, new Set([1]), 3);
+  assert.deepEqual(other, { mode: "manual", ids: [3], back: AUTO });
+  assert.deepEqual(toggle(new Set([3]), 1), { mode: "manual", ids: [3, 1] });
+});
+
+test("'Pokaż wszystkich' has nowhere to go from the schedule itself", () => {
+  assert.equal(showAll(AUTO), null);
+  assert.deepEqual(showAll({ mode: "manual", ids: [4] }), AUTO);
+  // Only that person was shown already: no way back to remember.
+  assert.deepEqual(only({ mode: "manual", ids: [4] }, new Set([4]), 4), { mode: "manual", ids: [4] });
+});
+
+test("the way back survives a reload", () => {
+  const saved = JSON.stringify({ mode: "manual", ids: [2], back: { mode: "manual", ids: [1, 2] } });
+  assert.deepEqual(parseChoice(saved), { mode: "manual", ids: [2], back: { mode: "manual", ids: [1, 2] } });
+  assert.deepEqual(parseChoice(JSON.stringify({ mode: "manual", ids: [2], back: { mode: "auto" } })), { mode: "manual", ids: [2], back: AUTO });
+  assert.deepEqual(parseChoice(JSON.stringify({ mode: "manual", ids: [2], back: "x" })), { mode: "manual", ids: [2], back: AUTO });
 });

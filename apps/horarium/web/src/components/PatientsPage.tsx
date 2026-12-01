@@ -9,9 +9,11 @@ import { BookingDialog } from "./BookingDialog.tsx";
 import { Attachments, DentalHistory } from "./CardExtras.tsx";
 import { PatientHistory } from "./PatientHistory.tsx";
 import { PatientNote } from "./PatientNote.tsx";
+import { PatientPrint } from "./PatientPrint.tsx";
 import { VisitHistory } from "./VisitHistory.tsx";
 import { splitVisits } from "../lib/visits.ts";
 import { SmsLog } from "./SmsLog.tsx";
+import { formatAddress } from "../lib/patient-print.ts";
 
 type PatientCard = Patient & PatientCardDetails & { appointments: Appointment[] };
 
@@ -25,6 +27,8 @@ interface Props {
   canSeeHistory: boolean;
   /** Logins with hidden reports set where a patient came from (for "Pochodzenie klientów"). */
   canSetOrigin?: boolean;
+  /** The logged-in person, named on the printed card. */
+  userName?: string;
   /** Jump to the calendar on the day and site of a visit, with that visit open. */
   onOpenDay: (site: string, date: string, appointmentId: number) => void;
   /** Card to open straight away, e.g. from "Karta pacjenta" in the calendar's visit panel. */
@@ -44,6 +48,7 @@ export function PatientsPage({
   canEdit,
   canSeeHistory,
   canSetOrigin = false,
+  userName = "",
   onOpenDay,
   initialPatientId = null,
 }: Props) {
@@ -108,6 +113,7 @@ export function PatientsPage({
             canEdit={canEdit}
             canSeeHistory={canSeeHistory}
             canSetOrigin={canSetOrigin}
+            userName={userName}
             onOpenDay={onOpenDay}
             onChanged={() => setReloadKey((k) => k + 1)}
           />
@@ -226,6 +232,7 @@ function PatientCardView({
   canEdit,
   canSeeHistory,
   canSetOrigin = false,
+  userName = "",
   onOpenDay,
   onChanged,
 }: Omit<Props, "onOpenDay" | "initialPatientId"> & {
@@ -241,6 +248,7 @@ function PatientCardView({
   const [smsOpen, setSmsOpen] = useState(false);
   const [booking, setBooking] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
+  const [printing, setPrinting] = useState(false);
 
   const load = useCallback(() => {
     api
@@ -297,19 +305,25 @@ function PatientCardView({
             <PatientNote note={card.description} noReminders={card.noReminders} />
           </div>
         </div>
-        {canEdit && (
-          <div className="flex gap-2">
-            {bookable.length > 0 && (
-              <Button size="sm" onClick={() => setBooking(true)}>
-                Umów wizytę
-              </Button>
-            )}
+        <div className="flex gap-2">
+          {canEdit && bookable.length > 0 && (
+            <Button size="sm" onClick={() => setBooking(true)}>
+              Umów wizytę
+            </Button>
+          )}
+          {canEdit && (
             <Button size="sm" variant="outline" onClick={() => setEditing(true)}>
               Edytuj dane
             </Button>
-          </div>
-        )}
+          )}
+          <Button size="sm" variant="outline" onClick={() => setPrinting(true)} title="Wydruk karty pacjenta (A4)">
+            Drukuj
+          </Button>
+        </div>
       </section>
+      {printing && (
+        <PatientPrint patientId={card.id} staff={staff} sites={sites} printedBy={userName} onClose={() => setPrinting(false)} />
+      )}
       {notice && (
         <button className="text-sm underline-offset-2 hover:underline" onClick={() => setNotice(null)}>
           {notice} ✕
@@ -382,14 +396,7 @@ function PatientDetails({
   canSetOrigin: boolean;
   onOriginSaved: (origin: string | null) => void;
 }) {
-  const address = [
-    [card.street, [card.houseNumber, card.unitNumber].filter(Boolean).join("/")].filter(Boolean).join(" "),
-    [card.postalCode, card.city].filter(Boolean).join(" "),
-    card.province,
-    card.country && card.country !== "PL" ? card.country : null,
-  ]
-    .filter(Boolean)
-    .join(", ");
+  const address = formatAddress(card);
   const nameDay = card.nameDay ? `${Number(card.nameDay.slice(3))} ${MONTHS[Number(card.nameDay.slice(0, 2)) - 1]}` : null;
   const consents = [
     card.smsConsent && "przypomnienia SMS",

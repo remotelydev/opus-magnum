@@ -17,7 +17,7 @@ import { StatisticsPage } from "./components/StatisticsPage.tsx";
 import { ChangePassword, Login } from "./components/Login.tsx";
 import { BottomNav, Sidebar, type View } from "./components/Sidebar.tsx";
 import { api, ApiError, closesVisitsOf, isClinical, seesHiddenReports, type Appointment, type Service, type Site, type Staff, type User } from "./lib/api.ts";
-import { readChoice, saveChoice, selectedIds, workHours, workingIds, type ColumnChoice } from "./lib/columns.ts";
+import { only, readChoice, saveChoice, selectedIds, showAll, workHours, workingIds, type ColumnChoice } from "./lib/columns.ts";
 import { readCollapsed, saveCollapsed } from "./lib/sidebar.ts";
 import { ALL_SITES, calendarColumns, siteColor } from "./lib/sites.ts";
 import { addDays, formatDay, toClinicTime, todayInClinic } from "./lib/time.ts";
@@ -236,6 +236,13 @@ function Workspace({ user, onLogout }: { user: User; onLogout: () => void }) {
     setChoice(next);
     saveChoice(site, next);
   };
+  // "tylko" (the column header or the panel) and the way back to what was shown before.
+  const showOnly = (id: number) => changeChoice(only(choice, selected, id));
+  const backFromOnly = selected.size === 1 ? showAll(choice) : null;
+  const openWeekOf = (id: number) => {
+    setWeekStaff(id);
+    chooseMode("week");
+  };
   const togglePanel = () => {
     if (!wide) return setPanelOpen((open) => !open);
     setPanelPinned((was) => {
@@ -261,6 +268,7 @@ function Workspace({ user, onLogout }: { user: User; onLogout: () => void }) {
       hours={hours}
       auto={choice.mode === "auto"}
       onChoice={changeChoice}
+      onOnly={showOnly}
       onClose={drawer ? () => setPanelOpen(false) : undefined}
     />
   );
@@ -446,6 +454,7 @@ function Workspace({ user, onLogout }: { user: User; onLogout: () => void }) {
             canEdit={!isClinical(user.role)}
             canSeeHistory={user.role === "admin"}
             canSetOrigin={seesHiddenReports(user)}
+            userName={user.name}
             onOpenDay={openVisit}
           />
         ) : (
@@ -507,6 +516,9 @@ function Workspace({ user, onLogout }: { user: User; onLogout: () => void }) {
               closesVisitsOf={closesVisitsOf(user)}
               showCancelled={showCancelled}
               onReschedule={startReschedule}
+              onOnly={showOnly}
+              onShowAll={backFromOnly ? () => changeChoice(backFromOnly) : undefined}
+              onOpenWeek={openWeekOf}
             />
           </div>
           )

@@ -21,6 +21,7 @@ export function DayStaffPanel({
   hours,
   auto,
   onChoice,
+  onOnly,
   onClose,
 }: {
   date: string;
@@ -35,6 +36,8 @@ export function DayStaffPanel({
   /** Whether the ticks follow the schedule (no manual choice yet). */
   auto: boolean;
   onChoice: (choice: ColumnChoice) => void;
+  /** "tylko": only this person, with the way back remembered. */
+  onOnly: (staffId: number) => void;
   /** Tablets and phones, where the panel opens over the calendar. */
   onClose?: () => void;
 }) {
@@ -65,7 +68,7 @@ export function DayStaffPanel({
         </label>
         <button
           type="button"
-          onClick={() => onChoice({ mode: "manual", ids: [s.id] })}
+          onClick={() => onOnly(s.id)}
           className="mr-1 hidden shrink-0 rounded px-1.5 py-0.5 text-[11px] text-muted-foreground group-focus-within:block group-hover:block hover:bg-surface hover:text-foreground pointer-coarse:block pointer-coarse:py-1.5"
           title={`Pokaż tylko: ${s.name}`}
           aria-label={`Pokaż tylko: ${s.name}`}
