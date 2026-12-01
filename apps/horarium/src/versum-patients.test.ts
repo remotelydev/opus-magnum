@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { after, before, describe, test } from "node:test";
 import { demoVersumPatients } from "../scripts/versum/demo-patients.js";
 import type { Db } from "./db.js";
@@ -65,6 +66,8 @@ describe("Versum patient mapping", () => {
     assert.equal(p.origin, "Ulotki");
     assert.deepEqual(p.patient_groups, ["Stali pacjenci"]);
     assert.equal(p.sms_consent, true);
+    assert.equal(p.no_reminders, false);
+    assert.equal(mapVersumPatient(record({ send_reminder_sms: false })).no_reminders, true);
     assert.equal(p.email_consent, false);
     assert.equal(p.marketing_consent, true);
     assert.equal(p.gender, "female");
@@ -127,8 +130,32 @@ describe("Versum patient import", { skip: TEST_DATABASE_URL ? false : "TEST_DATA
       "SELECT (SELECT count(*)::int FROM patients) AS n, description AS d FROM patients WHERE first_name = 'Anna'",
     );
     assert.deepEqual(again.rows[0], { n: 2, d: "Nowy opis" });
+
+    // "Brak przypomnienia": taken from Versum on a new card; a re-import never switches it off again.
+    await importVersumPatients(db, [record({ send_reminder_sms: false }, "1004")]);
+    const quiet = await db.query("SELECT id, no_reminders FROM patients p JOIN import_refs r ON r.entity_id = p.id WHERE r.source_id = '1004'");
+    assert.equal(quiet.rows[0].no_reminders, true);
+    await db.query("UPDATE patients SET no_reminders = true WHERE first_name = 'Anna'");
+    await importVersumPatients(db, [record(), record({ send_reminder_sms: true }, "1004")]);
+    const kept = await db.query("SELECT bool_and(no_reminders) AS all FROM patients WHERE id IN (SELECT entity_id FROM import_refs WHERE source_id IN ('1001', '1004'))");
+    assert.equal(kept.rows[0].all, true);
     const logged = await db.query("SELECT count(*)::int AS n FROM audit_log WHERE action = 'patient.import'");
-    assert.equal(logged.rows[0].n, 3);
+    assert.equal(logged.rows[0].n, 6);
+  });
+
+  test("migration 018 marks cards imported earlier with reminders off in Versum, and nobody else", async () => {
+    const insert = (fields: Record<string, unknown> | null) =>
+      db.query<{ id: number }>("INSERT INTO patients (first_name, last_name, import_data) VALUES ('M', 'Migracja', $1) RETURNING id", [
+        fields ? JSON.stringify({ id: "x", fields }) : null,
+      ]);
+    const off = (await insert({ send_reminder_sms: false })).rows[0].id;
+    const on = (await insert({ send_reminder_sms: true })).rows[0].id;
+    const own = (await insert(null)).rows[0].id;
+    const sql = readFileSync(new URL("../migrations/018_patient_no_reminders.sql", import.meta.url), "utf8");
+    await db.query(sql);
+    await db.query(sql); // safe to run twice
+    const { rows } = await db.query("SELECT id, no_reminders FROM patients WHERE id = ANY($1) ORDER BY id", [[off, on, own]]);
+    assert.deepEqual(rows.map((r) => r.no_reminders), [true, false, false]);
   });
 
   test("the made-up demo export imports cleanly", async () => {

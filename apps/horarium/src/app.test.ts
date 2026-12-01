@@ -216,6 +216,10 @@ describe("horarium API", { skip: TEST_DATABASE_URL ? false : "TEST_DATABASE_URL 
     assert.deepEqual(byPesel.body.items.map((p: { lastName: string }) => p.lastName), ["Szczegółowy"]);
     const byCard = await call("GET", "/api/patients/list?q=7788", "recepcja.turek");
     assert.deepEqual(byCard.body.items.map((p: { lastName: string }) => p.lastName), ["Szczegółowy"]);
+    assert.equal(card.body.noReminders, false, "reminders stay on unless reception switches them off");
+    const quiet = await call("PATCH", `/api/patients/${created.body.id}`, "recepcja.turek", { noReminders: true });
+    assert.equal(quiet.status, 200);
+    assert.equal((await call("GET", `/api/patients/${created.body.id}`, "recepcja.turek")).body.noReminders, true);
     const badPesel = await call("PATCH", `/api/patients/${created.body.id}`, "recepcja.turek", { pesel: "123" });
     assert.equal(badPesel.status, 400);
     assert.equal((await call("PATCH", `/api/patients/${created.body.id}`, "recepcja.turek", { gender: "x" })).status, 400);

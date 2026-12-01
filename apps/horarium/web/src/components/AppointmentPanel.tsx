@@ -17,6 +17,7 @@ import { AppointmentHistory, createdLine } from "./AppointmentHistory.tsx";
 import { siteName } from "../lib/sites.ts";
 import { CheckoutDialog } from "./CheckoutDialog.tsx";
 import { MoveDialog } from "./MoveDialog.tsx";
+import { PatientNote } from "./PatientNote.tsx";
 import { PatientHistory } from "./PatientHistory.tsx";
 import { VisitHistory } from "./VisitHistory.tsx";
 import { formatMinutes, fromClinicTime, parseHhmm, toClinicTime } from "../lib/time.ts";
@@ -192,7 +193,8 @@ export function AppointmentPanel({
           {patient.medicalFlags.length > 0 && (
             <p className="text-destructive">Uwaga: {patient.medicalFlags.join(", ")}</p>
           )}
-          {patient.notes && <p className="text-muted-foreground">{patient.notes}</p>}
+          <PatientNote note={patient.description} noReminders={patient.noReminders} />
+          {patient.notes && <p className="whitespace-pre-line text-muted-foreground">{patient.notes}</p>}
           {onOpenPatient && (
             <Button size="sm" variant="link" className="px-0" onClick={() => onOpenPatient(patient.id)}>
               Karta pacjenta i historia wizyt →

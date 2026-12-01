@@ -5,6 +5,7 @@ import { api, EMPTY_PATIENT_FIELDS, type Patient, type PatientSummary, type Serv
 import { ALL_SITES } from "../lib/sites.ts";
 import { addDays, formatMinutes, fromClinicTime, parseHhmm, toClinicTime } from "../lib/time.ts";
 import { Modal } from "@opus-magnum/dentaplus-ui/components/modal";
+import { PatientNote } from "./PatientNote.tsx";
 
 interface Props {
   /** The clinic the visit is for; null when the calendar shows both and reception must pick one. */
@@ -311,22 +312,25 @@ function PatientPicker({
 
   if (patient) {
     return (
-      <div className="flex items-center justify-between rounded-md border border-border px-3 py-2 text-sm">
-        <span>
-          <strong>
-            {patient.firstName} {patient.lastName}
-          </strong>{" "}
-          <span className="text-muted-foreground">{patient.phone}</span>
-          {patient.medicalFlags.length > 0 && (
-            <span className="ml-2 text-xs text-destructive">{patient.medicalFlags.join(", ")}</span>
-          )}
-        </span>
-        <Button type="button" variant="link" size="sm" onClick={() => {
-            setQ("");
-            onPick(null);
-          }}>
-          Zmień
-        </Button>
+      <div className="space-y-2">
+        <div className="flex items-center justify-between rounded-md border border-border px-3 py-2 text-sm">
+          <span>
+            <strong>
+              {patient.firstName} {patient.lastName}
+            </strong>{" "}
+            <span className="text-muted-foreground">{patient.phone}</span>
+            {patient.medicalFlags.length > 0 && (
+              <span className="ml-2 text-xs text-destructive">{patient.medicalFlags.join(", ")}</span>
+            )}
+          </span>
+          <Button type="button" variant="link" size="sm" onClick={() => {
+              setQ("");
+              onPick(null);
+            }}>
+            Zmień
+          </Button>
+        </div>
+        <PatientNote note={patient.description} noReminders={patient.noReminders} />
       </div>
     );
   }

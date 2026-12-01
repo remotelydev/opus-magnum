@@ -78,7 +78,8 @@ erDiagram
         text_array medical_flags
         text notes
         bool sms_consent
-        text description "Opis (Versum)"
+        bool no_reminders "Brak przypomnienia"
+        text description "Notatka o pacjencie (Opis w Versum)"
         text gender "female | male"
         text pesel
         text card_number

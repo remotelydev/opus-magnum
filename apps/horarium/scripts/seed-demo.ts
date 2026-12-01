@@ -479,6 +479,35 @@ async function seedAll(client: Queryable) {
   return { staff: STAFF.length, services: SERVICES.length, patients: patientIds.length, visits: visits.length };
 }
 
+/** Made-up notes about patients ("nie umawiać do…") and a few with "brak przypomnienia", including some
+ *  patients with visits in the coming days so the calendar shows them. Only once. */
+async function demoPatientNotes(client: Pick<Db, "query">) {
+  const done = await client.query("SELECT 1 FROM patients WHERE import_data IS NULL AND (description IS NOT NULL OR no_reminders) LIMIT 1");
+  if (done.rowCount) return;
+  await client.query(
+    `UPDATE patients SET description = (ARRAY[
+       'Nie umawiać do dr Nowaka (prośba pacjenta).',
+       'Dojeżdża autobusem z Uniejowa: wizyty nie wcześniej niż 9:30 i nie później niż 15:00.',
+       'Zapisywać na max 20 min, źle znosi dłuższe zabiegi.',
+       'Pakiet ortodontyczny opłacony do 30.06.2027.',
+       'Często odwołuje w ostatniej chwili: potwierdzać telefonicznie dzień wcześniej.',
+       'Przychodzi z opiekunem, umawiać na parterze (Poddębice).'
+     ])[1 + (id % 6)]
+     WHERE description IS NULL AND (id % 70 = 0 OR id IN (
+       SELECT patient_id FROM appointments
+        WHERE patient_id IS NOT NULL AND starts_at BETWEEN now() - interval '1 day' AND now() + interval '7 days' AND id % 6 = 0))`,
+  );
+  await client.query(
+    `UPDATE patients SET no_reminders = true
+      WHERE (id % 45 = 0 OR id IN (
+        SELECT patient_id FROM appointments
+         WHERE patient_id IS NOT NULL AND starts_at BETWEEN now() AND now() + interval '7 days' AND id % 11 = 0))
+      -- Not someone the demo already texted: the reminders list would contradict the card.
+      AND id NOT IN (SELECT a.patient_id FROM sms_reminders r JOIN appointments a ON a.id = r.appointment_id
+                      WHERE a.patient_id IS NOT NULL)`,
+  );
+}
+
 /** Made-up treatment descriptions on most finished visits, so the visit history has something to read.
  *  Fills only empty ones, so a demo database seeded before descriptions existed gets them too. */
 async function demoTreatmentNotes(client: Pick<Db, "query">) {
@@ -783,6 +812,7 @@ try {
       await demoLogins(db);
       await demoVisitStories(db);
       await demoSmsReminders(db);
+      await demoPatientNotes(db);
       console.log("demo data already at full scale");
       process.exit(0);
     }
@@ -812,6 +842,7 @@ try {
   await demoLogins(db);
   await demoVisitStories(db);
   await demoSmsReminders(db);
+  await demoPatientNotes(db);
   console.log(
     `demo data: ${counts.staff} staff, ${counts.services} services, ${counts.patients} patients, ${counts.visits} visits, logins recepcja/admin/bartosz/lekarz/higienistka/nowy`,
   );
