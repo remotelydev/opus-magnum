@@ -97,6 +97,10 @@ describe("statistics, closing visits and the cash register", { skip: TEST_DATABA
     });
     const row = (await db.query("SELECT status, service_id FROM appointments WHERE id = $1", [id])).rows[0];
     assert.deepEqual(row, { status: "done", service_id: filling });
+    // The patient card lists what was done, for everyone; amounts stay admin-only.
+    const shown = (await call("GET", `/api/patients/${anna}`, "recepcja")).body.appointments.find((a: { id: number }) => a.id === id);
+    assert.deepEqual(shown.services, ["Wypełnienie", "Przegląd"]);
+    assert.equal(shown.payments, undefined);
 
     // Closing again replaces, never adds up.
     await close(id, "recepcja", [{ serviceId: filling, price: 280 }], "card");

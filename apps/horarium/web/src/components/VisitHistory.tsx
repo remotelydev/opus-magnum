@@ -58,6 +58,12 @@ export function VisitHistory({ visits, staff, sites, limit, compact = false, onO
               {compact ? ` · ${STATUS_LABEL[a.status]}` : ""}
               {a.tags?.length ? ` · ${a.tags.join(", ")}` : ""}
             </p>
+            {a.services && a.services.length > 0 && (
+              <p className="mt-1" data-testid="services">
+                <span className="font-medium">Wykonano: </span>
+                {a.services.join(", ")}
+              </p>
+            )}
             {a.payments && a.payments.length > 0 && (
               <p className="mt-1 text-muted-foreground" data-testid="payments">
                 <span className="font-medium">Płatność: </span>
