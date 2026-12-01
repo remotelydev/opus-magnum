@@ -482,6 +482,28 @@ async function seedAll(client: Queryable) {
   return { staff: STAFF.length, services: SERVICES.length, patients: patientIds.length, visits: visits.length };
 }
 
+/** A few "Notatka w grafiku" entries (no patient, so no SMS) at the start of working hours today and in
+ *  the next days, so the calendar shows what they look like. Only once. */
+async function demoScheduleNotes(client: Pick<Db, "query">) {
+  const done = await client.query("SELECT 1 FROM appointments WHERE kind = 'note' LIMIT 1");
+  if (done.rowCount) return;
+  await client.query(
+    `INSERT INTO appointments (site_id, staff_id, starts_at, ends_at, notes, kind, source, created_by)
+     SELECT b.site_id, b.staff_id, b.starts_at, b.starts_at + interval '30 minutes',
+            (ARRAY[
+              'Oddzwonić do p. Nowak w sprawie terminu leczenia kanałowego',
+              'Rezerwacja: pacjent ortodontyczny potwierdzi telefonicznie',
+              'Przegląd unitu, serwis 30 min',
+              'Szkolenie asystentek',
+              'Odebrać prace z laboratorium'
+            ])[1 + (row_number() OVER (ORDER BY b.starts_at, b.staff_id))::int % 5],
+            'note', 'desk', (SELECT id FROM users WHERE role IN ('reception', 'admin') ORDER BY id LIMIT 1)
+       FROM schedules b
+      WHERE b.kind = 'work' AND b.starts_at BETWEEN date_trunc('day', now()) AND now() + interval '4 days'
+        AND b.staff_id % 3 = 0`,
+  );
+}
+
 /** Made-up notes about patients ("nie umawiać do…") and a few with "brak przypomnienia", including some
  *  patients with visits in the coming days so the calendar shows them. Only once. */
 async function demoPatientNotes(client: Pick<Db, "query">) {
@@ -826,6 +848,7 @@ try {
       await demoVisitStories(db);
       await demoSmsReminders(db);
       await demoPatientNotes(db);
+      await demoScheduleNotes(db);
       console.log("demo data already at full scale");
       process.exit(0);
     }
@@ -856,6 +879,7 @@ try {
   await demoVisitStories(db);
   await demoSmsReminders(db);
   await demoPatientNotes(db);
+  await demoScheduleNotes(db);
   console.log(
     `demo data: ${counts.staff} staff, ${counts.services} services, ${counts.patients} patients, ${counts.visits} visits, logins recepcja/admin/bartosz/lekarz/higienistka/nowy`,
   );

@@ -86,6 +86,11 @@ export function BookingDialog({
   const [double, setDouble] = useState(initialDouble);
   // The doctor already has a visit then: reception may save it as a double visit instead.
   const [conflict, setConflict] = useState(false);
+  // "Notatka": a note in the doctor's column with no patient, so no SMS goes out for it.
+  const canNote = !initialDouble && !initialPatient;
+  const [mode, setMode] = useState<"visit" | "note">("visit");
+  const [noteText, setNoteText] = useState("");
+  const [noteMinutes, setNoteMinutes] = useState(15);
   // A patient added here is saved once, even when the visit needs a second try (e.g. as a double visit).
   const createdPatientId = useRef<number | null>(null);
 
@@ -107,6 +112,7 @@ export function BookingDialog({
     if (startMin === null) return setError("Godzina w formacie GG:MM, np. 9:15.");
     if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) return setError("Wybierz dzień.");
     if (!site) return setError("Wybierz klinikę.");
+    if (mode === "note") return saveNote(startMin);
     setBusy(true);
     try {
       let patientId = patient?.id ?? createdPatientId.current;
@@ -147,22 +153,83 @@ export function BookingDialog({
     }
   };
 
+  const saveNote = async (startMin: number) => {
+    if (!noteText.trim()) return setError("Wpisz treść notatki.");
+    if (!(noteMinutes >= 5)) return setError("Czas notatki co najmniej 5 min.");
+    setBusy(true);
+    try {
+      const startsAt = fromClinicTime(date, startMin);
+      await api.createAppointment({
+        kind: "note",
+        siteId: site,
+        staffId,
+        startsAt: startsAt.toISOString(),
+        endsAt: new Date(startsAt.getTime() + noteMinutes * 60_000).toISOString(),
+        notes: noteText.trim(),
+      });
+      const where = pickSite ? ` (${sites.find((s) => s.id === site)?.name ?? site})` : "";
+      onBooked(`Dodano notatkę w grafiku${where}.`);
+    } catch (err) {
+      setError((err as Error).message);
+      setBusy(false);
+    }
+  };
+
+  const note = mode === "note";
+
   return (
-    <Modal title={initialDouble ? "Druga wizyta w tym czasie" : "Nowa wizyta"} onClose={onClose}>
+    <Modal title={initialDouble ? "Druga wizyta w tym czasie" : note ? "Notatka w grafiku" : "Nowa wizyta"} onClose={onClose}>
       <form onSubmit={submit} className="space-y-4">
-        <PatientPicker
-          patient={patient}
-          onPick={(p) => {
-            setPatient(p);
-            setCreatingPatient(false);
-          }}
-          creating={creatingPatient}
-          onCreate={() => {
-            setPatient(null);
-            setCreatingPatient(true);
-          }}
-        />
-        {creatingPatient && (
+        {canNote && (
+          <div role="radiogroup" aria-label="Co dodać" className="grid grid-cols-2 rounded-md border border-border p-0.5 text-sm">
+            {(["visit", "note"] as const).map((m) => (
+              <button
+                key={m}
+                type="button"
+                role="radio"
+                aria-checked={mode === m}
+                onClick={() => {
+                  setMode(m);
+                  setError(null);
+                }}
+                className={`rounded px-3 py-1.5 ${mode === m ? "bg-primary text-primary-foreground" : "text-muted-foreground hover:bg-muted"}`}
+                data-testid={`booking-mode-${m}`}
+              >
+                {m === "visit" ? "Wizyta pacjenta" : "Notatka"}
+              </button>
+            ))}
+          </div>
+        )}
+        {note && (
+          <div className="space-y-1">
+            <Label htmlFor="b-note">Treść notatki</Label>
+            <textarea
+              id="b-note"
+              rows={3}
+              value={noteText}
+              onChange={(e) => setNoteText(e.target.value)}
+              autoFocus
+              placeholder="np. Oddzwonić do p. Nowak w sprawie terminu"
+              className="w-full rounded-md border border-input bg-surface px-3 py-2 text-sm"
+            />
+            <p className="text-xs text-muted-foreground">Bez pacjenta: nie wysyła się SMS i termin zostaje wolny do umówienia wizyty.</p>
+          </div>
+        )}
+        {!note && (
+          <PatientPicker
+            patient={patient}
+            onPick={(p) => {
+              setPatient(p);
+              setCreatingPatient(false);
+            }}
+            creating={creatingPatient}
+            onCreate={() => {
+              setPatient(null);
+              setCreatingPatient(true);
+            }}
+          />
+        )}
+        {!note && creatingPatient && (
           <fieldset className="grid grid-cols-2 gap-2 rounded-md border border-border p-3">
             <legend className="px-1 text-xs text-muted-foreground">Nowy pacjent</legend>
             <Input
@@ -243,55 +310,72 @@ export function BookingDialog({
           </div>
         </div>
 
-        <div className="space-y-1">
-          <Label htmlFor="b-service">Usługa</Label>
-          <Select
-            id="b-service"
-            className="h-8 w-full border border-border bg-background px-2 text-sm"
-            value={serviceId}
-            onChange={(e) => setServiceId(e.target.value)}
-          >
-            {byCategory.map(([category, list]) => (
-              <optgroup key={category} label={category}>
-                {list.map((s) => (
-                  <option key={s.id} value={s.id}>
-                    {s.name} · {s.durationMinutes} min
-                  </option>
-                ))}
-              </optgroup>
-            ))}
-            <option value={CUSTOM}>Usługa spoza cennika…</option>
-          </Select>
-        </div>
-        {serviceId === CUSTOM && (
-          <div className="grid grid-cols-[1fr_7rem] gap-2">
-            <Input placeholder="Opis" value={customTitle} onChange={(e) => setCustomTitle(e.target.value)} />
+        {note && (
+          <div className="space-y-1">
+            <Label htmlFor="b-note-len">Czas (min)</Label>
             <Input
+              id="b-note-len"
               type="number"
               min={5}
               step={5}
-              value={customMinutes}
-              onChange={(e) => setCustomMinutes(Number(e.target.value))}
-              aria-label="Czas w minutach"
+              value={noteMinutes}
+              onChange={(e) => setNoteMinutes(Number(e.target.value))}
             />
           </div>
         )}
+        {!note && (
+          <>
+            <div className="space-y-1">
+              <Label htmlFor="b-service">Usługa</Label>
+              <Select
+                id="b-service"
+                className="h-8 w-full border border-border bg-background px-2 text-sm"
+                value={serviceId}
+                onChange={(e) => setServiceId(e.target.value)}
+              >
+                {byCategory.map(([category, list]) => (
+                  <optgroup key={category} label={category}>
+                    {list.map((s) => (
+                      <option key={s.id} value={s.id}>
+                        {s.name} · {s.durationMinutes} min
+                      </option>
+                    ))}
+                  </optgroup>
+                ))}
+                <option value={CUSTOM}>Usługa spoza cennika…</option>
+              </Select>
+            </div>
+            {serviceId === CUSTOM && (
+              <div className="grid grid-cols-[1fr_7rem] gap-2">
+                <Input placeholder="Opis" value={customTitle} onChange={(e) => setCustomTitle(e.target.value)} />
+                <Input
+                  type="number"
+                  min={5}
+                  step={5}
+                  value={customMinutes}
+                  onChange={(e) => setCustomMinutes(Number(e.target.value))}
+                  aria-label="Czas w minutach"
+                />
+              </div>
+            )}
 
-        <div className="space-y-1">
-          <Label htmlFor="b-notes">Notatka</Label>
-          <Input id="b-notes" value={notes} onChange={(e) => setNotes(e.target.value)} />
-        </div>
+            <div className="space-y-1">
+              <Label htmlFor="b-notes">Notatka</Label>
+              <Input id="b-notes" value={notes} onChange={(e) => setNotes(e.target.value)} />
+            </div>
 
-        {(double || conflict) && (
-          <label className="flex items-start gap-2 text-sm">
-            <input type="checkbox" className="mt-0.5" checked={double} onChange={(e) => setDouble(e.target.checked)} />
-            <span>
-              Podwójna wizyta
-              <span className="block text-xs text-muted-foreground">
-                Zapisz obok innej wizyty tego lekarza w tym samym czasie (np. drugi fotel, asystentka).
-              </span>
-            </span>
-          </label>
+            {(double || conflict) && (
+              <label className="flex items-start gap-2 text-sm">
+                <input type="checkbox" className="mt-0.5" checked={double} onChange={(e) => setDouble(e.target.checked)} />
+                <span>
+                  Podwójna wizyta
+                  <span className="block text-xs text-muted-foreground">
+                    Zapisz obok innej wizyty tego lekarza w tym samym czasie (np. drugi fotel, asystentka).
+                  </span>
+                </span>
+              </label>
+            )}
+          </>
         )}
         {error && (
           <div role="alert" className="space-y-2 text-sm text-destructive">
@@ -311,7 +395,7 @@ export function BookingDialog({
             Anuluj
           </Button>
           <Button type="submit" disabled={busy}>
-            {busy ? "Zapisywanie…" : "Umów"}
+            {busy ? "Zapisywanie…" : note ? "Dodaj notatkę" : "Umów"}
           </Button>
         </div>
       </form>

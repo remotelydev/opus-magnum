@@ -195,7 +195,7 @@ export async function remindersTick(db: Db, send: SendSms, now = new Date()): Pr
          JOIN patients p ON p.id = a.patient_id
          JOIN sites s ON s.id = a.site_id
          LEFT JOIN sms_reminders r ON r.appointment_id = a.id AND r.starts_at = a.starts_at
-        WHERE a.status = 'booked' AND coalesce(p.phone, '') <> '' AND NOT p.no_reminders
+        WHERE a.status = 'booked' AND a.kind = 'visit' AND coalesce(p.phone, '') <> '' AND NOT p.no_reminders
           AND a.starts_at > $1::timestamptz + interval '2 hours'
           AND a.starts_at <= $1::timestamptz + make_interval(hours => $2)
           AND (r.id IS NULL OR (r.status = 'failed' AND r.attempts < $3

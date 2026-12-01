@@ -22,6 +22,7 @@ import { FirstVisitMark } from "./FirstVisitMark.tsx";
 import { NowLabel, NowLine } from "./NowLine.tsx";
 import { BookingDialog } from "./BookingDialog.tsx";
 import { MoveDialog, OVERLAP_MOVE } from "./MoveDialog.tsx";
+import { appointmentLabel, isNote, NOTE_CLASSES } from "../lib/visits.ts";
 
 const PX_PER_MIN = calendar.pxPerMinute;
 /** Six days fit an iPad held upright (6rem a day); phones scroll sideways, about three days a screen. */
@@ -203,7 +204,7 @@ export function WeekView({
             data-testid="moving-banner"
           >
             <span>
-              <span className="font-medium">Zmiana terminu:</span> {moving.patientName ?? moving.title ?? "Blokada"} · było{" "}
+              <span className="font-medium">Zmiana terminu:</span> {appointmentLabel(moving)} · było{" "}
               {dayLabel(toClinicTime(moving.startsAt).date)} {formatMinutes(toClinicTime(moving.startsAt).minutes)} ·{" "}
               {lengthOf(moving)} min. Kliknij wolne miejsce w tygodniu.
             </span>
@@ -354,22 +355,26 @@ export function WeekView({
                         e.dataTransfer.effectAllowed = "move";
                       }}
                       onClick={() => setSelected(a.id)}
-                      className={`absolute z-10 overflow-hidden rounded-sm border-l-4 px-1 py-0.5 text-left text-[11px] leading-tight shadow-sm ${statusClasses(
-                        a.status,
-                      )} ${selected === a.id ? "ring-2 ring-ring" : ""} ${moving?.id === a.id ? "outline-2 outline-dashed outline-primary" : ""}`}
+                      className={`absolute z-10 overflow-hidden rounded-sm border-l-4 px-1 py-0.5 text-left text-[11px] leading-tight shadow-sm ${
+                        isNote(a) ? NOTE_CLASSES : statusClasses(a.status)
+                      } ${selected === a.id ? "ring-2 ring-ring" : ""} ${moving?.id === a.id ? "outline-2 outline-dashed outline-primary" : ""}`}
                       style={{
                         top: top * PX_PER_MIN,
                         height: height * PX_PER_MIN - 1,
                         left: `calc(${(lane / lanes) * 100}% + 2px)`,
                         width: `calc(${100 / lanes}% - 4px)`,
-                        borderLeftColor: siteColor(a.siteId),
+                        ...(isNote(a) ? {} : { borderLeftColor: siteColor(a.siteId) }),
                       }}
-                      title={`${formatMinutes(startMin)}–${formatMinutes(endMin)} ${a.patientName ?? a.title ?? "Blokada"} · ${siteName(sites, a.siteId)}`}
+                      title={`${formatMinutes(startMin)}–${formatMinutes(endMin)} ${isNote(a) ? "Notatka: " : ""}${appointmentLabel(a)} · ${siteName(sites, a.siteId)}`}
                       data-site={a.siteId}
                       data-appt={a.id}
+                      data-kind={a.kind ?? "visit"}
                     >
-                      <span className="font-medium">{formatMinutes(startMin)}</span>{" "}
-                      <span>{a.patientName ?? a.title ?? "Blokada"}</span>
+                      <span className="font-medium">
+                        {isNote(a) && <span aria-hidden="true">✎ </span>}
+                        {formatMinutes(startMin)}
+                      </span>{" "}
+                      <span className={isNote(a) ? "whitespace-pre-line" : ""}>{appointmentLabel(a)}</span>
                       {a.status === "arrived" && <ArrivedMark />}
                       {a.firstVisit && a.status !== "cancelled" && a.status !== "no_show" && <FirstVisitMark />}
                       {a.smsReminder && (
@@ -377,7 +382,7 @@ export function WeekView({
                           {SMS_REMINDER_MARK[a.smsReminder]}
                         </span>
                       )}
-                      {height >= 30 && (
+                      {height >= 30 && !isNote(a) && (
                         <span className="block truncate opacity-80">{a.serviceName ?? (a.patientName ? a.title ?? "" : "")}</span>
                       )}
                     </button>
@@ -404,7 +409,7 @@ export function WeekView({
           }}
           onBookAlongside={
             canEdit
-              ? (v) => setBooking({ date: toClinicTime(v.startsAt).date, startMin: toClinicTime(v.startsAt).minutes, siteId: v.siteId, double: true })
+              ? (v) => setBooking({ date: toClinicTime(v.startsAt).date, startMin: toClinicTime(v.startsAt).minutes, siteId: v.siteId, double: !isNote(v) })
               : undefined
           }
           canEdit={canEdit}

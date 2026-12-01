@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { splitVisits, statusActions } from "./visits.ts";
+import { appointmentLabel, isNote, splitVisits, statusActions } from "./visits.ts";
 
 const now = Date.parse("2026-12-01T08:00:00Z");
 const v = (id: number, startsAt: string, status: "booked" | "confirmed" | "done" | "no_show" | "cancelled") => ({ id, startsAt, status });
@@ -28,4 +28,15 @@ test("\"Pacjent przyszedł\" is offered on the visit's day for a booked or confi
   assert.ok(!statusActions("no_show", true, true).includes("arrived"));
   // Once in: close the visit or cancel it; "Cofnij „Obecny”" is its own button.
   assert.deepEqual(statusActions("arrived", true, true), ["done", "cancelled"]);
+});
+
+test("a note in the calendar is named by its text, a visit by the patient, a patientless block as such", () => {
+  const base = { notes: null, patientName: null, title: null };
+  assert.equal(appointmentLabel({ ...base, kind: "note", notes: "  Oddzwonić do p. Nowak " }), "Oddzwonić do p. Nowak");
+  assert.equal(appointmentLabel({ ...base, kind: "note" }), "Notatka");
+  assert.equal(appointmentLabel({ ...base, kind: "visit", patientName: "Jan Kowalski", notes: "x" }), "Jan Kowalski");
+  assert.equal(appointmentLabel({ ...base, title: "Przerwa" }), "Przerwa");
+  assert.equal(appointmentLabel(base), "Blokada");
+  assert.equal(isNote({ kind: "note" }), true);
+  assert.equal(isNote({}), false);
 });

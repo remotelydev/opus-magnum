@@ -379,6 +379,52 @@ describe("horarium API", { skip: TEST_DATABASE_URL ? false : "TEST_DATABASE_URL 
     assert.deepEqual([flag(a.body.id), flag(b.body.id), flag(c.body.id)], [false, true, true]);
   });
 
+  test("notes in the calendar: no patient, never block a visit, edited and deleted, text kept out of the log", async () => {
+    const staffId = (await call("GET", "/api/staff", "admin")).body[0].id;
+    const patientId = (await call("GET", "/api/patients?q=testowy", "admin")).body[0].id;
+    const slot = { siteId: "turek", staffId, startsAt: "2026-12-04T08:00:00Z", endsAt: "2026-12-04T08:30:00Z" };
+    const note = await call("POST", "/api/appointments", "recepcja.turek", { ...slot, kind: "note", notes: "  Oddzwonić do p. Nowak  " });
+    assert.equal(note.status, 201);
+    // Empty, with a patient or without an end: refused.
+    assert.equal((await call("POST", "/api/appointments", "recepcja.turek", { ...slot, kind: "note", notes: " " })).status, 400);
+    assert.equal((await call("POST", "/api/appointments", "recepcja.turek", { ...slot, kind: "note", notes: "x", patientId })).status, 400);
+    const { endsAt: _, ...noEnd } = slot;
+    assert.equal((await call("POST", "/api/appointments", "recepcja.turek", { ...noEnd, kind: "note", notes: "x" })).status, 400);
+    // Only reception and admins write notes.
+    assert.equal((await call("POST", "/api/appointments", "dr.kowalska", { ...slot, kind: "note", notes: "x" })).status, 403);
+
+    // A visit can still be booked over the note, and a second note over a visit too.
+    const visit = await call("POST", "/api/appointments", "recepcja.turek", { ...slot, patientId });
+    assert.equal(visit.status, 201);
+    const second = await call("POST", "/api/appointments", "recepcja.turek", { ...slot, kind: "note", notes: "Drugi fotel wolny" });
+    assert.equal(second.status, 201);
+
+    const read = async () =>
+      (await call("GET", "/api/appointments?site=turek&from=2026-12-04T00:00:00Z&to=2026-12-05T00:00:00Z", "recepcja.turek")).body as {
+        id: number; kind: string; notes: string; patientId: number | null; startsAt: string;
+      }[];
+    const shown = (await read()).find((a) => a.id === note.body.id)!;
+    assert.deepEqual([shown.kind, shown.notes, shown.patientId], ["note", "Oddzwonić do p. Nowak", null]);
+    assert.equal((await read()).find((a) => a.id === visit.body.id)!.kind, "visit");
+
+    // Moved onto the visit and edited; it cannot become empty or get a service.
+    const moved = await call("PATCH", `/api/appointments/${note.body.id}`, "recepcja.turek", { startsAt: "2026-12-04T08:15:00Z", notes: "Oddzwonić jutro" });
+    assert.equal(moved.status, 200);
+    assert.equal((await call("PATCH", `/api/appointments/${note.body.id}`, "recepcja.turek", { notes: "" })).status, 400);
+    assert.equal((await call("PATCH", `/api/appointments/${note.body.id}`, "recepcja.turek", { title: "Usługa" })).status, 400);
+
+    // Deleted notes vanish from the calendar; a patient's visit cannot be deleted, only cancelled.
+    assert.equal((await call("DELETE", `/api/appointments/${visit.body.id}`, "recepcja.turek")).status, 400);
+    assert.equal((await call("DELETE", `/api/appointments/${note.body.id}`, "dr.kowalska")).status, 403);
+    assert.equal((await call("DELETE", `/api/appointments/${note.body.id}`, "recepcja.turek")).status, 200);
+    assert.equal((await call("DELETE", `/api/appointments/${note.body.id}`, "recepcja.turek")).status, 404);
+    assert.equal((await read()).some((a) => a.id === note.body.id), false);
+
+    const log = await db.query("SELECT changes::text AS c FROM audit_log WHERE entity = 'appointment' AND entity_id = $1", [String(note.body.id)]);
+    assert.ok(log.rows.length >= 3);
+    for (const r of log.rows) assert.doesNotMatch(r.c, /Oddzwonić/);
+  });
+
   test("first-time patient: marked until a visit of theirs has taken place, Versum history included", async () => {
     const staffId = (await call("GET", "/api/staff", "admin")).body[0].id;
     const created = await call("POST", "/api/patients", "recepcja.turek", { firstName: "Ewa", lastName: "Pierwszorazowa" });
