@@ -257,7 +257,12 @@ export interface Attachment {
   size: number;
   description: string | null;
   addedAt: string;
+  /** Who added it in Horarium; null for files imported from Versum (those cannot be deleted). */
+  addedById: number | null;
+  addedByName: string | null;
 }
+/** Largest file that can be added to a card (the server says the same). */
+export const MAX_ATTACHMENT_MB = 20;
 export const attachmentUrl = (patientId: number, attachmentId: number, download = false) =>
   `/api/patients/${patientId}/attachments/${attachmentId}${download ? "?download" : ""}`;
 /** What the patient search returns: no notes or medical flags. */
@@ -495,11 +500,12 @@ export class ApiError extends Error {
 }
 
 async function request<T>(method: string, path: string, body?: unknown): Promise<T> {
+  const raw = body instanceof Blob;
   const res = await fetch(path, {
     method,
     credentials: "same-origin",
-    headers: body === undefined ? {} : { "content-type": "application/json" },
-    body: body === undefined ? undefined : JSON.stringify(body),
+    headers: body === undefined ? {} : { "content-type": raw ? "application/octet-stream" : "application/json" },
+    body: body === undefined ? undefined : raw ? body : JSON.stringify(body),
   });
   const data = res.status === 204 ? null : await res.json().catch(() => null);
   if (!res.ok) {
@@ -563,6 +569,15 @@ export const api = {
   /** The same card for "Drukuj"; the server logs it as a printout. */
   patientPrint: (id: number) =>
     request<Patient & PatientCardDetails & { appointments: Appointment[] }>("GET", `/api/patients/${id}/print`),
+  /** Adds a file to the card: the bytes as they are, the name and type in the address. */
+  addAttachment: (patientId: number, file: File, description?: string) =>
+    request<{ id: number }>(
+      "POST",
+      `/api/patients/${patientId}/attachments?${qs({ name: file.name, type: file.type || undefined, description: description?.trim() || undefined })}`,
+      file,
+    ),
+  deleteAttachment: (patientId: number, attachmentId: number) =>
+    request<{ ok: true }>("DELETE", `/api/patients/${patientId}/attachments/${attachmentId}`),
   appointmentHistory: (id: number) => request<VisitHistoryData>("GET", `/api/appointments/${id}/history`),
   patientHistory: (id: number) => request<HistoryEntry[]>("GET", `/api/patients/${id}/history`),
   createPatient: (body: Partial<Patient>) => request<{ id: number }>("POST", "/api/patients", body),
