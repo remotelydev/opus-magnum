@@ -4,7 +4,10 @@ import { isoWeekday } from "./schedule.ts";
 import { addDays, toClinicTime } from "./time.ts";
 
 /** Fallback for a person saved before colours existed; the server gives new people a palette colour. */
-const FALLBACK_COLORS = ["#5b9bd5", "#5fc4ad", "#3a9ea5", "#b18cd9", "#7f95e0", "#5fb88a", "#e89ab5", "#c08a3e"];
+const FALLBACK_COLORS = [
+  "#5b9bd5", "#5fc4ad", "#3a9ea5", "#b18cd9", "#7f95e0", "#5fb88a",
+  "#e89ab5", "#c08a3e", "#e57373", "#e3b341", "#8bc34a", "#9c6b8e",
+];
 
 export function staffColor(s: Pick<Staff, "id" | "color">): string {
   return s.color ?? FALLBACK_COLORS[s.id % FALLBACK_COLORS.length]!;

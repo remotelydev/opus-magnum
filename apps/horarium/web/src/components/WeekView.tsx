@@ -23,6 +23,7 @@ import { AppointmentPanel } from "./AppointmentPanel.tsx";
 import { ArrivedMark } from "./ArrivedMark.tsx";
 import { FirstVisitMark } from "./FirstVisitMark.tsx";
 import { NowLabel, NowLine } from "./NowLine.tsx";
+import { useVisitPeek, VisitPeekCard } from "./VisitPeek.tsx";
 import { BookingDialog } from "./BookingDialog.tsx";
 import { MoveDialog, OVERLAP_MOVE } from "./MoveDialog.tsx";
 import { appointmentLabel, isNote, NOTE_CLASSES } from "../lib/visits.ts";
@@ -106,6 +107,7 @@ export function WeekView({
   const [moveConflict, setMoveConflict] = useState(false);
   const [hover, setHover] = useState<Hover | null>(null);
   const dragOffsetMin = useRef(0);
+  const { peek, bind: peekAt, hide: hidePeek } = useVisitPeek();
   const scroller = useRef<HTMLDivElement>(null);
   const today = todayInClinic();
 
@@ -139,6 +141,8 @@ export function WeekView({
     );
   const blocksOn = (date: string) =>
     schedules.filter((b) => toClinicTime(b.startsAt).date <= date && toClinicTime(b.endsAt).date >= date);
+
+  const weekHasHours = schedules.some((b) => b.kind === "work");
 
   const minutesFromEvent = (e: { clientY: number; currentTarget: HTMLElement }) =>
     slotAt(e.clientY - e.currentTarget.getBoundingClientRect().top, PX_PER_MIN);
@@ -285,7 +289,9 @@ export function WeekView({
               return (
                 <div
                   key={d}
-                  className={`${COLUMN} relative mt-2 snap-start border-l border-border bg-calendar-off`}
+                  // Hours entered this week: the rest of each day (days off too) is dark and hatched. None
+                  // at all: plain columns, since nothing is known to be outside the hours.
+                  className={`${COLUMN} relative mt-2 snap-start border-l border-border ${weekHasHours ? "calendar-off-hours" : "bg-calendar-on"}`}
                   onClick={(e) => {
                     if (!canEdit || e.target !== e.currentTarget) return;
                     const startMin = minutesFromEvent(e);
@@ -320,16 +326,19 @@ export function WeekView({
                         style={{
                           top: top * PX_PER_MIN,
                           height: (bottom - top) * PX_PER_MIN,
-                          // The clinic of the day's hours, lightly tinted: Turek blue, Poddębice orange.
-                          ...(b.kind === "work" ? { backgroundImage: `linear-gradient(${tint}, ${tint})` } : {}),
+                          // The clinic of the day's hours, lightly tinted (Turek blue, Poddębice orange),
+                          // with the clinic's colour down the left edge.
+                          ...(b.kind === "work"
+                            ? { backgroundImage: `linear-gradient(${tint}, ${tint})`, boxShadow: `inset 3px 0 0 ${siteColor(b.siteId)}` }
+                            : {}),
                         }}
-                        className={`pointer-events-none absolute inset-x-0 ${
-                          b.kind === "work"
-                            ? "bg-calendar-on"
-                            : "bg-[repeating-linear-gradient(45deg,transparent,transparent_6px,var(--dp-muted)_6px,var(--dp-muted)_12px)]"
-                        }`}
-                        title={b.kind === "absence" ? "Nieobecność" : undefined}
-                      />
+                        className={`pointer-events-none absolute inset-x-0 ${b.kind === "work" ? "bg-calendar-on" : "calendar-absence"}`}
+                        data-block={b.kind}
+                      >
+                        {b.kind === "absence" && (
+                          <span className="m-1 inline-block rounded-sm bg-surface/90 px-1 text-[10px] font-medium text-muted-foreground">Nieobecność</span>
+                        )}
+                      </div>
                     );
                   })}
                   {HOURS.map((h) => (
@@ -369,13 +378,18 @@ export function WeekView({
                     <button
                       key={a.id}
                       draggable={canEdit && live}
+                      {...peekAt(a)}
                       onDragStart={(e) => {
+                        hidePeek();
                         const rect = e.currentTarget.getBoundingClientRect();
                         dragOffsetMin.current = (e.clientY - rect.top) / PX_PER_MIN;
                         e.dataTransfer.setData("text/appointment", String(a.id));
                         e.dataTransfer.effectAllowed = "move";
                       }}
-                      onClick={() => setSelected(a.id)}
+                      onClick={() => {
+                        hidePeek();
+                        setSelected(a.id);
+                      }}
                       className={`absolute z-10 overflow-hidden rounded-sm border-l-4 px-1 py-0.5 text-left text-[11px] leading-tight shadow-sm ${
                         isNote(a) ? NOTE_CLASSES : statusClasses(a.status)
                       } ${selected === a.id ? "ring-2 ring-ring" : ""} ${live ? "" : "whitespace-nowrap"} ${moving?.id === a.id ? "outline-2 outline-dashed outline-primary" : ""}`}
@@ -387,7 +401,6 @@ export function WeekView({
                         ...(live ? {} : { zIndex: 5 }),
                         ...(isNote(a) ? {} : { borderLeftColor: siteColor(a.siteId) }),
                       }}
-                      title={`${formatMinutes(startMin)}–${formatMinutes(endMin)} ${isNote(a) ? "Notatka: " : ""}${appointmentLabel(a)} · ${siteName(sites, a.siteId)}`}
                       data-site={a.siteId}
                       data-appt={a.id}
                       data-kind={a.kind ?? "visit"}
@@ -400,7 +413,7 @@ export function WeekView({
                       {a.status === "arrived" && <ArrivedMark />}
                       {a.firstVisit && a.status !== "cancelled" && a.status !== "no_show" && <FirstVisitMark />}
                       {a.smsReminder && (
-                        <span className="ml-1 font-semibold" title={SMS_REMINDER_LABEL[a.smsReminder]} aria-label={SMS_REMINDER_LABEL[a.smsReminder]}>
+                        <span className="ml-1 font-semibold" aria-label={SMS_REMINDER_LABEL[a.smsReminder]}>
                           {SMS_REMINDER_MARK[a.smsReminder]}
                         </span>
                       )}
@@ -415,6 +428,7 @@ export function WeekView({
           </div>
         </div>
       </div>
+      <VisitPeekCard peek={peek} siteName={(id) => siteName(sites, id)} />
       {selectedAppt && (
         <AppointmentPanel
           // A new term refreshes the panel's time and length fields too.

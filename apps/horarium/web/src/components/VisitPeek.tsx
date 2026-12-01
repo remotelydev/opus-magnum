@@ -1,0 +1,141 @@
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type PointerEvent } from "react";
+import { createPortal } from "react-dom";
+import { SMS_REMINDER_LABEL, STATUS_LABEL, type Appointment } from "../lib/api.ts";
+import { formatMinutes, isLiveStatus, toClinicTime } from "../lib/time.ts";
+import { appointmentLabel, isNote } from "../lib/visits.ts";
+
+/** How long the mouse rests on a visit before its description shows: quick, but not on every pass. */
+const PEEK_DELAY_MS = 250;
+const CARD_WIDTH = 288;
+const GAP = 8;
+
+type Peek = { a: Appointment; rect: DOMRect };
+
+/**
+ * "Dymek" over a calendar visit, as doctors asked: resting the mouse on a visit shows its whole
+ * description (short visits have no room for it on the tile); moving off hides it. Mouse only: a tap
+ * on a touch screen opens the visit as before. Hidden while dragging, scrolling or after a click.
+ */
+export function useVisitPeek() {
+  const [peek, setPeek] = useState<Peek | null>(null);
+  const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  const hide = useCallback(() => {
+    if (timer.current) clearTimeout(timer.current);
+    timer.current = null;
+    setPeek(null);
+  }, []);
+
+  useEffect(() => {
+    if (!peek) return;
+    // The card is placed against the tile once; a scroll would leave it behind, so it goes.
+    window.addEventListener("scroll", hide, true);
+    window.addEventListener("blur", hide);
+    return () => {
+      window.removeEventListener("scroll", hide, true);
+      window.removeEventListener("blur", hide);
+    };
+  }, [peek, hide]);
+
+  useEffect(() => () => {
+    if (timer.current) clearTimeout(timer.current);
+  }, []);
+
+  const bind = (a: Appointment) => ({
+    onPointerEnter: (e: PointerEvent<HTMLElement>) => {
+      if (e.pointerType !== "mouse" || e.buttons) return;
+      const el = e.currentTarget;
+      if (timer.current) clearTimeout(timer.current);
+      timer.current = setTimeout(() => setPeek({ a, rect: el.getBoundingClientRect() }), PEEK_DELAY_MS);
+    },
+    onPointerLeave: hide,
+    onPointerDown: hide,
+  });
+
+  return { peek, bind, hide };
+}
+
+interface CardProps {
+  peek: Peek | null;
+  /** Shown when the calendar holds more than one person (the day view). */
+  staffName?: (staffId: number) => string;
+  /** Shown when the calendar holds more than one clinic. */
+  siteName?: (siteId: string) => string;
+}
+
+export function VisitPeekCard({ peek, staffName, siteName }: CardProps) {
+  const card = useRef<HTMLDivElement>(null);
+  const [pos, setPos] = useState<{ left: number; top: number } | null>(null);
+
+  // Right of the tile when there is room, otherwise left of it; never past the window's edges.
+  useLayoutEffect(() => {
+    if (!peek || !card.current) return setPos(null);
+    const { rect } = peek;
+    const h = card.current.offsetHeight;
+    const vw = window.innerWidth;
+    const vh = window.innerHeight;
+    let left = rect.right + GAP;
+    if (left + CARD_WIDTH > vw - GAP) left = rect.left - GAP - CARD_WIDTH;
+    left = Math.max(GAP, Math.min(left, vw - CARD_WIDTH - GAP));
+    const top = Math.max(GAP, Math.min(rect.top, vh - h - GAP));
+    setPos({ left, top });
+  }, [peek]);
+
+  if (!peek) return null;
+  const { a } = peek;
+  const start = toClinicTime(a.startsAt);
+  const end = toClinicTime(a.endsAt);
+  const time = `${formatMinutes(start.minutes)}–${end.date === start.date ? formatMinutes(end.minutes) : "…"}`;
+  const note = isNote(a);
+  const service = note ? null : (a.serviceName ?? (a.patientName ? a.title : null));
+  const who = [staffName?.(a.staffId), siteName?.(a.siteId)].filter(Boolean).join(" · ");
+
+  return createPortal(
+    <div
+      ref={card}
+      role="tooltip"
+      className="pointer-events-none fixed z-50 rounded-md border border-border bg-surface p-3 text-xs leading-snug text-foreground shadow-lg"
+      style={{ width: CARD_WIDTH, left: pos?.left ?? -9999, top: pos?.top ?? 0, visibility: pos ? "visible" : "hidden" }}
+      data-testid="visit-peek"
+    >
+      <p className="text-muted-foreground">
+        <span className="font-medium text-foreground">{time}</span> · {note ? "Notatka w grafiku" : STATUS_LABEL[a.status]}
+        {!note && !isLiveStatus(a.status) && " (termin wolny)"}
+      </p>
+      {!note && <p className="mt-1 text-sm font-semibold">{appointmentLabel(a)}</p>}
+      {service && <p>{service}</p>}
+      {who && <p className="text-muted-foreground">{who}</p>}
+      {note ? (
+        <p className="mt-1 whitespace-pre-line break-words">{appointmentLabel(a)}</p>
+      ) : (
+        <>
+          {a.notes?.trim() && <Field label="Notatka">{a.notes}</Field>}
+          {a.treatmentNotes?.trim() && <Field label="Opis leczenia">{a.treatmentNotes}</Field>}
+          {a.patientNote?.trim() && (
+            <Field label="O pacjencie" className="text-warning">
+              {a.patientNote}
+            </Field>
+          )}
+        </>
+      )}
+      {!note && (a.firstVisit || a.smsReminder || a.patientNoReminders || a.source === "bot") && (
+        <ul className="mt-2 space-y-0.5 border-t border-border pt-1.5 text-muted-foreground">
+          {a.firstVisit && a.status !== "cancelled" && a.status !== "no_show" && <li>Pacjent pierwszorazowy</li>}
+          {a.smsReminder && <li>{SMS_REMINDER_LABEL[a.smsReminder]}</li>}
+          {a.patientNoReminders && <li>Bez przypomnień SMS</li>}
+          {a.source === "bot" && <li>Umówiona przez bota</li>}
+        </ul>
+      )}
+    </div>,
+    document.body,
+  );
+}
+
+function Field({ label, className = "", children }: { label: string; className?: string; children: string }) {
+  return (
+    <p className={`mt-1.5 whitespace-pre-line break-words ${className}`}>
+      <span className="font-medium text-muted-foreground">{label}: </span>
+      {children}
+    </p>
+  );
+}
