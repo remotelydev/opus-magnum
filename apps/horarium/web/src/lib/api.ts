@@ -331,7 +331,7 @@ export interface Appointment {
   patientNote?: string | null;
   /** The patient has "brak przypomnienia": no SMS reminders. */
   patientNoReminders?: boolean;
-  /** Money taken for the visit; present only for admins, in the patient card. */
+  /** Money taken for the visit; present for admins and doctors, in the patient card. */
   payments?: Payment[];
   /** Services entered when the visit was closed, by name; present in the patient card. */
   services?: string[];

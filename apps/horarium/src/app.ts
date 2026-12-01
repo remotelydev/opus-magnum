@@ -468,8 +468,8 @@ export function buildApp(db: Db, opts: AppOptions = {}): FastifyInstance {
         for (const r of done.rows) byVisit.set(r.appointment_id, [...(byVisit.get(r.appointment_id) ?? []), r.name]);
         for (const a of appointments) a.services = byVisit.get(a.id as number) ?? [];
       }
-      // Payments (amounts) only for admins.
-      if (req.user!.role === "admin" && appointments.length) {
+      // Payments (amounts) for admins and doctors; reception and hygienists see what was done, not the money.
+      if ((req.user!.role === "admin" || req.user!.role === "doctor") && appointments.length) {
         const paid = await db.query(
           `SELECT appointment_id, method, method_label, amount::float AS amount
              FROM appointment_payments WHERE appointment_id = ANY($1) ORDER BY id`,
