@@ -21,13 +21,13 @@ test("parseReply: a clear TAK or NIE, with polite extras, and nothing it could m
   }
 });
 
-test("reminder text is the clinic's Versum wording plus the phone line, with the cancel line only under the cancel policy", () => {
+test("reminder text is the clinic's Versum wording plus the clinic's own phone number, with the cancel line only under the cancel policy", () => {
   assert.equal(
-    reminderText(new Date("2026-11-30T12:45:00Z")),
+    reminderText(new Date("2026-11-30T12:45:00Z"), "cancel", undefined, "Poddębice", "690512141"),
     "Klinika DentaPlus+ przypomina o wizycie umówionej na dzień 30.11.2026, o godzinie 13:45.\n\n" +
       "Potwierdź odpisując TAK, odwołaj odpisując NIE.\n\n" +
       "Brak potwierdzenia oznacza rezygnację z wizyty.\n\n" +
-      "W razie pytań zadzwoń na numer 690649589.\n\n" +
+      "W razie pytań zadzwoń: 690512141 (Poddębice).\n\n" +
       "Pozdrawiamy!",
   );
   assert.doesNotMatch(reminderText(new Date("2026-11-30T12:45:00Z"), "keep"), /Brak potwierdzenia/);
@@ -129,7 +129,7 @@ describe("SMS reminders", { skip: TEST_DATABASE_URL ? false : "TEST_DATABASE_URL
     await visit(hours(1));
     await visit(hours(20), null);
     assert.equal((await remindersTick(db, send, NOW)).sent, 1);
-    assert.deepEqual(outbox, [{ to: "+48600100200", text: reminderText(hours(22), "keep") }]);
+    assert.deepEqual(outbox, [{ to: "+48600100200", text: reminderText(hours(22), "keep", undefined, "Turek", "690649589") }]);
     assert.equal((await reminderOf(due)).status, "sent");
     assert.equal((await remindersTick(db, send, hours(0.1))).sent, 0, "the next pass does not send it again");
     assert.equal(outbox.length, 1);
@@ -338,7 +338,7 @@ describe("SMS reminders", { skip: TEST_DATABASE_URL ? false : "TEST_DATABASE_URL
       ],
       "newest first; a thank-you after TAK gets no \"nie rozpoznaliśmy\" text back",
     );
-    assert.equal(mine.body[3].body, reminderText(hours(22), "keep"));
+    assert.equal(mine.body[3].body, reminderText(hours(22), "keep", undefined, "Turek", "690649589"));
     assert.equal(mine.body[3].sent, true);
     assert.equal(mine.body[3].appointmentId, id);
 

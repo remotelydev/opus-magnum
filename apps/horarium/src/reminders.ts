@@ -53,8 +53,14 @@ const CLINIC_TZ = "Europe/Warsaw";
 const clockFmt = new Intl.DateTimeFormat("en-GB", { timeZone: CLINIC_TZ, hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
 
 // The texts themselves live in sms-texts.ts; `texts` is what the clinic set (defaults where it did not).
-export function reminderText(startsAt: Date, noReply: NoReplyPolicy = "cancel", texts: SmsTexts = SMS_TEXT_DEFAULTS, site = ""): string {
-  return renderSmsText(texts.reminder, { startsAt, noReply, site });
+export function reminderText(
+  startsAt: Date,
+  noReply: NoReplyPolicy = "cancel",
+  texts: SmsTexts = SMS_TEXT_DEFAULTS,
+  site = "",
+  phone = "",
+): string {
+  return renderSmsText(texts.reminder, { startsAt, noReply, site, phone });
 }
 export function confirmedText(startsAt: Date, texts: SmsTexts = SMS_TEXT_DEFAULTS): string {
   return renderSmsText(texts.confirmed, { startsAt });
@@ -184,7 +190,7 @@ export async function remindersTick(db: Db, send: SendSms, now = new Date()): Pr
     // of a patient without "brak przypomnienia",
     // with no reminder for this start time yet, or one whose send failed and may be retried.
     const { rows: due } = await db.query(
-      `SELECT a.id, a.starts_at, p.phone, s.name AS site_name
+      `SELECT a.id, a.starts_at, p.phone, s.name AS site_name, s.phone AS site_phone
          FROM appointments a
          JOIN patients p ON p.id = a.patient_id
          JOIN sites s ON s.id = a.site_id
@@ -214,7 +220,7 @@ export async function remindersTick(db: Db, send: SendSms, now = new Date()): Pr
       if (!claimed[0]) continue;
       const id = claimed[0].id;
       const outcome = phone
-        ? await sendLogged(db, send, phone, reminderText(visit.starts_at, settings.noReply, texts, visit.site_name), { kind: "reminder", appointmentId: visit.id, now })
+        ? await sendLogged(db, send, phone, reminderText(visit.starts_at, settings.noReply, texts, visit.site_name, visit.site_phone ?? ""), { kind: "reminder", appointmentId: visit.id, now })
         : { sent: false, reason: "nieprawidłowy numer telefonu pacjenta" };
       if (outcome.sent) {
         result.sent++;
@@ -394,7 +400,7 @@ export function registerReminders(
   app.get("/api/sms-reminders", { config: { access: "staff" }, preHandler: guards.desk }, async () => {
     const settings = await loadReminderSettings(db);
     const texts = await loadSmsTexts(db);
-    const { rows: firstSite } = await db.query<{ name: string }>("SELECT name FROM sites ORDER BY name LIMIT 1");
+    const { rows: firstSite } = await db.query<{ name: string; phone: string | null }>("SELECT name, phone FROM sites ORDER BY name LIMIT 1");
     // What reception acts on: upcoming visits with no answer, unclear answers, failed sends, and texts
     // from numbers with no pending reminder, from the last 14 days, until someone marks them done.
     const { rows: attention } = await db.query(
@@ -451,7 +457,7 @@ export function registerReminders(
         siteId: i.site_id ?? null,
         patientName: i.patient_name,
       })),
-      preview: reminderText(new Date(Date.now() + settings.hoursBefore * 3_600_000), settings.noReply, texts, firstSite[0]?.name ?? ""),
+      preview: reminderText(new Date(Date.now() + settings.hoursBefore * 3_600_000), settings.noReply, texts, firstSite[0]?.name ?? "", firstSite[0]?.phone ?? ""),
       texts: SMS_TEXT_KEYS.map((key) => ({ key, body: texts[key], default: SMS_TEXT_DEFAULTS[key], ...SMS_TEXT_INFO[key] })),
     };
   });

@@ -871,11 +871,11 @@ export function buildApp(db: Db, opts: AppOptions = {}): FastifyInstance {
     if (!opts.sendSms) return fail("wysyłka SMS nie jest skonfigurowana");
     if (!patientId) return fail("to nie jest wizyta pacjenta");
     const { rows } = await db.query(
-      "SELECT p.phone, s.name AS site_name FROM patients p, sites s WHERE p.id = $1 AND s.id = $2",
+      "SELECT p.phone, s.name AS site_name, s.phone AS site_phone FROM patients p, sites s WHERE p.id = $1 AND s.id = $2",
       [patientId, next.siteId],
     );
     if (!rows[0]?.phone) return fail("pacjent nie ma numeru telefonu");
-    const text = movedVisitText(new Date(next.startsAt), rows[0].site_name, (await loadSmsTexts(db)).moved);
+    const text = movedVisitText(new Date(next.startsAt), rows[0].site_name, (await loadSmsTexts(db)).moved, rows[0].site_phone ?? "");
     const result = await sendLogged(db, opts.sendSms, rows[0].phone, text, { kind: "moved", appointmentId, patientId, userId });
     if (!result.sent) return fail(result.reason ?? "nieznany błąd bramki");
     await audit(db, userId, "appointment.notify", "appointment", appointmentId, { channel: "sms", sent: true });

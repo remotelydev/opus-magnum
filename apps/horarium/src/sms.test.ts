@@ -5,8 +5,8 @@ import { createSmsAssembler, createTg200Listener, createTg200Sender, decodeConte
 
 test("the moved-visit text names the new day, time and clinic in clinic time", () => {
   assert.equal(
-    movedVisitText(new Date("2026-11-20T09:00:00Z"), "Turek"),
-    "DentaPlus+: Państwa wizyta została przeniesiona na 20.11.2026 godz. 10:00, Turek. W razie pytań prosimy o kontakt z rejestracją.",
+    movedVisitText(new Date("2026-11-20T09:00:00Z"), "Turek", undefined, "690649589"),
+    "DentaPlus+: Państwa wizyta została przeniesiona na 20.11.2026 godz. 10:00, Turek. W razie pytań zadzwoń: 690649589.",
   );
 });
 
