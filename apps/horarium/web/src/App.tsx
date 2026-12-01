@@ -455,6 +455,8 @@ function Workspace({ user, onLogout }: { user: User; onLogout: () => void }) {
             canSeeHistory={user.role === "admin"}
             canSetOrigin={seesHiddenReports(user)}
             userName={user.name}
+            userId={user.id}
+            isAdmin={user.role === "admin"}
             onOpenDay={openVisit}
           />
         ) : (

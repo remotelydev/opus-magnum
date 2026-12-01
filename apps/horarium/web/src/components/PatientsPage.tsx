@@ -29,6 +29,10 @@ interface Props {
   canSetOrigin?: boolean;
   /** The logged-in person, named on the printed card. */
   userName?: string;
+  /** The logged-in person's id: they add files to the card and may delete the ones they added. */
+  userId?: number;
+  /** Admins may delete any file added to a card. */
+  isAdmin?: boolean;
   /** Jump to the calendar on the day and site of a visit, with that visit open. */
   onOpenDay: (site: string, date: string, appointmentId: number) => void;
   /** Card to open straight away, e.g. from "Karta pacjenta" in the calendar's visit panel. */
@@ -49,6 +53,8 @@ export function PatientsPage({
   canSeeHistory,
   canSetOrigin = false,
   userName = "",
+  userId,
+  isAdmin = false,
   onOpenDay,
   initialPatientId = null,
 }: Props) {
@@ -114,6 +120,8 @@ export function PatientsPage({
             canSeeHistory={canSeeHistory}
             canSetOrigin={canSetOrigin}
             userName={userName}
+            userId={userId}
+            isAdmin={isAdmin}
             onOpenDay={onOpenDay}
             onChanged={() => setReloadKey((k) => k + 1)}
           />
@@ -233,6 +241,8 @@ function PatientCardView({
   canSeeHistory,
   canSetOrigin = false,
   userName = "",
+  userId,
+  isAdmin = false,
   onOpenDay,
   onChanged,
 }: Omit<Props, "onOpenDay" | "initialPatientId"> & {
@@ -350,9 +360,18 @@ function PatientCardView({
 
       <PatientDetails card={card} canSetOrigin={canSetOrigin} onOriginSaved={(origin) => setCard({ ...card, origin })} />
 
-      {(card.dentalEntries.length > 0 || card.attachments.length > 0) && (
+      {(card.dentalEntries.length > 0 || card.attachments.length > 0 || userId !== undefined) && (
         <section className="space-y-3">
-          <Attachments patientId={card.id} items={card.attachments} />
+          <Attachments
+            patientId={card.id}
+            items={card.attachments}
+            userId={userId}
+            isAdmin={isAdmin}
+            onChanged={() => {
+              setHistoryKey((k) => k + 1);
+              load();
+            }}
+          />
           <DentalHistory entries={card.dentalEntries} />
         </section>
       )}
