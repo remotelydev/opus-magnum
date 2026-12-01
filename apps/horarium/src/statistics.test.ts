@@ -97,10 +97,19 @@ describe("statistics, closing visits and the cash register", { skip: TEST_DATABA
     });
     const row = (await db.query("SELECT status, service_id FROM appointments WHERE id = $1", [id])).rows[0];
     assert.deepEqual(row, { status: "done", service_id: filling });
-    // The patient card lists what was done, for everyone; amounts stay admin-only.
-    const shown = (await call("GET", `/api/patients/${anna}`, "recepcja")).body.appointments.find((a: { id: number }) => a.id === id);
+    // The patient card lists what was done, for everyone; amounts only for admins and doctors.
+    const shownTo = async (login: string) =>
+      (await call("GET", `/api/patients/${anna}`, login)).body.appointments.find((a: { id: number }) => a.id === id);
+    const shown = await shownTo("recepcja");
     assert.deepEqual(shown.services, ["Wypełnienie", "Przegląd"]);
     assert.equal(shown.payments, undefined);
+    assert.equal((await shownTo("higienistka")).payments, undefined);
+    for (const login of ["admin", "dr.a"]) {
+      assert.deepEqual(
+        (await shownTo(login)).payments.map((p: { method: string; amount: number }) => [p.method, p.amount]),
+        [["cash", 400]],
+      );
+    }
 
     // Closing again replaces, never adds up.
     await close(id, "recepcja", [{ serviceId: filling, price: 280 }], "card");
