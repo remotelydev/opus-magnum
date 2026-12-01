@@ -8,6 +8,7 @@ import { formatMinutes, toClinicTime, todayInClinic } from "../lib/time.ts";
 import { BookingDialog } from "./BookingDialog.tsx";
 import { Attachments, DentalHistory } from "./CardExtras.tsx";
 import { PatientHistory } from "./PatientHistory.tsx";
+import { PatientNote } from "./PatientNote.tsx";
 import { VisitHistory } from "./VisitHistory.tsx";
 import { splitVisits } from "../lib/visits.ts";
 
@@ -289,13 +290,10 @@ function PatientCardView({
           {card.email && <p>E-mail: {card.email}</p>}
           {card.birthDate && <p>Data urodzenia: {formatDate(card.birthDate)}</p>}
           {card.medicalFlags.length > 0 && <p className="text-destructive">Uwaga: {card.medicalFlags.join(", ")}</p>}
-          {card.notes && <p className="text-muted-foreground">{card.notes}</p>}
-          {card.description && (
-            <p className="whitespace-pre-line">
-              <span className="font-medium">Opis: </span>
-              {card.description}
-            </p>
-          )}
+          {card.notes && <p className="whitespace-pre-line text-muted-foreground">{card.notes}</p>}
+          <div className="pt-1">
+            <PatientNote note={card.description} noReminders={card.noReminders} />
+          </div>
         </div>
         {canEdit && (
           <div className="flex gap-2">
@@ -491,6 +489,7 @@ function PatientForm({
     medicalFlags: patient?.medicalFlags.join(", ") ?? "",
     notes: patient?.notes ?? "",
     smsConsent: patient?.smsConsent ?? false,
+    noReminders: patient?.noReminders ?? false,
     description: patient?.description ?? "",
     gender: patient?.gender ?? "",
     pesel: patient?.pesel ?? "",
@@ -523,6 +522,7 @@ function PatientForm({
         .filter(Boolean),
       notes: form.notes.trim() || null,
       smsConsent: form.smsConsent,
+      noReminders: form.noReminders,
       description: form.description.trim() || null,
       gender: (form.gender || null) as Patient["gender"],
       pesel: form.pesel.replace(/\s/g, "") || null,
@@ -602,7 +602,11 @@ function PatientForm({
         {field("taxId", "NIP")}
       </div>
       <div className="space-y-1">
-        <Label htmlFor="pf-description">Opis</Label>
+        <Label htmlFor="pf-description">Notatka o pacjencie</Label>
+        <p className="text-xs text-muted-foreground">
+          Dowolny tekst, np. „nie umawiać do dr X”, „dojeżdża autobusem, nie wcześniej niż 9:00”. Widać ją na karcie,
+          przy wizycie w kalendarzu i przy umawianiu.
+        </p>
         <textarea
           id="pf-description"
           rows={3}
@@ -616,7 +620,7 @@ function PatientForm({
         <Input id="pf-flags" value={form.medicalFlags} onChange={(e) => set("medicalFlags")(e.target.value)} />
       </div>
       <div className="space-y-1">
-        <Label htmlFor="pf-notes">Notatka organizacyjna</Label>
+        <Label htmlFor="pf-notes">Inne uwagi (m.in. odpowiedzi z ankiety)</Label>
         <textarea
           id="pf-notes"
           rows={3}
@@ -625,6 +629,13 @@ function PatientForm({
           className="w-full rounded-md border border-input bg-surface px-3 py-2 text-sm"
         />
       </div>
+      <label className="flex items-center gap-2 text-sm">
+        <input type="checkbox" checked={form.noReminders} onChange={(e) => set("noReminders")(e.target.checked)} />
+        <span>
+          <span className="font-medium">Brak przypomnienia</span>
+          <span className="text-muted-foreground"> · nie wysyłać SMS-ów z przypomnieniem o wizycie</span>
+        </span>
+      </label>
       <label className="flex items-center gap-2 text-sm">
         <input type="checkbox" checked={form.smsConsent} onChange={(e) => set("smsConsent")(e.target.checked)} />
         Zgoda na przypomnienia SMS

@@ -120,6 +120,20 @@ describe("SMS reminders", { skip: TEST_DATABASE_URL ? false : "TEST_DATABASE_URL
     assert.equal(outbox.length, 1);
   });
 
+  test("brak przypomnienia: no reminder for that patient, others still get theirs", async () => {
+    const quiet = await visit(hours(20), "600100201");
+    await db.query("UPDATE patients SET no_reminders = true WHERE id = (SELECT patient_id FROM appointments WHERE id = $1)", [quiet]);
+    const other = await visit(hours(21));
+    assert.equal((await remindersTick(db, send, NOW)).sent, 1);
+    assert.deepEqual(outbox.map((m) => m.to), ["+48600100200"]);
+    assert.equal(await reminderOf(quiet), undefined);
+    assert.ok(await reminderOf(other));
+    // Nothing sent means nothing to answer: the visit is never cancelled for "brak odpowiedzi".
+    await settings({ noReply: "cancel" });
+    await remindersTick(db, send, hours(8));
+    assert.equal(await statusOf(quiet), "booked");
+  });
+
   test("test mode: only listed numbers get reminders, the rest wait untouched until the list is cleared", async () => {
     const mine = await visit(hours(20), "501655027");
     const other = await visit(hours(21), "600100200");

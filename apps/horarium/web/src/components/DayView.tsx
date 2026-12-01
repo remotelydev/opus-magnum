@@ -330,6 +330,16 @@ export function DayView({
                         {formatMinutes(startMin)}–{formatMinutes(endMin)}{" "}
                         {a.patientName ?? a.title ?? "Blokada"}
                       </span>
+                      {a.patientNote && (
+                        <span
+                          className="ml-1 font-semibold"
+                          title={`Notatka o pacjencie: ${a.patientNote}`}
+                          aria-label={`Notatka o pacjencie: ${a.patientNote}`}
+                          data-note
+                        >
+                          ✎
+                        </span>
+                      )}
                       {a.smsReminder && (
                         <span className="ml-1 font-semibold" title={SMS_REMINDER_LABEL[a.smsReminder]} aria-label={SMS_REMINDER_LABEL[a.smsReminder]} data-sms={a.smsReminder}>
                           {SMS_REMINDER_MARK[a.smsReminder]}

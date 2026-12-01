@@ -39,6 +39,8 @@ export interface MappedPatient {
   medical_flags: string[];
   description: string | null;
   sms_consent: boolean;
+  /** "Brak przypomnienia": Versum's "Wysyłaj przypomnienia SMS" unticked. */
+  no_reminders: boolean;
   email_consent: boolean;
   marketing_consent: boolean;
   gender: "female" | "male" | null;
@@ -128,6 +130,7 @@ export function mapVersumPatient(rec: VersumPatientRecord): MappedPatient {
     medical_flags: flags,
     description: longText(f.description),
     sms_consent: f.send_reminder_sms === true,
+    no_reminders: f.send_reminder_sms === false,
     email_consent: f.send_reminder_email === true,
     marketing_consent: rec.agreements?.[VERSUM_MARKETING_AGREEMENT] === true,
     gender: f.gender === "female" || f.gender === "male" ? f.gender : null,
@@ -188,7 +191,7 @@ export async function importVersumPatients(
     const { raw, phone } = versumPhone(rec.fields);
     if (raw && !phone) result.problems.push({ id, problem: "telefon nie do odczytania, zostaje tylko w import_data" });
 
-    const values = [...COLUMNS.map((c) => p[c]), JSON.stringify(rec), p.created_at, p.updated_at];
+    const values = [...COLUMNS.map((c) => p[c]), JSON.stringify(rec), p.created_at, p.updated_at, p.no_reminders];
     const ref = await db.query<{ entity_id: number }>(
       "SELECT entity_id FROM import_refs WHERE source = 'versum' AND entity = 'patient' AND source_id = $1",
       [id],
@@ -198,15 +201,17 @@ export async function importVersumPatients(
       patientId = ref.rows[0].entity_id;
       await db.query(
         `UPDATE patients SET ${COLUMNS.map((c, i) => `${c} = $${i + 1}`).join(", ")},
-                import_data = $${n + 1}, created_at = ${createdAt}, updated_at = ${updatedAt}
-          WHERE id = $${n + 4}`,
+                import_data = $${n + 1}, created_at = ${createdAt}, updated_at = ${updatedAt},
+                -- Only ever switched on: a "brak przypomnienia" set in Horarium survives a re-import.
+                no_reminders = no_reminders OR $${n + 4}
+          WHERE id = $${n + 5}`,
         [...values, patientId],
       );
       result.updated++;
     } else {
       const { rows } = await db.query<{ id: number }>(
-        `INSERT INTO patients (${COLUMNS.join(", ")}, import_data, created_at, updated_at)
-         VALUES (${COLUMNS.map((_, i) => `$${i + 1}`).join(", ")}, $${n + 1}, ${createdAt}, ${updatedAt})
+        `INSERT INTO patients (${COLUMNS.join(", ")}, import_data, created_at, updated_at, no_reminders)
+         VALUES (${COLUMNS.map((_, i) => `$${i + 1}`).join(", ")}, $${n + 1}, ${createdAt}, ${updatedAt}, $${n + 4})
          RETURNING id`,
         values,
       );

@@ -185,7 +185,9 @@ export interface Patient {
   medicalFlags: string[];
   notes: string | null;
   smsConsent: boolean;
-  /** "Opis" from Versum: a free note about the patient. */
+  /** "Brak przypomnienia": no SMS visit reminders for this patient. */
+  noReminders: boolean;
+  /** The note about the patient ("nie umawiać do…"), shown wherever a visit is booked; Versum's "Opis". */
   description: string | null;
   gender: "female" | "male" | null;
   pesel: string | null;
@@ -205,6 +207,7 @@ export const EMPTY_PATIENT_FIELDS = {
   medicalFlags: [],
   notes: null,
   smsConsent: false,
+  noReminders: false,
   description: null,
   gender: null,
   pesel: null,
@@ -324,6 +327,10 @@ export interface Appointment {
   tags: string[];
   /** Where the SMS reminder for this visit's current time stands; null when none was sent. */
   smsReminder?: SmsReminderStatus | null;
+  /** The patient's note ("nie umawiać do…"); null when none. */
+  patientNote?: string | null;
+  /** The patient has "brak przypomnienia": no SMS reminders. */
+  patientNoReminders?: boolean;
   /** Money taken for the visit; present for admins and doctors, in the patient card. */
   payments?: Payment[];
   /** Services entered when the visit was closed, by name; present in the patient card. */

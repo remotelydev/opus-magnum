@@ -96,6 +96,7 @@ function patientRow(r: Record<string, unknown>) {
     medicalFlags: r.medical_flags,
     notes: r.notes,
     smsConsent: r.sms_consent,
+    noReminders: r.no_reminders ?? false,
     description: r.description ?? null,
     gender: r.gender ?? null,
     pesel: r.pesel ?? null,
@@ -182,12 +183,16 @@ function appointmentRow(r: Record<string, unknown>) {
     treatmentNotes: r.treatment_notes ?? null,
     tags: (r.tags as string[] | undefined) ?? [],
     smsReminder: r.sms_reminder ?? null,
+    // The patient's note ("nie umawiać do…") and "brak przypomnienia", so the calendar can show them.
+    patientNote: r.patient_note ?? null,
+    patientNoReminders: r.patient_no_reminders ?? false,
   };
 }
 
 const APPOINTMENT_SELECT = `
   SELECT a.*, s.name AS service_name,
          CASE WHEN p.id IS NULL THEN NULL ELSE p.first_name || ' ' || p.last_name END AS patient_name,
+         p.description AS patient_note, p.no_reminders AS patient_no_reminders,
          (SELECT r.status FROM sms_reminders r WHERE r.appointment_id = a.id AND r.starts_at = a.starts_at) AS sms_reminder
     FROM appointments a
     LEFT JOIN services s ON s.id = a.service_id
@@ -554,6 +559,7 @@ export function buildApp(db: Db, opts: AppOptions = {}): FastifyInstance {
     medicalFlags: { type: "array", items: { type: "string" } },
     notes: { type: ["string", "null"] },
     smsConsent: { type: "boolean" },
+    noReminders: { type: "boolean" },
     description: { type: ["string", "null"] },
     gender: { type: ["string", "null"], enum: ["female", "male", null] },
     pesel: { type: ["string", "null"], pattern: "^[0-9]{11}$" },
@@ -576,6 +582,7 @@ export function buildApp(db: Db, opts: AppOptions = {}): FastifyInstance {
     medicalFlags: "medical_flags",
     notes: "notes",
     smsConsent: "sms_consent",
+    noReminders: "no_reminders",
     description: "description",
     gender: "gender",
     pesel: "pesel",
@@ -598,6 +605,7 @@ export function buildApp(db: Db, opts: AppOptions = {}): FastifyInstance {
     medicalFlags: string[];
     notes: string | null;
     smsConsent: boolean;
+    noReminders: boolean;
     description: string | null;
     gender: "female" | "male" | null;
     pesel: string | null;
