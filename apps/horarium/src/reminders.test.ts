@@ -135,6 +135,22 @@ describe("SMS reminders", { skip: TEST_DATABASE_URL ? false : "TEST_DATABASE_URL
     assert.equal(outbox.length, 1);
   });
 
+  test("notatka w grafiku: a note booked through the API gets no reminder", async () => {
+    const staffId = (await db.query<{ id: number }>("INSERT INTO staff (name) VALUES ('Dr Nota') RETURNING id")).rows[0].id;
+    const res = await call("POST", "/api/appointments", "recepcja", {
+      siteId: "turek",
+      staffId,
+      kind: "note",
+      notes: "Rezerwacja dla p. Nowak 600100200",
+      startsAt: hours(20).toISOString(),
+      endsAt: hours(20.5).toISOString(),
+    });
+    assert.equal(res.status, 201);
+    assert.equal((await remindersTick(db, send, NOW)).sent, 0);
+    assert.equal(outbox.length, 0);
+    assert.equal(await reminderOf(res.body.id), undefined);
+  });
+
   test("brak przypomnienia: no reminder for that patient, others still get theirs", async () => {
     const quiet = await visit(hours(20), "600100201");
     await db.query("UPDATE patients SET no_reminders = true WHERE id = (SELECT patient_id FROM appointments WHERE id = $1)", [quiet]);

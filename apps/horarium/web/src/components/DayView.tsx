@@ -20,6 +20,7 @@ import { FirstVisitMark } from "./FirstVisitMark.tsx";
 import { NowLabel, NowLine } from "./NowLine.tsx";
 import { BookingDialog } from "./BookingDialog.tsx";
 import { MoveDialog, OVERLAP_MOVE } from "./MoveDialog.tsx";
+import { appointmentLabel, isNote, NOTE_CLASSES } from "../lib/visits.ts";
 
 const PX_PER_MIN = calendar.pxPerMinute;
 /** Every column gets an equal share; the rows are at least 9rem (8rem on desktops) per doctor wide,
@@ -377,7 +378,7 @@ export function DayView({
                       }}
                       onClick={() => setSelected(a.id)}
                       className={`absolute z-10 overflow-hidden rounded-sm border-l-4 px-1.5 py-0.5 text-left text-[11px] leading-tight shadow-sm ${
-                        statusClasses(a.status)
+                        isNote(a) ? NOTE_CLASSES : statusClasses(a.status)
                       } ${selected === a.id ? "ring-2 ring-ring" : ""}`}
                       style={{
                         top: top * PX_PER_MIN,
@@ -387,14 +388,27 @@ export function DayView({
                         // Both clinics: the stripe on the left edge in the clinic's colour.
                         ...(all ? { borderLeftColor: siteColor(a.siteId) } : {}),
                       }}
-                      title={all ? siteName(sites, a.siteId) : undefined}
+                      title={isNote(a) ? `Notatka: ${appointmentLabel(a)}` : all ? siteName(sites, a.siteId) : undefined}
                       data-site={a.siteId}
                       data-appt={a.id}
+                      data-kind={a.kind ?? "visit"}
                     >
+                      {isNote(a) ? (
+                        // A note: its time, then the whole text, as many lines as the tile has room for.
+                        <>
+                          <span className="font-medium">
+                            <span aria-hidden="true">✎ </span>
+                            {formatMinutes(startMin)}–{formatMinutes(endMin)}
+                            <span className="sr-only"> Notatka</span>
+                          </span>{" "}
+                          <span className="whitespace-pre-line">{appointmentLabel(a)}</span>
+                        </>
+                      ) : (
                       <span className="font-medium">
                         {formatMinutes(startMin)}–{formatMinutes(endMin)}{" "}
-                        {a.patientName ?? a.title ?? "Blokada"}
+                        {appointmentLabel(a)}
                       </span>
+                      )}
                       {a.status === "arrived" && <ArrivedMark />}
                       {a.firstVisit && a.status !== "cancelled" && a.status !== "no_show" && <FirstVisitMark />}
                       {a.patientNote && (
@@ -412,7 +426,7 @@ export function DayView({
                           {SMS_REMINDER_MARK[a.smsReminder]}
                         </span>
                       )}
-                      {height >= 30 && (
+                      {height >= 30 && !isNote(a) && (
                         <span className="block truncate opacity-80">
                           {a.serviceName ?? (a.patientName ? a.title ?? "Usługa spoza cennika" : "")}
                           {a.source === "bot" ? " · bot" : ""}
@@ -438,7 +452,7 @@ export function DayView({
           onReschedule={onReschedule}
           onBookAlongside={
             canEdit
-              ? (v) => setBooking({ staffId: v.staffId, startMin: toClinicTime(v.startsAt).minutes, siteId: v.siteId, double: true })
+              ? (v) => setBooking({ staffId: v.staffId, startMin: toClinicTime(v.startsAt).minutes, siteId: v.siteId, double: !isNote(v) })
               : undefined
           }
           canEdit={canEdit}

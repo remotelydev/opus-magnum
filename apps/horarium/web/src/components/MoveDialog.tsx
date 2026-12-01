@@ -1,4 +1,5 @@
 import { Button } from "@opus-magnum/dentaplus-ui/components/button";
+import { appointmentLabel, isNote } from "../lib/visits.ts";
 import { Modal } from "@opus-magnum/dentaplus-ui/components/modal";
 import { useState } from "react";
 import type { Appointment } from "../lib/api.ts";
@@ -42,10 +43,10 @@ export function MoveDialog({ appointment: a, from, to, length: newLength, busy, 
     `${otherDay ? `${dayLabel(p.date ?? day)} · ` : ""}${formatMinutes(p.startMin)}–${formatMinutes(p.startMin + minutes)} · ${p.staffName} · ${p.siteName}`;
 
   return (
-    <Modal title={otherDay ? "Zmienić termin wizyty?" : "Przenieść wizytę?"} onClose={onCancel}>
+    <Modal title={isNote(a) ? "Przenieść notatkę?" : otherDay ? "Zmienić termin wizyty?" : "Przenieść wizytę?"} onClose={onCancel}>
       <div className="space-y-4 text-sm">
         <p className="font-medium">
-          {a.patientName ?? a.title ?? "Blokada"}
+          {appointmentLabel(a)}
           {!otherDay && <span className="font-normal text-muted-foreground"> · {dayLabel(day)}</span>}
         </p>
         <dl className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-1">
