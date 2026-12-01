@@ -5,6 +5,9 @@ import type { Appointment } from "../lib/api.ts";
 import { formatMinutes, toClinicTime } from "../lib/time.ts";
 import { dayLabel } from "../lib/week.ts";
 
+/** Shown when the new place is taken, above "Przenieś jako podwójną wizytę". */
+export const OVERLAP_MOVE = "Ten lekarz ma już wizytę w tym czasie. Możesz ją tam przenieść jako podwójną wizytę (obok tamtej).";
+
 export interface MovePlace {
   /** The day, when the move can go to another one (the week view); the visit's own day otherwise. */
   date?: string;
@@ -21,12 +24,14 @@ interface Props {
   length?: number;
   busy: boolean;
   error: string | null;
-  onConfirm: (notifyPatient: boolean) => void;
+  /** The new place is taken by another visit of the same person: offer to move it there as a double visit. */
+  conflict?: boolean;
+  onConfirm: (notifyPatient: boolean, allowOverlap?: boolean) => void;
   onCancel: () => void;
 }
 
 /** Asked after a visit is dropped somewhere new, so a slip of the mouse does not move a patient. */
-export function MoveDialog({ appointment: a, from, to, length: newLength, busy, error, onConfirm, onCancel }: Props) {
+export function MoveDialog({ appointment: a, from, to, length: newLength, busy, error, conflict = false, onConfirm, onCancel }: Props) {
   // Off by default: reception ticks it when the patient should hear about the change.
   const [notify, setNotify] = useState(false);
   const length = (new Date(a.endsAt).getTime() - new Date(a.startsAt).getTime()) / 60_000;
@@ -60,10 +65,16 @@ export function MoveDialog({ appointment: a, from, to, length: newLength, busy, 
             {error}
           </p>
         )}
-        <div className="flex gap-2">
-          <Button disabled={busy} onClick={() => onConfirm(notify)} autoFocus>
-            {otherDay ? "Zmień termin" : "Przenieś"}
-          </Button>
+        <div className="flex flex-wrap gap-2">
+          {conflict ? (
+            <Button disabled={busy} onClick={() => onConfirm(notify, true)} autoFocus>
+              {otherDay ? "Zmień jako podwójną wizytę" : "Przenieś jako podwójną wizytę"}
+            </Button>
+          ) : (
+            <Button disabled={busy} onClick={() => onConfirm(notify)} autoFocus>
+              {otherDay ? "Zmień termin" : "Przenieś"}
+            </Button>
+          )}
           <Button variant="outline" disabled={busy} onClick={onCancel}>
             Anuluj
           </Button>

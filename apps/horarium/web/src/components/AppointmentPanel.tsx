@@ -4,6 +4,7 @@ import { StatusBadge } from "@opus-magnum/dentaplus-ui/components/status";
 import { useEffect, useState } from "react";
 import {
   api,
+  isOverlap,
   SMS_REMINDER_LABEL,
   STATUS_LABEL,
   type Appointment,
@@ -16,7 +17,7 @@ import {
 import { AppointmentHistory, createdLine } from "./AppointmentHistory.tsx";
 import { siteName } from "../lib/sites.ts";
 import { CheckoutDialog } from "./CheckoutDialog.tsx";
-import { MoveDialog } from "./MoveDialog.tsx";
+import { MoveDialog, OVERLAP_MOVE } from "./MoveDialog.tsx";
 import { PatientNote } from "./PatientNote.tsx";
 import { PatientHistory } from "./PatientHistory.tsx";
 import { VisitHistory } from "./VisitHistory.tsx";
@@ -43,6 +44,8 @@ interface Props {
   onOpenVisit?: (siteId: string, date: string, appointmentId: number) => void;
   /** "Zmień termin": the doctor's week opens and the next slot tapped there becomes the new term. */
   onReschedule?: (appointment: Appointment) => void;
+  /** "Druga wizyta w tym czasie": book a double visit with the same person at the same time. */
+  onBookAlongside?: (appointment: Appointment) => void;
 }
 
 /** 1 zmiana, 2–4 zmiany, 5 zmian, 22 zmiany. */
@@ -63,6 +66,7 @@ export function AppointmentPanel({
   onOpenPatient,
   onOpenVisit,
   onReschedule,
+  onBookAlongside,
 }: Props) {
   const start = toClinicTime(a.startsAt);
   const end = toClinicTime(a.endsAt);
@@ -71,6 +75,8 @@ export function AppointmentPanel({
   const [length, setLength] = useState(end.minutes - start.minutes);
   const [notes, setNotes] = useState(a.notes ?? "");
   const [error, setError] = useState<string | null>(null);
+  // The last change failed because the doctor has another visit then (offer it as a double visit).
+  const [conflict, setConflict] = useState(false);
   const [busy, setBusy] = useState(false);
   const [historyOpen, setHistoryOpen] = useState(false);
   const [checkout, setCheckout] = useState(false);
@@ -106,6 +112,7 @@ export function AppointmentPanel({
   const run = async (body: Parameters<typeof api.updateAppointment>[1], done: string): Promise<boolean> => {
     setBusy(true);
     setError(null);
+    setConflict(false);
     try {
       const res = await api.updateAppointment(a.id, body);
       const parts = [done];
@@ -114,7 +121,8 @@ export function AppointmentPanel({
       onChanged(parts.join(" "));
       return true;
     } catch (err) {
-      setError((err as Error).message);
+      setConflict(isOverlap(err));
+      setError(isOverlap(err) ? OVERLAP_MOVE : (err as Error).message);
       return false;
     } finally {
       setBusy(false);
@@ -138,16 +146,19 @@ export function AppointmentPanel({
     const minutes = parseHhmm(time);
     if (minutes === null || length < 5) return setError("Godzina w formacie GG:MM i czas co najmniej 5 min.");
     const startsAt = fromClinicTime(start.date, minutes);
+    setError(null);
+    setConflict(false);
     setPendingTime({ startsAt, endsAt: new Date(startsAt.getTime() + length * 60_000), minutes });
   };
 
-  const confirmTime = async (notifyPatient: boolean) => {
+  const confirmTime = async (notifyPatient: boolean, allowOverlap = false) => {
     if (!pendingTime) return;
     const ok = await run(
       {
         startsAt: pendingTime.startsAt.toISOString(),
         endsAt: pendingTime.endsAt.toISOString(),
         ...(notifyPatient ? { notifyPatient: true } : {}),
+        ...(allowOverlap ? { allowOverlap: true } : {}),
       },
       "Zmieniono godzinę.",
     );
@@ -174,6 +185,14 @@ export function AppointmentPanel({
             {a.source === "bot" ? " · umówione przez bota" : ""}
             {a.smsReminder ? ` · ${SMS_REMINDER_LABEL[a.smsReminder]}` : ""}
           </p>
+          {a.firstVisit && (
+            <p className="mt-1">
+              <span className="rounded-sm bg-warning px-1 text-[10px] font-semibold uppercase leading-4 tracking-wide text-white">nowy</span>{" "}
+              <span className="font-medium">Pacjent pierwszorazowy</span>
+              <span className="text-muted-foreground"> · pierwsza wizyta w klinice</span>
+            </p>
+          )}
+          {a.overlapAllowed && <p className="text-muted-foreground">Podwójna wizyta: obok innej wizyty w tym samym czasie.</p>}
           {visitHistory && createdLine(visitHistory) && (
             <p className="text-xs text-muted-foreground">{createdLine(visitHistory)}</p>
           )}
@@ -237,6 +256,17 @@ export function AppointmentPanel({
               </Button>
             )}
           </section>
+
+          {onBookAlongside && a.status !== "cancelled" && a.status !== "no_show" && (
+            <section>
+              <Button size="sm" variant="outline" disabled={busy} onClick={() => onBookAlongside(a)} data-testid="book-alongside">
+                + Druga wizyta w tym czasie
+              </Button>
+              <p className="mt-1 text-xs text-muted-foreground">
+                Podwójna wizyta u {doctor || "tego lekarza"}, obok tej (np. drugi fotel, asystentka).
+              </p>
+            </section>
+          )}
 
           {onReschedule && a.status !== "done" && a.status !== "cancelled" && (
             <section>
@@ -389,6 +419,7 @@ export function AppointmentPanel({
           length={length}
           busy={busy}
           error={error}
+          conflict={conflict}
           onConfirm={confirmTime}
           onCancel={() => setPendingTime(null)}
         />

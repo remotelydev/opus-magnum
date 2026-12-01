@@ -58,6 +58,16 @@ export function slotAt(offsetPx: number, pxPerMinute: number): number {
   return Math.min(Math.max(Math.floor(raw / SLOT_MIN) * SLOT_MIN, DAY_START_MIN), DAY_END_MIN - SLOT_MIN);
 }
 
+/**
+ * Where the "now" line goes on a calendar day: minutes from DAY_START_MIN, or null when `date` is not the
+ * clinic's today or the time is outside the calendar's hours.
+ */
+export function nowLineAt(date: string, now = new Date()): number | null {
+  const t = toClinicTime(now);
+  if (t.date !== date || t.minutes < DAY_START_MIN || t.minutes > DAY_END_MIN) return null;
+  return t.minutes - DAY_START_MIN;
+}
+
 export function formatMinutes(minutes: number): string {
   const h = Math.floor(minutes / 60);
   const m = minutes % 60;

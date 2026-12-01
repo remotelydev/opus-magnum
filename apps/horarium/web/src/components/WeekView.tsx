@@ -2,7 +2,7 @@ import { Button } from "@opus-magnum/dentaplus-ui/components/button";
 import { statusClasses } from "@opus-magnum/dentaplus-ui/components/status";
 import { calendar } from "@opus-magnum/dentaplus-ui/tokens";
 import { useEffect, useMemo, useRef, useState, type CSSProperties, type DragEvent } from "react";
-import { api, SMS_REMINDER_LABEL, SMS_REMINDER_MARK, type Appointment, type ScheduleBlock, type Service, type Site, type Staff } from "../lib/api.ts";
+import { api, isOverlap, SMS_REMINDER_LABEL, SMS_REMINDER_MARK, type Appointment, type ScheduleBlock, type Service, type Site, type Staff } from "../lib/api.ts";
 import { siteColor, siteName } from "../lib/sites.ts";
 import {
   DAY_END_MIN,
@@ -18,8 +18,10 @@ import {
 import { dayLabel, dayPlan, siteAt, weekDays } from "../lib/week.ts";
 import { AppointmentPanel } from "./AppointmentPanel.tsx";
 import { ArrivedMark } from "./ArrivedMark.tsx";
+import { FirstVisitMark } from "./FirstVisitMark.tsx";
+import { NowLabel, NowLine } from "./NowLine.tsx";
 import { BookingDialog } from "./BookingDialog.tsx";
-import { MoveDialog } from "./MoveDialog.tsx";
+import { MoveDialog, OVERLAP_MOVE } from "./MoveDialog.tsx";
 
 const PX_PER_MIN = calendar.pxPerMinute;
 /** Six days fit an iPad held upright (6rem a day); phones scroll sideways, about three days a screen. */
@@ -89,10 +91,11 @@ export function WeekView({
 }: Props) {
   const [selected, setSelected] = useState<number | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
-  const [booking, setBooking] = useState<{ date: string; startMin: number; siteId: string | null } | null>(null);
+  const [booking, setBooking] = useState<{ date: string; startMin: number; siteId: string | null; double?: boolean } | null>(null);
   const [move, setMove] = useState<Move | null>(null);
   const [moveBusy, setMoveBusy] = useState(false);
   const [moveError, setMoveError] = useState<string | null>(null);
+  const [moveConflict, setMoveConflict] = useState(false);
   const [hover, setHover] = useState<Hover | null>(null);
   const dragOffsetMin = useRef(0);
   const scroller = useRef<HTMLDivElement>(null);
@@ -141,6 +144,7 @@ export function WeekView({
       siteId === appt.siteId;
     if (same) return;
     setMoveError(null);
+    setMoveConflict(false);
     setMove({ appt, date, startMin, siteId });
   };
 
@@ -154,16 +158,18 @@ export function WeekView({
     propose(appt, date, Math.max(DAY_START_MIN, Math.round(raw / SLOT_MIN) * SLOT_MIN));
   };
 
-  const confirmMove = async (notifyPatient: boolean) => {
+  const confirmMove = async (notifyPatient: boolean, allowOverlap = false) => {
     if (!move) return;
     setMoveBusy(true);
     setMoveError(null);
+    setMoveConflict(false);
     try {
       const res = await api.updateAppointment(move.appt.id, {
         startsAt: fromClinicTime(move.date, move.startMin).toISOString(),
         ...(move.appt.staffId !== person.id ? { staffId: person.id } : {}),
         ...(move.siteId !== move.appt.siteId ? { siteId: move.siteId } : {}),
         ...(notifyPatient ? { notifyPatient: true } : {}),
+        ...(allowOverlap ? { allowOverlap: true } : {}),
       });
       const parts = [`Nowy termin: ${dayLabel(move.date)}, ${formatMinutes(move.startMin)}, ${siteName(sites, move.siteId)}.`];
       if (res.sms) parts.push(res.sms);
@@ -175,7 +181,8 @@ export function WeekView({
       if (moving?.id === move.appt.id) onMoved();
       reload();
     } catch (err) {
-      setMoveError((err as Error).message);
+      setMoveConflict(isOverlap(err));
+      setMoveError(isOverlap(err) ? OVERLAP_MOVE : (err as Error).message);
     } finally {
       setMoveBusy(false);
     }
@@ -253,6 +260,7 @@ export function WeekView({
                   {formatMinutes(h)}
                 </div>
               ))}
+              {days.includes(today) && <NowLabel date={today} pxPerMinute={PX_PER_MIN} />}
             </div>
             {days.map((d) => {
               const placed = layoutColumn(
@@ -318,6 +326,8 @@ export function WeekView({
                       style={{ top: (h - DAY_START_MIN) * PX_PER_MIN }}
                     />
                   ))}
+                  {/* "Now" across the whole week while it holds today: solid on today, faint on the other days. */}
+                  {days.includes(today) && <NowLine date={today} pxPerMinute={PX_PER_MIN} faint={d !== today} />}
                   {hover?.date === d && (
                     <div
                       className={`pointer-events-none absolute inset-x-0 z-[5] rounded-sm px-1 text-[11px] font-medium leading-4 text-foreground ring-1 ring-inset ${
@@ -361,6 +371,7 @@ export function WeekView({
                       <span className="font-medium">{formatMinutes(startMin)}</span>{" "}
                       <span>{a.patientName ?? a.title ?? "Blokada"}</span>
                       {a.status === "arrived" && <ArrivedMark />}
+                      {a.firstVisit && a.status !== "cancelled" && a.status !== "no_show" && <FirstVisitMark />}
                       {a.smsReminder && (
                         <span className="ml-1 font-semibold" title={SMS_REMINDER_LABEL[a.smsReminder]} aria-label={SMS_REMINDER_LABEL[a.smsReminder]}>
                           {SMS_REMINDER_MARK[a.smsReminder]}
@@ -391,6 +402,11 @@ export function WeekView({
             setSelected(null);
             onReschedule(a);
           }}
+          onBookAlongside={
+            canEdit
+              ? (v) => setBooking({ date: toClinicTime(v.startsAt).date, startMin: toClinicTime(v.startsAt).minutes, siteId: v.siteId, double: true })
+              : undefined
+          }
           canEdit={canEdit}
           canSeeHistory={canSeeHistory}
           canDescribe={canDescribe}
@@ -410,6 +426,7 @@ export function WeekView({
           staff={staff.some((s) => s.id === person.id) ? staff : [...staff, person]}
           services={services}
           initial={{ staffId: person.id, startMin: booking.startMin }}
+          double={booking.double}
           onClose={() => setBooking(null)}
           onBooked={(message) => {
             setBooking(null);
@@ -430,6 +447,7 @@ export function WeekView({
           to={{ date: move.date, startMin: move.startMin, staffName: person.name, siteName: siteName(sites, move.siteId) }}
           busy={moveBusy}
           error={moveError}
+          conflict={moveConflict}
           onConfirm={confirmMove}
           onCancel={() => setMove(null)}
         />

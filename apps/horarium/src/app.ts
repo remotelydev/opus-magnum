@@ -45,6 +45,8 @@ const PG_EXCLUSION_VIOLATION = "23P01";
 const PG_UNIQUE_VIOLATION = "23505";
 const PG_FK_VIOLATION = "23503";
 const MAX_RANGE_DAYS = 42;
+/** Statuses that hold a slot in the calendar (the no-overlap rule's exceptions are the others). */
+const LIVE_STATUSES = new Set(["booked", "confirmed", "arrived", "done"]);
 /** `site=all` in the calendar's reads: both clinics at once ("Wszystkie" in the site switcher). */
 const ALL_SITES = "all";
 
@@ -186,6 +188,10 @@ function appointmentRow(r: Record<string, unknown>) {
     // The patient's note ("nie umawiać do…") and "brak przypomnienia", so the calendar can show them.
     patientNote: r.patient_note ?? null,
     patientNoReminders: r.patient_no_reminders ?? false,
+    // "Pacjent pierwszorazowy": no visit of theirs before this one actually took place (see APPOINTMENT_SELECT).
+    firstVisit: r.first_visit ?? false,
+    // A double booking: booked on purpose next to another visit of the same person (or imported so from Versum).
+    overlapAllowed: r.overlap_allowed ?? false,
   };
 }
 
@@ -193,7 +199,13 @@ const APPOINTMENT_SELECT = `
   SELECT a.*, s.name AS service_name,
          CASE WHEN p.id IS NULL THEN NULL ELSE p.first_name || ' ' || p.last_name END AS patient_name,
          p.description AS patient_note, p.no_reminders AS patient_no_reminders,
-         (SELECT r.status FROM sms_reminders r WHERE r.appointment_id = a.id AND r.starts_at = a.starts_at) AS sms_reminder
+         (SELECT r.status FROM sms_reminders r WHERE r.appointment_id = a.id AND r.starts_at = a.starts_at) AS sms_reminder,
+         -- First-time patient: no earlier visit that took place (closed, or "Obecny"), the Versum history included,
+         -- since imported visits are ordinary rows here. Same "done" rule as "nowi" in the statistics.
+         (a.patient_id IS NOT NULL AND NOT EXISTS (
+            SELECT 1 FROM appointments e
+             WHERE e.patient_id = a.patient_id AND e.id <> a.id AND e.starts_at < a.starts_at
+               AND e.status IN ('done', 'arrived'))) AS first_visit
     FROM appointments a
     LEFT JOIN services s ON s.id = a.service_id
     LEFT JOIN patients p ON p.id = a.patient_id`;
@@ -265,7 +277,8 @@ export function buildApp(db: Db, opts: AppOptions = {}): FastifyInstance {
   app.setErrorHandler((error, _req, reply) => {
     const code = pgCode(error);
     if (code === PG_EXCLUSION_VIOLATION) {
-      return reply.code(409).send({ error: "Ten lekarz ma już wizytę w tym czasie." });
+      // `code` lets the calendar offer "Zapisz jako podwójną wizytę" instead of a dead end.
+      return reply.code(409).send({ error: "Ten lekarz ma już wizytę w tym czasie.", code: "overlap" });
     }
     if (code === PG_UNIQUE_VIOLATION) return reply.code(409).send({ error: "Taki wpis już istnieje." });
     if (code === PG_FK_VIOLATION) return reply.code(400).send({ error: "Nieznany pacjent, lekarz, usługa lub placówka." });
@@ -882,6 +895,20 @@ export function buildApp(db: Db, opts: AppOptions = {}): FastifyInstance {
     return `Wysłano SMS do pacjenta (${rows[0].phone}).`;
   }
 
+  /**
+   * Refuses a visit that would sit on another live visit of the same person. The database rule does the same,
+   * but skips double bookings (overlap_allowed), so without this a third visit could slip in beside a pair.
+   */
+  async function assertFree(staffId: number, startsAt: string, endsAt: string, exceptId: number | null = null) {
+    const { rowCount } = await db.query(
+      `SELECT 1 FROM appointments
+        WHERE staff_id = $1 AND starts_at < $3 AND ends_at > $2 AND ($4::int IS NULL OR id <> $4)
+          AND status NOT IN ('cancelled', 'no_show', 'deleted') LIMIT 1`,
+      [staffId, startsAt, endsAt, exceptId],
+    );
+    if (rowCount) throw Object.assign(new Error("overlap"), { code: PG_EXCLUSION_VIOLATION });
+  }
+
   async function serviceDuration(serviceId: number | null | undefined): Promise<number | null> {
     if (!serviceId) return null;
     const { rows } = await db.query("SELECT duration_minutes FROM services WHERE id = $1", [serviceId]);
@@ -899,6 +926,8 @@ export function buildApp(db: Db, opts: AppOptions = {}): FastifyInstance {
     endsAt?: string;
     notes?: string | null;
     source?: "desk" | "bot";
+    /** "Podwójna wizyta": reception books it next to another visit of the same person, on purpose. */
+    allowOverlap?: boolean;
   };
 
   app.post<{ Body: AppointmentBody }>(
@@ -919,6 +948,7 @@ export function buildApp(db: Db, opts: AppOptions = {}): FastifyInstance {
             endsAt: isoDateTime,
             notes: { type: ["string", "null"] },
             source: { enum: ["desk", "bot"] },
+            allowOverlap: { type: "boolean" },
           },
         },
       },
@@ -933,9 +963,10 @@ export function buildApp(db: Db, opts: AppOptions = {}): FastifyInstance {
       }
       if (new Date(endsAt) <= new Date(b.startsAt)) return reply.code(400).send({ error: "Koniec przed początkiem." });
       const warnings = await scheduleWarnings(b.staffId, b.siteId, b.startsAt, endsAt);
+      if (!b.allowOverlap) await assertFree(b.staffId, b.startsAt, endsAt);
       const { rows } = await db.query<{ id: number }>(
-        `INSERT INTO appointments (site_id, staff_id, patient_id, service_id, title, starts_at, ends_at, notes, source, created_by)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10) RETURNING id`,
+        `INSERT INTO appointments (site_id, staff_id, patient_id, service_id, title, starts_at, ends_at, notes, source, created_by, overlap_allowed)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11) RETURNING id`,
         [
           b.siteId,
           b.staffId,
@@ -947,6 +978,7 @@ export function buildApp(db: Db, opts: AppOptions = {}): FastifyInstance {
           b.notes ?? null,
           b.source ?? "desk",
           req.user!.id,
+          b.allowOverlap === true,
         ],
       );
       await audit(db, req.user!.id, "appointment.create", "appointment", rows[0].id, {
@@ -955,6 +987,7 @@ export function buildApp(db: Db, opts: AppOptions = {}): FastifyInstance {
         startsAt: b.startsAt,
         endsAt,
         source: b.source ?? "desk",
+        ...(b.allowOverlap ? { allowOverlap: true } : {}),
       });
       return reply.code(201).send({ id: rows[0].id, endsAt, warnings });
     },
@@ -962,7 +995,7 @@ export function buildApp(db: Db, opts: AppOptions = {}): FastifyInstance {
 
   app.patch<{
     Params: { id: number };
-    Body: Partial<{ staffId: number; siteId: string; startsAt: string; endsAt: string; status: string; notes: string | null; serviceId: number | null; title: string | null; notifyPatient: boolean }>;
+    Body: Partial<{ staffId: number; siteId: string; startsAt: string; endsAt: string; status: string; notes: string | null; serviceId: number | null; title: string | null; notifyPatient: boolean; allowOverlap: boolean }>;
   }>(
     "/api/appointments/:id",
     { config: { access: "staff", audited: true },
@@ -982,6 +1015,7 @@ export function buildApp(db: Db, opts: AppOptions = {}): FastifyInstance {
             serviceId: { type: ["integer", "null"] },
             title: { type: ["string", "null"] },
             notifyPatient: { type: "boolean" },
+            allowOverlap: { type: "boolean" },
           },
         },
       },
@@ -989,8 +1023,8 @@ export function buildApp(db: Db, opts: AppOptions = {}): FastifyInstance {
     async (req, reply) => {
       const current = (await db.query("SELECT * FROM appointments WHERE id = $1", [req.params.id])).rows[0];
       if (!current) return reply.code(404).send({ error: "Nie ma takiej wizyty." });
-      const { notifyPatient, ...b } = req.body;
-      if (notifyPatient !== undefined && !Object.keys(b).length) noFields();
+      const { notifyPatient, allowOverlap, ...b } = req.body;
+      if ((notifyPatient !== undefined || allowOverlap !== undefined) && !Object.keys(b).length) noFields();
       const next = {
         staffId: b.staffId ?? current.staff_id,
         siteId: b.siteId ?? current.site_id,
@@ -1009,10 +1043,18 @@ export function buildApp(db: Db, opts: AppOptions = {}): FastifyInstance {
       if (new Date(next.endsAt) <= new Date(next.startsAt)) return reply.code(400).send({ error: "Koniec przed początkiem." });
       const moved = b.startsAt || b.endsAt || b.staffId || b.siteId;
       const warnings = moved ? await scheduleWarnings(next.staffId, next.siteId, next.startsAt, next.endsAt) : [];
+      // A new place (or a cancelled visit brought back) is checked again; moved on purpose onto another visit
+      // ("Przenieś jako podwójną") it becomes a double booking. Left where it is, it keeps what it was.
+      const revived = !LIVE_STATUSES.has(current.status) && LIVE_STATUSES.has(next.status);
+      let overlapAllowed: boolean = current.overlap_allowed;
+      if (moved || revived) {
+        overlapAllowed = allowOverlap === true;
+        if (!overlapAllowed && LIVE_STATUSES.has(next.status)) await assertFree(next.staffId, next.startsAt, next.endsAt, current.id);
+      }
       await db.query(
         `UPDATE appointments SET staff_id = $2, site_id = $3, starts_at = $4, ends_at = $5, status = $6, notes = $7,
-                service_id = $8, title = $9, updated_at = now() WHERE id = $1`,
-        [req.params.id, next.staffId, next.siteId, next.startsAt, next.endsAt, next.status, next.notes, next.serviceId, next.title],
+                service_id = $8, title = $9, overlap_allowed = $10, updated_at = now() WHERE id = $1`,
+        [req.params.id, next.staffId, next.siteId, next.startsAt, next.endsAt, next.status, next.notes, next.serviceId, next.title, overlapAllowed],
       );
       // Old and new value of what really changed, for the visit's history. Notes are only named, never copied.
       const was: typeof next = {
@@ -1038,6 +1080,7 @@ export function buildApp(db: Db, opts: AppOptions = {}): FastifyInstance {
         before: Object.fromEntries(kept.map((k) => [k, was[k]])),
         after: Object.fromEntries(kept.map((k) => [k, k === "startsAt" || k === "endsAt" ? new Date(next[k]).toISOString() : next[k]])),
         ...(changed.includes("notes") ? { notesChanged: true } : {}),
+        ...(allowOverlap && !current.overlap_allowed ? { allowOverlap: true } : {}),
       });
       const sms = notifyPatient ? await notifyMoved(req.user!.id, req.params.id, current.patient_id, next) : undefined;
       return { ok: true, endsAt: next.endsAt, warnings, ...(sms ? { sms } : {}) };

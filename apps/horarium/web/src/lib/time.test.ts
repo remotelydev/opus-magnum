@@ -6,6 +6,7 @@ import {
   addDays,
   fromClinicTime,
   layoutColumn,
+  nowLineAt,
   parseHhmm,
   slotAt,
   toClinicTime,
@@ -54,4 +55,14 @@ test("slotAt: the hover label and the click pick the same slot start", () => {
   assert.equal(slotAt(15 * px, px), DAY_START_MIN + 15);
   assert.equal(slotAt(-10, px), DAY_START_MIN);
   assert.equal(slotAt(1e6, px), DAY_END_MIN - 15);
+});
+
+test("nowLineAt: only on the clinic's today and within the calendar's hours", () => {
+  // 11:42 in Warsaw (UTC+1 in December).
+  const now = new Date("2026-12-01T10:42:00Z");
+  assert.equal(nowLineAt("2026-12-01", now), 11 * 60 + 42 - DAY_START_MIN);
+  assert.equal(nowLineAt("2026-12-02", now), null);
+  // Just after midnight in Warsaw is already the next day there, and before the calendar opens.
+  assert.equal(nowLineAt("2026-12-02", new Date("2026-12-01T23:30:00Z")), null);
+  assert.equal(nowLineAt("2026-12-01", new Date("2026-12-01T22:30:00Z")), null);
 });
