@@ -12,6 +12,7 @@ import { PatientNote } from "./PatientNote.tsx";
 import { PatientPrint } from "./PatientPrint.tsx";
 import { VisitHistory } from "./VisitHistory.tsx";
 import { splitVisits } from "../lib/visits.ts";
+import { SmsLog } from "./SmsLog.tsx";
 import { formatAddress } from "../lib/patient-print.ts";
 
 type PatientCard = Patient & PatientCardDetails & { appointments: Appointment[] };
@@ -244,6 +245,7 @@ function PatientCardView({
   const [error, setError] = useState<string | null>(null);
   const [historyKey, setHistoryKey] = useState(0);
   const [historyOpen, setHistoryOpen] = useState(false);
+  const [smsOpen, setSmsOpen] = useState(false);
   const [booking, setBooking] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
   const [printing, setPrinting] = useState(false);
@@ -364,6 +366,13 @@ function PatientCardView({
         <h2 className="text-sm font-medium">Wcześniejsze wizyty ({past.length})</h2>
         {past.length ? visitList(past) : <p className="text-sm text-muted-foreground">Brak.</p>}
       </section>
+
+      {canEdit && (
+        <details className="border-t border-border pt-3" onToggle={(e) => setSmsOpen(e.currentTarget.open)}>
+          <summary className="cursor-pointer text-sm font-medium">Łączność (SMS-y)</summary>
+          <div className="mt-2">{smsOpen && <SmsLog patientId={card.id} />}</div>
+        </details>
+      )}
 
       {canSeeHistory && (
         <details className="border-t border-border pt-3" onToggle={(e) => setHistoryOpen(e.currentTarget.open)}>

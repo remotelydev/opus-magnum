@@ -2,6 +2,7 @@
 // TCP API (port 5038, enabled in the gateway's web panel under the API settings). One connection per
 // message: log in, send, wait for the gateway's delivery report, log off.
 import net from "node:net";
+import { renderSmsText, SMS_TEXT_DEFAULTS } from "./sms-texts.js";
 
 export interface SmsResult {
   sent: boolean;
@@ -44,18 +45,12 @@ export function tg200FromEnv(env: NodeJS.ProcessEnv = process.env): Tg200Config 
   };
 }
 
-/** The message as the gateway's "gsm send sms" command takes it: one line, quotes and backslashes escaped. */
-const dayFmt = new Intl.DateTimeFormat("pl-PL", { timeZone: "Europe/Warsaw", day: "2-digit", month: "2-digit", year: "numeric" });
-const timeFmt = new Intl.DateTimeFormat("pl-PL", { timeZone: "Europe/Warsaw", hour: "2-digit", minute: "2-digit" });
-
-/**
- * The text a patient gets after their visit is moved. A first proposal, to be agreed with the clinic
- * before go-live (wording, the clinic's phone number).
- */
-export function movedVisitText(startsAt: Date, siteName: string): string {
-  return `DentaPlus+: Państwa wizyta została przeniesiona na ${dayFmt.format(startsAt)} godz. ${timeFmt.format(startsAt)}, ${siteName}. W razie pytań prosimy o kontakt z rejestracją.`;
+/** The text a patient gets after their visit is moved (the clinic's wording, or the default). */
+export function movedVisitText(startsAt: Date, siteName: string, template = SMS_TEXT_DEFAULTS.moved): string {
+  return renderSmsText(template, { startsAt, site: siteName });
 }
 
+/** The message as the gateway's "gsm send sms" command takes it: one line, quotes and backslashes escaped. */
 export function smsCommand(span: number, to: string, text: string, id: string): string {
   const body = text.replace(/\r?\n/g, " ").replace(/\\/g, "\\\\").replace(/"/g, '\\"');
   return `gsm send sms ${span} ${to} "${body}" ${id}`;
