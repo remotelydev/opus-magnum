@@ -1,5 +1,6 @@
-import { useEffect, useState } from "react";
-import { SMS_TEXT_INFO } from "../../../src/sms-texts.ts";
+import { Button } from "@opus-magnum/dentaplus-ui/components/button";
+import { useCallback, useEffect, useState, type FormEvent } from "react";
+import { SMS_TEXT_INFO, SMS_TEXT_MAX, smsLength } from "../../../src/sms-texts.ts";
 import { api, type SmsLogEntry } from "../lib/api.ts";
 
 const whenFmt = new Intl.DateTimeFormat("pl-PL", {
@@ -23,20 +24,93 @@ const OUTCOME: Record<NonNullable<SmsLogEntry["outcome"]>, string> = {
  * "Łączność": texts sent to patients and their answers, newest first. With `patientId`, one patient's;
  * otherwise everyone's from the last 30 days, with the patient's name.
  */
-export function SmsLog({ patientId, onOpenPatient }: { patientId?: number; onOpenPatient?: (id: number) => void }) {
+export function SmsLog({
+  patientId,
+  onOpenPatient,
+  canSend = false,
+}: {
+  patientId?: number;
+  onOpenPatient?: (id: number) => void;
+  /** Show the box for a text of one's own wording (patient card, reception and admins). */
+  canSend?: boolean;
+}) {
   const [entries, setEntries] = useState<SmsLogEntry[] | null>(null);
   const [error, setError] = useState<string | null>(null);
-  useEffect(() => {
+  const load = useCallback(() => {
     api
       .smsLog(patientId)
       .then(setEntries)
       .catch((e: Error) => setError(e.message));
   }, [patientId]);
+  useEffect(load, [load]);
 
   if (error) return <p className="text-sm text-destructive">{error}</p>;
   if (!entries) return <p className="text-sm text-muted-foreground">Ładowanie…</p>;
-  if (!entries.length) return <p className="text-sm text-muted-foreground">Brak SMS-ów.</p>;
 
+  return (
+    <div className="space-y-3">
+      {canSend && patientId && <SendSms patientId={patientId} onSent={load} />}
+      {entries.length ? <Entries entries={entries} patientId={patientId} onOpenPatient={onOpenPatient} /> : <p className="text-sm text-muted-foreground">Brak SMS-ów.</p>}
+    </div>
+  );
+}
+
+const smsWord = (n: number) => (n === 1 ? "SMS" : n % 10 >= 2 && n % 10 <= 4 && (n % 100 < 10 || n % 100 >= 20) ? "SMS-y" : "SMS-ów");
+
+/** A text of reception's own wording, e.g. "Lekarz jest chory, prosimy o kontakt w sprawie nowego terminu". */
+function SendSms({ patientId, onSent }: { patientId: number; onSent: () => void }) {
+  const [text, setText] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [message, setMessage] = useState<{ ok: boolean; text: string } | null>(null);
+  const len = smsLength(text.trim());
+  const send = async (e: FormEvent) => {
+    e.preventDefault();
+    if (!text.trim()) return;
+    setBusy(true);
+    try {
+      const r = await api.sendPatientSms(patientId, text);
+      setText("");
+      setMessage({ ok: true, text: `Wysłano na ${r.phone}.` });
+      onSent();
+    } catch (err) {
+      setMessage({ ok: false, text: (err as Error).message });
+      onSent();
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <form onSubmit={send} className="space-y-1.5">
+      <label htmlFor={`sms-${patientId}`} className="text-sm font-medium">
+        Wyślij SMS do pacjenta
+      </label>
+      <textarea
+        id={`sms-${patientId}`}
+        rows={3}
+        maxLength={SMS_TEXT_MAX}
+        value={text}
+        onChange={(e) => {
+          setText(e.target.value);
+          setMessage(null);
+        }}
+        placeholder="np. DentaPlus+: z powodu choroby lekarza prosimy o kontakt w sprawie nowego terminu wizyty."
+        className="w-full rounded-md border border-input bg-surface px-3 py-2 text-sm"
+      />
+      <div className="flex flex-wrap items-center gap-3">
+        <Button type="submit" size="sm" disabled={busy || !text.trim()}>
+          {busy ? "Wysyłanie…" : "Wyślij SMS"}
+        </Button>
+        <span className="text-xs text-muted-foreground">
+          {len.chars} znaków · {len.parts} {smsWord(len.parts)}
+          {len.unicode && len.chars > 0 ? " (polskie znaki: 70 na SMS)" : ""}
+        </span>
+        {message && <span className={`text-sm ${message.ok ? "text-muted-foreground" : "text-destructive"}`}>{message.text}</span>}
+      </div>
+    </form>
+  );
+}
+
+function Entries({ entries, patientId, onOpenPatient }: { entries: SmsLogEntry[]; patientId?: number; onOpenPatient?: (id: number) => void }) {
   return (
     <ul className="divide-y divide-border rounded-lg border border-border bg-surface">
       {entries.map((m) => {
@@ -61,7 +135,7 @@ export function SmsLog({ patientId, onOpenPatient }: { patientId?: number; onOpe
                   )}
                 </>
               )}
-              {out && m.kind && <span>· {SMS_TEXT_INFO[m.kind]?.label ?? m.kind}</span>}
+              {out && m.kind && <span>· {m.kind === "custom" ? "własna treść" : (SMS_TEXT_INFO[m.kind]?.label ?? m.kind)}</span>}
               {out && m.userName && <span>· wysłane przez: {m.userName}</span>}
               {!out && m.outcome && <span>· {OUTCOME[m.outcome]}</span>}
               {m.startsAt && <span>· wizyta {visitFmt.format(new Date(m.startsAt))}</span>}

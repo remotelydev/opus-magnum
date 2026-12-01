@@ -156,7 +156,7 @@ export async function sendLogged(
   send: SendSms,
   to: string,
   text: string,
-  meta: { kind: SmsTextKey; appointmentId?: number | null; patientId?: number | null; userId?: number | null; now?: Date },
+  meta: { kind: SmsTextKey | "custom"; appointmentId?: number | null; patientId?: number | null; userId?: number | null; now?: Date },
 ): Promise<Awaited<ReturnType<SendSms>>> {
   const result = await send(to, text);
   await db.query(

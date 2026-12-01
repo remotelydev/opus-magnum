@@ -370,7 +370,7 @@ function PatientCardView({
       {canEdit && (
         <details className="border-t border-border pt-3" onToggle={(e) => setSmsOpen(e.currentTarget.open)}>
           <summary className="cursor-pointer text-sm font-medium">Łączność (SMS-y)</summary>
-          <div className="mt-2">{smsOpen && <SmsLog patientId={card.id} />}</div>
+          <div className="mt-2">{smsOpen && <SmsLog patientId={card.id} canSend />}</div>
         </details>
       )}
 
