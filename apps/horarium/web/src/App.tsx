@@ -4,6 +4,7 @@ import { UserGroupIcon } from "@heroicons/react/24/outline";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { DayStaffPanel } from "./components/DayStaffPanel.tsx";
 import { DayView } from "./components/DayView.tsx";
+import { WeekView } from "./components/WeekView.tsx";
 import { IntakePage } from "./components/IntakePage.tsx";
 import { PatientsPage } from "./components/PatientsPage.tsx";
 import { OpeningHoursPage } from "./components/OpeningHoursPage.tsx";
@@ -15,12 +16,14 @@ import { StaffPage } from "./components/StaffPage.tsx";
 import { StatisticsPage } from "./components/StatisticsPage.tsx";
 import { ChangePassword, Login } from "./components/Login.tsx";
 import { BottomNav, Sidebar, type View } from "./components/Sidebar.tsx";
-import { api, ApiError, closesVisitsOf, isClinical, seesHiddenReports, type Service, type Site, type Staff, type User } from "./lib/api.ts";
+import { api, ApiError, closesVisitsOf, isClinical, seesHiddenReports, type Appointment, type Service, type Site, type Staff, type User } from "./lib/api.ts";
 import { readChoice, saveChoice, selectedIds, workHours, workingIds, type ColumnChoice } from "./lib/columns.ts";
 import { readCollapsed, saveCollapsed } from "./lib/sidebar.ts";
 import { ALL_SITES, calendarColumns, siteColor } from "./lib/sites.ts";
-import { addDays, formatDay, todayInClinic } from "./lib/time.ts";
+import { addDays, formatDay, toClinicTime, todayInClinic } from "./lib/time.ts";
 import { useDayData } from "./lib/useDayData.ts";
+import { useWeekData } from "./lib/useWeekData.ts";
+import { formatWeek, mondayOf, readMode, saveMode, type CalendarMode } from "./lib/week.ts";
 import { useMediaQuery } from "./lib/useMediaQuery.ts";
 
 const SITE_KEY = "horarium.site";
@@ -89,7 +92,13 @@ function Workspace({ user, onLogout }: { user: User; onLogout: () => void }) {
   const wide = useMediaQuery("(min-width: 64rem)");
   const [panelPinned, setPanelPinned] = useState(readPanelPinned);
   const [panelOpen, setPanelOpen] = useState(false);
-  const day = useDayData(site, date, view === "calendar");
+  // "Dzień": everyone at the site. "Tydzień": one person's seven days, in both clinics.
+  const [mode, setMode] = useState<CalendarMode>(readMode);
+  const [weekStaff, setWeekStaff] = useState<number | null>(null);
+  // "Zmień termin" in a visit: the week of its doctor, waiting for the new slot.
+  const [moving, setMoving] = useState<Appointment | null>(null);
+  const week = mode === "week";
+  const day = useDayData(site, date, view === "calendar" && !week);
   const [showCancelled, setShowCancelled] = useState(true);
   // Links between the calendar and the patient card: the visit to open, the card to open.
   const [focusVisit, setFocusVisit] = useState<number | null>(null);
@@ -154,6 +163,9 @@ function Workspace({ user, onLogout }: { user: User; onLogout: () => void }) {
   const openVisit = (siteId: string, day: string, appointmentId: number) => {
     // Stay on "Wszystkie" when it is on: the visit is there too.
     if (!all) chooseSite(siteId);
+    // The visit opens in the day view, where every column of its day is visible.
+    setMode("day");
+    setMoving(null);
     setDate(day);
     setFocusVisit(appointmentId);
     setView("calendar");
@@ -187,6 +199,35 @@ function Workspace({ user, onLogout }: { user: User; onLogout: () => void }) {
     () => calendarColumns(siteStaff.filter((s) => selected.has(s.id))),
     [siteStaff, selected],
   );
+  // The week's person: the one chosen, else the user's own card (doctors), else the first ticked column.
+  const weekPerson = useMemo(() => {
+    const pick = (id: number | null | undefined) => (id ? staff.find((s) => s.id === id && s.active) : undefined);
+    return pick(weekStaff) ?? pick(user.staffId) ?? columns[0]?.staff ?? siteStaff[0] ?? null;
+  }, [staff, weekStaff, user.staffId, columns, siteStaff]);
+  const monday = mondayOf(date);
+  const weekData = useWeekData(weekPerson?.id ?? null, monday, view === "calendar" && week);
+  // The person picker: the site's people, plus the week's person when they belong to the other clinic.
+  const pickable = weekPerson && !siteStaff.some((s) => s.id === weekPerson.id) ? [...siteStaff, weekPerson] : siteStaff;
+
+  const chooseMode = (next: CalendarMode) => {
+    setMode(next);
+    saveMode(next);
+    setMoving(null);
+    setFocusVisit(null);
+  };
+  const startReschedule = (a: Appointment) => {
+    setMoving(a);
+    setWeekStaff(a.staffId);
+    setDate(toClinicTime(a.startsAt).date);
+    setFocusVisit(null);
+    // Not remembered: the next visit to the calendar opens the view reception chose themselves.
+    setMode("week");
+  };
+  const openDay = (d: string) => {
+    goTo(d);
+    chooseMode("day");
+  };
+
   const liveVisits = day.appointments.filter((a) => a.status !== "cancelled");
   const visitCount = liveVisits.filter((a) => selected.has(a.staffId)).length;
   const hiddenVisits = liveVisits.length - visitCount;
@@ -260,27 +301,54 @@ function Workspace({ user, onLogout }: { user: User; onLogout: () => void }) {
       <main className="flex min-w-0 flex-1 flex-col">
         {view === "calendar" && (
           <header className="flex min-h-14 flex-wrap items-center gap-x-3 gap-y-2 border-b border-border bg-surface px-3 py-2 sm:px-4">
-            <h1 className="mr-1 text-base font-semibold capitalize">{formatDay(date)}</h1>
+            <h1 className={`mr-1 text-base font-semibold ${week ? "" : "capitalize"}`}>{week ? formatWeek(monday) : formatDay(date)}</h1>
             <div className="flex items-center gap-1 max-sm:order-last max-sm:w-full">
               <Button
                 variant="outline"
                 size="icon"
-                aria-label="Poprzedni dzień"
-                onClick={() => goTo(addDays(date, -1))}
+                aria-label={week ? "Poprzedni tydzień" : "Poprzedni dzień"}
+                onClick={() => (week ? setDate(addDays(date, -7)) : goTo(addDays(date, -1)))}
               >
                 <ChevronLeftIcon />
               </Button>
-              <Button variant="outline" size="sm" onClick={() => goTo(todayInClinic())}>
+              <Button variant="outline" size="sm" onClick={() => (week ? setDate(todayInClinic()) : goTo(todayInClinic()))}>
                 Dziś
               </Button>
               <Button
                 variant="outline"
                 size="icon"
-                aria-label="Następny dzień"
-                onClick={() => goTo(addDays(date, 1))}
+                aria-label={week ? "Następny tydzień" : "Następny dzień"}
+                onClick={() => (week ? setDate(addDays(date, 7)) : goTo(addDays(date, 1)))}
               >
                 <ChevronRightIcon />
               </Button>
+              <div className="ml-1 flex overflow-hidden rounded-md border border-input" role="tablist" aria-label="Widok">
+                {(["day", "week"] as const).map((m) => (
+                  <button
+                    key={m}
+                    role="tab"
+                    aria-selected={mode === m}
+                    onClick={() => chooseMode(m)}
+                    className={`px-3 py-1 text-xs pointer-coarse:py-2 ${mode === m ? "bg-primary text-primary-foreground" : "bg-surface hover:bg-muted"}`}
+                  >
+                    {m === "day" ? "Dzień" : "Tydzień"}
+                  </button>
+                ))}
+              </div>
+              {week ? (
+                <select
+                  aria-label="Czyj tydzień"
+                  className="ml-1 h-8 max-w-48 rounded-md border border-input bg-surface px-2 text-xs max-sm:ml-auto max-sm:min-w-0 max-sm:flex-1 pointer-coarse:h-10"
+                  value={weekPerson?.id ?? ""}
+                  onChange={(e) => setWeekStaff(Number(e.target.value))}
+                >
+                  {pickable.map((s) => (
+                    <option key={s.id} value={s.id}>
+                      {s.name}
+                    </option>
+                  ))}
+                </select>
+              ) : (
               <Button
                 variant={panelShown ? "primary" : "outline"}
                 size="sm"
@@ -292,8 +360,12 @@ function Workspace({ user, onLogout }: { user: User; onLogout: () => void }) {
                 <UserGroupIcon className="size-4" aria-hidden="true" />
                 Pracownicy {selected.size}/{siteStaff.length}
               </Button>
+              )}
             </div>
             <div className="flex items-center gap-3 text-xs text-muted-foreground">
+              {week ? (
+                <span>{weekData.appointments.filter((a) => a.status !== "cancelled").length} wizyt w tygodniu</span>
+              ) : (
               <span>
                 {visitCount} wizyt
                 {hiddenVisits > 0 && (
@@ -303,6 +375,7 @@ function Workspace({ user, onLogout }: { user: User; onLogout: () => void }) {
                   </span>
                 )}
               </span>
+              )}
               <label className="flex items-center gap-1 pointer-coarse:py-1">
                 <input type="checkbox" checked={showCancelled} onChange={(e) => setShowCancelled(e.target.checked)} />
                 Pokaż odwołane
@@ -376,6 +449,37 @@ function Workspace({ user, onLogout }: { user: User; onLogout: () => void }) {
             onOpenDay={openVisit}
           />
         ) : (
+          week ? (
+            weekPerson ? (
+              <WeekView
+                key={`${weekPerson.id}-${monday}`}
+                person={weekPerson}
+                monday={monday}
+                site={site}
+                sites={sites}
+                staff={staff.filter((s) => s.active)}
+                services={services}
+                appointments={weekData.appointments}
+                schedules={weekData.schedules}
+                error={weekData.error}
+                reload={weekData.reload}
+                canEdit={!isClinical(user.role)}
+                canSeeHistory={user.role === "admin"}
+                canDescribe={user.role === "admin" || isClinical(user.role)}
+                closesVisitsOf={closesVisitsOf(user)}
+                showCancelled={showCancelled}
+                moving={moving}
+                onCancelMove={() => setMoving(null)}
+                onMoved={() => setMoving(null)}
+                onReschedule={startReschedule}
+                onOpenDay={openDay}
+                onOpenPatient={openPatientCard}
+                onOpenVisit={openVisit}
+              />
+            ) : (
+              <p className="p-6 text-sm text-muted-foreground">Brak lekarzy przypisanych do tej placówki.</p>
+            )
+          ) : (
           <div className="flex min-h-0 min-w-0 flex-1">
             {wide && panelPinned && (
               <aside className="w-64 shrink-0 border-r border-border" aria-label="Dzień i pracownicy">
@@ -402,8 +506,10 @@ function Workspace({ user, onLogout }: { user: User; onLogout: () => void }) {
               canDescribe={user.role === "admin" || isClinical(user.role)}
               closesVisitsOf={closesVisitsOf(user)}
               showCancelled={showCancelled}
+              onReschedule={startReschedule}
             />
           </div>
+          )
         )}
         <BottomNav view={view} onView={openView} onMenu={() => setMenuOpen((o) => !o)} menuOpen={menuOpen} />
       </main>

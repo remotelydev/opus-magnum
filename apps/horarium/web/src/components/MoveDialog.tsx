@@ -3,8 +3,11 @@ import { Modal } from "@opus-magnum/dentaplus-ui/components/modal";
 import { useState } from "react";
 import type { Appointment } from "../lib/api.ts";
 import { formatMinutes, toClinicTime } from "../lib/time.ts";
+import { dayLabel } from "../lib/week.ts";
 
 export interface MovePlace {
+  /** The day, when the move can go to another one (the week view); the visit's own day otherwise. */
+  date?: string;
   startMin: number;
   staffName: string;
   siteName: string;
@@ -27,16 +30,18 @@ export function MoveDialog({ appointment: a, from, to, length: newLength, busy, 
   // Off by default: reception ticks it when the patient should hear about the change.
   const [notify, setNotify] = useState(false);
   const length = (new Date(a.endsAt).getTime() - new Date(a.startsAt).getTime()) / 60_000;
-  const place = (p: MovePlace, minutes = length) =>
-    `${formatMinutes(p.startMin)}–${formatMinutes(p.startMin + minutes)} · ${p.staffName} · ${p.siteName}`;
   const day = toClinicTime(a.startsAt).date;
+  // Another day: both lines name their day, so "Było" and "Będzie" read on their own.
+  const otherDay = (from.date ?? day) !== (to.date ?? day);
+  const place = (p: MovePlace, minutes = length) =>
+    `${otherDay ? `${dayLabel(p.date ?? day)} · ` : ""}${formatMinutes(p.startMin)}–${formatMinutes(p.startMin + minutes)} · ${p.staffName} · ${p.siteName}`;
 
   return (
-    <Modal title="Przenieść wizytę?" onClose={onCancel}>
+    <Modal title={otherDay ? "Zmienić termin wizyty?" : "Przenieść wizytę?"} onClose={onCancel}>
       <div className="space-y-4 text-sm">
         <p className="font-medium">
           {a.patientName ?? a.title ?? "Blokada"}
-          <span className="font-normal text-muted-foreground"> · {day}</span>
+          {!otherDay && <span className="font-normal text-muted-foreground"> · {dayLabel(day)}</span>}
         </p>
         <dl className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-1">
           <dt className="text-muted-foreground">Było</dt>
@@ -57,7 +62,7 @@ export function MoveDialog({ appointment: a, from, to, length: newLength, busy, 
         )}
         <div className="flex gap-2">
           <Button disabled={busy} onClick={() => onConfirm(notify)} autoFocus>
-            Przenieś
+            {otherDay ? "Zmień termin" : "Przenieś"}
           </Button>
           <Button variant="outline" disabled={busy} onClick={onCancel}>
             Anuluj
