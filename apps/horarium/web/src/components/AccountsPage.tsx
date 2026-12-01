@@ -16,7 +16,8 @@ const dateTime = (iso: string | null) =>
 /** Admins: approve accounts asked for on clinic computers, tie doctors to their staff card, block, reset 2FA. */
 export function AccountsPage({ me }: { me: User }) {
   const [accounts, setAccounts] = useState<Account[]>([]);
-  // Every person's card, inactive too, so a tie to an old card still shows its name.
+  // Every card, inactive too, so a tie to an old card still shows its name. Shared calendars ("Higieny") are
+  // cards too: hygienists work in one column together, so their accounts are tied to it.
   const [cards, setCards] = useState<Staff[]>([]);
   // Card picked for an account waiting for approval, before it is approved.
   const [picks, setPicks] = useState<Record<number, number | null>>({});
@@ -27,7 +28,7 @@ export function AccountsPage({ me }: { me: User }) {
     Promise.all([api.accounts(), api.staff()])
       .then(([a, s]) => {
         setAccounts(a);
-        setCards(s.filter((x) => x.kind === "person"));
+        setCards(s);
       })
       .catch((e: Error) => setError(e.message));
   }, []);
@@ -49,17 +50,27 @@ export function AccountsPage({ me }: { me: User }) {
   const pending = accounts.filter((a) => a.pending);
   const others = accounts.filter((a) => !a.pending);
 
-  const activeCards = cards.filter((c) => c.active);
-  const shared = sharedCards(accounts);
-  const tiedTo = new Map(accounts.filter((a) => a.staffId !== null && !a.pending).map((a) => [a.staffId!, a.name]));
+  const activeCards = cards.filter((c) => c.active && c.kind === "person");
+  const calendars = cards.filter((c) => c.active && c.kind === "calendar");
+  const isCalendar = (id: number | null) => cards.some((c) => c.id === id && c.kind === "calendar");
+  const shared = new Map([...sharedCards(accounts)].filter(([id]) => !isCalendar(id)));
+  const tiedTo = new Map(
+    accounts.filter((a) => a.staffId !== null && !a.pending && !isCalendar(a.staffId)).map((a) => [a.staffId!, a.name]),
+  );
   const needsCard = (a: Account) => isClinical(a.role) && a.staffId === null;
   const missing = others.filter((a) => a.active && needsCard(a));
   // A pending doctor gets the card that fits their name, until the admin picks another.
-  const pickFor = (a: Account) => (a.id in picks ? picks[a.id] : (a.staffId ?? suggestCard(a, activeCards, accounts)?.id ?? null));
+  const pickFor = (a: Account) =>
+    a.id in picks
+      ? picks[a.id]
+      : (a.staffId ??
+        suggestCard(a, activeCards, accounts)?.id ??
+        (a.role === "hygienist" && calendars.length === 1 ? calendars[0].id : null));
 
   const staffSelect = (a: Account, value: number | null, onPick: (id: number | null) => void) => {
     const current = cards.find((c) => c.id === value);
-    const options = current && !current.active ? [...activeCards, current] : activeCards;
+    const choices = a.role === "hygienist" ? [...calendars, ...activeCards] : activeCards;
+    const options = current && !choices.includes(current) ? [...choices, current] : choices;
     return (
       <select
         className={`h-8 max-w-56 rounded-md border bg-surface px-2 text-sm ${value === null && isClinical(a.role) ? "border-destructive" : "border-input"}`}
@@ -74,6 +85,7 @@ export function AccountsPage({ me }: { me: User }) {
           return (
             <option key={c.id} value={c.id}>
               {c.name}
+              {c.kind === "calendar" ? " (wspólny kalendarz)" : ""}
               {!c.active ? " (nieaktywna)" : ""}
               {owner && c.id !== value ? ` · konto: ${owner}` : ""}
             </option>
