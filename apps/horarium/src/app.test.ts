@@ -352,6 +352,29 @@ describe("horarium API", { skip: TEST_DATABASE_URL ? false : "TEST_DATABASE_URL 
     assert.equal(view.userName, "Dr Kowalska");
   });
 
+  test("printing a card: logged as a printout, amounts only for admins and doctors, never without a login", async () => {
+    const patientId = (await call("GET", "/api/patients?q=testowy", "admin")).body[0].id;
+    const visit = (await db.query("SELECT id FROM appointments WHERE patient_id = $1 ORDER BY id LIMIT 1", [patientId])).rows[0];
+    await db.query("INSERT INTO appointment_payments (appointment_id, method, amount) VALUES ($1, 'cash', 250)", [visit.id]);
+
+    assert.equal((await call("GET", `/api/patients/${patientId}/print`, null)).status, 401);
+    const byReception = await call("GET", `/api/patients/${patientId}/print`, "recepcja.turek");
+    assert.equal(byReception.status, 200);
+    assert.ok(byReception.body.appointments.length > 0);
+    assert.ok(byReception.body.appointments.every((a: { payments?: unknown }) => a.payments === undefined));
+    const byDoctor = await call("GET", `/api/patients/${patientId}/print`, "dr.kowalska");
+    const paid = byDoctor.body.appointments.find((a: { id: number }) => a.id === visit.id);
+    assert.deepEqual(paid.payments, [{ method: "cash", methodLabel: null, amount: 250 }]);
+
+    const logged = await db.query(
+      `SELECT u.login FROM audit_log l JOIN users u ON u.id = l.user_id
+        WHERE l.action = 'patient.print' AND l.entity_id = $1 ORDER BY l.id`,
+      [String(patientId)],
+    );
+    assert.deepEqual(logged.rows.map((r) => r.login), ["recepcja.turek", "dr.kowalska"]);
+    assert.equal((await call("GET", "/api/patients/999999/print", "admin")).status, 404);
+  });
+
   test("a confirmed move texts the patient through the gateway when asked", async () => {
     const texts: { to: string; text: string }[] = [];
     const texting = buildApp(db, {

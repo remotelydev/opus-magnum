@@ -441,10 +441,10 @@ export function buildApp(db: Db, opts: AppOptions = {}): FastifyInstance {
     },
   );
 
-  app.get<{ Params: { id: number } }>(
-    "/api/patients/:id",
-    { config: { access: "staff", audited: true }, preHandler: guard(ALL), schema: { params: { type: "object", properties: { id: { type: "integer" } } } } },
-    async (req, reply) => {
+  // The full card: details, visits with what was done, money for admins and doctors, Versum's diagram
+  // and the list of attachments. The card view and its printout read the same thing; each logs its own action.
+  const patientCard = (action: "patient.view" | "patient.print") =>
+    async (req: FastifyRequest<{ Params: { id: number } }>, reply: FastifyReply) => {
       const { rows } = await db.query(
         `SELECT p.*, r.first_name || ' ' || r.last_name AS referred_by_name
            FROM patients p LEFT JOIN patients r ON r.id = p.referred_by_patient_id
@@ -452,8 +452,8 @@ export function buildApp(db: Db, opts: AppOptions = {}): FastifyInstance {
         [req.params.id],
       );
       if (!rows[0]) return reply.code(404).send({ error: "Nie ma takiego pacjenta." });
-      // Opening a card is logged too: who looked at which patient's data, and when.
-      await audit(db, req.user!.id, "patient.view", "patient", req.params.id);
+      // Opening or printing a card is logged too: who looked at which patient's data, and when.
+      await audit(db, req.user!.id, action, "patient", req.params.id);
       const visits = await db.query(`${APPOINTMENT_SELECT} WHERE a.patient_id = $1 ORDER BY a.starts_at DESC`, [
         req.params.id,
       ]);
@@ -518,8 +518,15 @@ export function buildApp(db: Db, opts: AppOptions = {}): FastifyInstance {
           addedAt: (f.added_at as Date).toISOString(),
         })),
       };
-    },
-  );
+    };
+  const cardRoute = {
+    config: { access: "staff", audited: true },
+    preHandler: guard(ALL),
+    schema: { params: { type: "object", properties: { id: { type: "integer" } } } },
+  } as const;
+  app.get<{ Params: { id: number } }>("/api/patients/:id", cardRoute, patientCard("patient.view"));
+  // The same card for the printout ("Drukuj"), logged as a print: a paper copy leaves the system.
+  app.get<{ Params: { id: number } }>("/api/patients/:id/print", cardRoute, patientCard("patient.print"));
 
   // A photo or file from the card. Opening one is logged like opening the card.
   app.get<{ Params: { id: number; attachmentId: number }; Querystring: { download?: string } }>(

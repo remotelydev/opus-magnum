@@ -80,3 +80,75 @@ html.kiosk textarea {
   -webkit-user-select: text;
   user-select: text;
 }
+
+/* The printed patient card (components/PatientPrint.tsx). On screen it is a sheet of paper over the
+   app; when printed, only the sheet goes on the page: the app behind it and the toolbar are left out. */
+.print-h2 {
+  margin-bottom: 0.25rem;
+  font-size: 11pt;
+  font-weight: 600;
+}
+.print-table {
+  width: 100%;
+  border-collapse: collapse;
+  text-align: left;
+}
+.print-table th,
+.print-table td {
+  border-bottom: 1px solid #d4d4d4;
+  padding: 0.25rem 0.375rem 0.25rem 0;
+  vertical-align: top;
+}
+.print-table th {
+  border-bottom: 1px solid #525252;
+  font-size: 8.5pt;
+  font-weight: 500;
+  color: #525252;
+}
+.print-table tr {
+  break-inside: avoid;
+}
+.print-table tfoot td {
+  border-bottom: 0;
+  border-top: 1px solid #525252;
+}
+
+@page {
+  size: A4;
+  margin: 15mm 14mm 16mm;
+  @bottom-right {
+    content: "Strona " counter(page) " z " counter(pages);
+    font-size: 8pt;
+    color: #525252;
+  }
+}
+
+@media print {
+  html.printing-card,
+  html.printing-card body {
+    height: auto;
+    overflow: visible;
+    background: white;
+  }
+  html.printing-card #root {
+    display: none;
+  }
+  html.printing-card .patient-print {
+    position: static;
+    overflow: visible;
+    background: white;
+  }
+  html.printing-card .print-sheet {
+    width: auto;
+    margin: 0;
+    padding: 0;
+    box-shadow: none;
+  }
+  .print-sheet h2 {
+    break-after: avoid-page;
+  }
+  .print-sheet * {
+    -webkit-print-color-adjust: exact;
+    print-color-adjust: exact;
+  }
+}
