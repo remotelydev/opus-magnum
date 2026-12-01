@@ -747,6 +747,7 @@ export const api = {
   saveTreatment: (id: number, text: string | null) =>
     request<{ ok: true }>("PUT", `/api/appointments/${id}/treatment`, { text }),
   treatmentPlans: (patientId: number) => request<TreatmentPlan[]>("GET", `/api/patients/${patientId}/treatment-plans`),
+  treatmentPlan: (id: number) => request<TreatmentPlan>("GET", `/api/treatment-plans/${id}`),
   treatmentPlanList: (state: PlanListState, days?: number) =>
     request<TreatmentPlanRow[]>("GET", `/api/treatment-plans?${qs({ state, days })}`),
   createTreatmentPlan: (patientId: number, body: { title: string; staffId?: number | null; notes?: string | null; stages?: PlanStageInput[] }) =>

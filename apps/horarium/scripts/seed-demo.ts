@@ -293,7 +293,7 @@ type Queryable = Pick<Db, "query">;
 
 /** Empties every table the demo seed fills. Logins and sessions stay, so a signed-in browser stays signed in. */
 async function resetDemo(client: Queryable) {
-  await client.query(`TRUNCATE sms_outbox, sms_texts, sms_inbox, sms_reminders, appointment_payments, appointment_services, cash_operations, import_raw, appointments, schedules, work_patterns, staff_sites, patients, services,
+  await client.query(`TRUNCATE treatment_plan_contacts, treatment_plan_items, treatment_plan_stages, treatment_plans, sms_outbox, sms_texts, sms_inbox, sms_reminders, appointment_payments, appointment_services, cash_operations, import_raw, appointments, schedules, work_patterns, staff_sites, patients, services,
                         opening_hours, opening_exceptions, import_refs, audit_log RESTART IDENTITY`);
   await client.query("UPDATE users SET staff_id = NULL");
   await client.query("DELETE FROM staff");
@@ -502,6 +502,136 @@ async function demoScheduleNotes(client: Pick<Db, "query">) {
       WHERE b.kind = 'work' AND b.starts_at BETWEEN date_trunc('day', now()) AND now() + interval '4 days'
         AND b.staff_id % 3 = 0`,
   );
+}
+
+/**
+ * Made-up treatment plans in every state the "Plany leczenia" list shows: patients who stopped coming
+ * (some already called, with a day to try again), implants waiting for osseointegration, plans with the
+ * next visit booked, and a finished one. Only once.
+ */
+async function demoTreatmentPlans(client: Pick<Db, "query">) {
+  const done = await client.query("SELECT 1 FROM treatment_plans LIMIT 1");
+  if (done.rowCount) return;
+  const doctor = async (patientId: number) =>
+    (await client.query("SELECT staff_id FROM appointments WHERE patient_id = $1 AND kind = 'visit' ORDER BY starts_at DESC LIMIT 1", [patientId])).rows[0]
+      ?.staff_id ?? null;
+  const reception = (await client.query("SELECT id FROM users WHERE role IN ('reception', 'admin') ORDER BY id LIMIT 1")).rows[0]?.id ?? null;
+  // Patients whose last visit took place 3–8 months ago and who have nothing booked: they "stopped coming".
+  const gone = (
+    await client.query<{ patient_id: number; last: Date }>(
+      `SELECT patient_id, max(starts_at) AS last FROM appointments
+        WHERE kind = 'visit' AND patient_id IS NOT NULL AND status = 'done'
+        GROUP BY patient_id
+       HAVING max(starts_at) BETWEEN now() - interval '240 days' AND now() - interval '90 days'
+          AND NOT EXISTS (SELECT 1 FROM appointments f WHERE f.patient_id = appointments.patient_id AND f.starts_at > now() - interval '90 days')
+        ORDER BY patient_id LIMIT 7`,
+    )
+  ).rows;
+  // Patients with a visit booked in the coming days, and patients seen in the last two months.
+  const booked = (
+    await client.query<{ patient_id: number }>(
+      `SELECT DISTINCT patient_id FROM appointments WHERE kind = 'visit' AND patient_id IS NOT NULL AND status IN ('booked', 'confirmed')
+          AND starts_at BETWEEN now() AND now() + interval '10 days' ORDER BY patient_id LIMIT 3`,
+    )
+  ).rows.map((r) => r.patient_id);
+  const recent = (
+    await client.query<{ patient_id: number }>(
+      `SELECT patient_id FROM appointments WHERE kind = 'visit' AND patient_id IS NOT NULL AND status = 'done'
+        GROUP BY patient_id HAVING max(starts_at) BETWEEN now() - interval '50 days' AND now() - interval '25 days'
+           AND NOT EXISTS (SELECT 1 FROM appointments f WHERE f.patient_id = appointments.patient_id AND f.starts_at > now() - interval '25 days')
+        ORDER BY patient_id LIMIT 4`,
+    )
+  ).rows.map((r) => r.patient_id);
+
+  type Item = [name: string, teeth: string[], doneDaysAgo: number | null];
+  type Stage = { name: string; items?: Item[]; breakDays?: number; breakStartedDaysAgo?: number };
+  async function plan(patientId: number, title: string, createdDaysAgo: number, stages: Stage[], status = "active") {
+    const { rows } = await client.query<{ id: number }>(
+      `INSERT INTO treatment_plans (patient_id, title, staff_id, status, created_at, updated_at, closed_at)
+       VALUES ($1, $2, $3, $4, now() - make_interval(days => $5), now(), CASE WHEN $4 = 'active' THEN NULL ELSE now() - interval '10 days' END) RETURNING id`,
+      [patientId, title, await doctor(patientId), status, createdDaysAgo],
+    );
+    for (const [i, s] of stages.entries()) {
+      const stage = await client.query<{ id: number }>(
+        `INSERT INTO treatment_plan_stages (plan_id, position, name, kind, break_days, break_started_on)
+         VALUES ($1, $2, $3, $4, $5, CASE WHEN $6::int IS NULL THEN NULL ELSE current_date - $6::int END) RETURNING id`,
+        [rows[0].id, i, s.name, s.breakDays ? "break" : "treatment", s.breakDays ?? null, s.breakStartedDaysAgo ?? null],
+      );
+      for (const [j, [name, teeth, ago]] of (s.items ?? []).entries()) {
+        await client.query(
+          `INSERT INTO treatment_plan_items (stage_id, position, name, teeth, done_at)
+           VALUES ($1, $2, $3, $4, CASE WHEN $5::int IS NULL THEN NULL ELSE now() - make_interval(days => $5::int) END)`,
+          [stage.rows[0].id, j, name, teeth, ago],
+        );
+      }
+    }
+    return rows[0].id;
+  }
+  const daysAgo = (d: Date) => Math.max(1, Math.round((Date.now() - d.getTime()) / 86_400_000));
+
+  const stalledPlans: [string, (ago: number) => Stage[]][] = [
+    ["Leczenie kompleksowe", (ago) => [
+      { name: "Higienizacja", items: [["Skaling i piaskowanie", [], ago + 14], ["Instruktaż higieny", [], ago + 14]] },
+      { name: "Leczenie zachowawcze", items: [["Wypełnienie kompozytowe", ["16"], ago], ["Wypełnienie kompozytowe", ["25", "26"], null], ["Leczenie kanałowe", ["46"], null]] },
+      { name: "Protetyka", items: [["Korona pełnoceramiczna", ["46"], null]] },
+    ]],
+    ["Leczenie kanałowe 36 i odbudowa", (ago) => [
+      { name: "Endodoncja", items: [["Leczenie kanałowe – etap 1", ["36"], ago], ["Leczenie kanałowe – etap 2", ["36"], null]] },
+      { name: "Odbudowa", items: [["Wkład koronowo-korzeniowy", ["36"], null], ["Korona", ["36"], null]] },
+    ]],
+    ["Ekstrakcje i proteza częściowa", (ago) => [
+      { name: "Chirurgia", items: [["Ekstrakcja", ["17"], ago], ["Ekstrakcja", ["27"], null]] },
+      { name: "Gojenie po ekstrakcji", breakDays: 60 },
+      { name: "Protetyka", items: [["Proteza szkieletowa górna", [], null]] },
+    ]],
+  ];
+  for (const [i, g] of gone.entries()) {
+    const [title, stages] = stalledPlans[i % stalledPlans.length];
+    const ago = daysAgo(g.last);
+    const id = await plan(g.patient_id, title, ago + 30, stages(ago));
+    // Some already called: one did not pick up and is to be called again next week, one is on holiday.
+    if (i === 1)
+      await client.query(
+        `INSERT INTO treatment_plan_contacts (plan_id, at, user_id, channel, outcome, note, next_contact_on)
+         VALUES ($1, now() - interval '2 days', $2, 'phone', 'no_answer', 'Nie odbiera, spróbować po południu', current_date + 5)`,
+        [id, reception],
+      );
+    if (i === 2)
+      await client.query(
+        `INSERT INTO treatment_plan_contacts (plan_id, at, user_id, channel, outcome, note, next_contact_on)
+         VALUES ($1, now() - interval '20 days', $2, 'phone', 'reached', 'Wyjazd za granicę, prosi o kontakt po powrocie', current_date + 20)`,
+        [id, reception],
+      );
+    if (i === 3)
+      await client.query(
+        `INSERT INTO treatment_plan_contacts (plan_id, at, user_id, channel, outcome, note)
+         VALUES ($1, now() - interval '40 days', $2, 'sms', 'sent', 'Przypomnienie o kontynuacji leczenia (SMS)')`,
+        [id, reception],
+      );
+  }
+  // Implants waiting for osseointegration: months without visits, and still not on the stalled list.
+  for (const [i, p] of recent.slice(0, 2).entries()) {
+    await plan(p, i ? "Implant 46 z koroną" : "Implanty 35, 36 i most", 70, [
+      { name: "Przygotowanie", items: [["Tomografia CBCT", [], 65], ["Skaling", [], 65]] },
+      { name: "Implantacja", items: [["Wszczepienie implantu", i ? ["46"] : ["35", "36"], 40]] },
+      { name: "Osteointegracja implantu (żuchwa)", breakDays: 90 },
+      { name: "Protetyka", items: [["Łącznik i wycisk", i ? ["46"] : ["35", "36"], null], ["Korona na implancie", i ? ["46"] : ["35", "36"], null]] },
+    ]);
+  }
+  for (const p of recent.slice(2)) {
+    await plan(p, "Leczenie zachowawcze", 45, [
+      { name: "Leczenie zachowawcze", items: [["Wypełnienie", ["14"], 35], ["Wypełnienie", ["24"], null], ["Lakowanie", ["37", "47"], null]] },
+    ]);
+  }
+  for (const p of booked) {
+    await plan(p, "Leczenie ortodontyczne – kontrole", 120, [
+      { name: "Diagnostyka", items: [["Zdjęcie pantomograficzne", [], 115], ["Wyciski diagnostyczne", [], 115]] },
+      { name: "Aparat stały", items: [["Założenie aparatu górnego", [], 90], ["Założenie aparatu dolnego", [], 60], ["Kontrola i aktywacja", [], null]] },
+    ]);
+  }
+  if (booked[0]) {
+    await plan(booked[0], "Wybielanie nakładkowe", 200, [{ name: "Wybielanie", items: [["Wyciski i nakładki", [], 190], ["Kontrola po wybielaniu", [], 160]] }], "completed");
+  }
 }
 
 /** Made-up notes about patients ("nie umawiać do…") and a few with "brak przypomnienia", including some
@@ -849,6 +979,7 @@ try {
       await demoSmsReminders(db);
       await demoPatientNotes(db);
       await demoScheduleNotes(db);
+      await demoTreatmentPlans(db);
       console.log("demo data already at full scale");
       process.exit(0);
     }
@@ -880,6 +1011,7 @@ try {
   await demoSmsReminders(db);
   await demoPatientNotes(db);
   await demoScheduleNotes(db);
+  await demoTreatmentPlans(db);
   console.log(
     `demo data: ${counts.staff} staff, ${counts.services} services, ${counts.patients} patients, ${counts.visits} visits, logins recepcja/admin/bartosz/lekarz/higienistka/nowy`,
   );

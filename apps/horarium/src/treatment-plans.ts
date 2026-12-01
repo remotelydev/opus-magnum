@@ -395,6 +395,15 @@ export function registerTreatmentPlans(app: FastifyInstance, db: Db, guards: Gua
     async (req) => loadPlans("tp.patient_id = $1", [req.params.id]),
   );
 
+  app.get<{ Params: { id: number } }>(
+    "/api/treatment-plans/:id",
+    { config: { access: "staff" }, preHandler: guards.read, schema: { params: idParams } },
+    async (req, reply) => {
+      const [plan] = await loadPlans("tp.id = $1", [req.params.id]);
+      return plan ?? reply.code(404).send({ error: "Nie ma takiego planu." });
+    },
+  );
+
   // The monitoring list: active plans (or all), with where each stands. "stalled" = przerwali leczenie.
   app.get<{ Querystring: { state?: string; days?: number; staffId?: number } }>(
     "/api/treatment-plans",

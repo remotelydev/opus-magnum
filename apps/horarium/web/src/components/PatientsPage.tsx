@@ -13,6 +13,7 @@ import { PatientPrint } from "./PatientPrint.tsx";
 import { VisitHistory } from "./VisitHistory.tsx";
 import { splitVisits } from "../lib/visits.ts";
 import { SmsLog } from "./SmsLog.tsx";
+import { TreatmentPlansTab } from "./TreatmentPlans.tsx";
 import { formatAddress } from "../lib/patient-print.ts";
 
 type PatientCard = Patient & PatientCardDetails & { appointments: Appointment[] };
@@ -39,7 +40,15 @@ interface Props {
   onOpenDay: (site: string, date: string, appointmentId: number) => void;
   /** Card to open straight away, e.g. from "Karta pacjenta" in the calendar's visit panel. */
   initialPatientId?: number | null;
+  /** Which tab of the card opens first ("plan" from the "Plany leczenia" list). */
+  initialTab?: CardTab;
+  /** Doctors, hygienists and admins write and tick off treatment plans. */
+  canPlan?: boolean;
+  /** The logged-in doctor's staff card: a new plan is led by them. */
+  myStaffId?: number | null;
 }
+
+type CardTab = "card" | "plan";
 
 const dateFmt = new Intl.DateTimeFormat("pl-PL", { timeZone: "UTC", day: "numeric", month: "short", year: "numeric" });
 const formatDate = (iso: string) => dateFmt.format(new Date(`${iso.slice(0, 10)}T12:00:00Z`));
@@ -60,6 +69,9 @@ export function PatientsPage({
   isAdmin = false,
   onOpenDay,
   initialPatientId = null,
+  initialTab = "card",
+  canPlan = false,
+  myStaffId = null,
 }: Props) {
   const [q, setQ] = useState("");
   const [query, setQuery] = useState("");
@@ -127,6 +139,9 @@ export function PatientsPage({
             userId={userId}
             isAdmin={isAdmin}
             onOpenDay={onOpenDay}
+            initialTab={initialTab}
+            canPlan={canPlan}
+            myStaffId={myStaffId}
             onChanged={() => setReloadKey((k) => k + 1)}
           />
         )}
@@ -250,6 +265,9 @@ function PatientCardView({
   isAdmin = false,
   onOpenDay,
   onChanged,
+  initialTab = "card",
+  canPlan = false,
+  myStaffId = null,
 }: Omit<Props, "onOpenDay" | "initialPatientId"> & {
   id: number;
   onOpenDay: Props["onOpenDay"];
@@ -264,6 +282,15 @@ function PatientCardView({
   const [booking, setBooking] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
   const [printing, setPrinting] = useState(false);
+  const [tab, setTab] = useState<CardTab>(initialTab);
+  const [activePlans, setActivePlans] = useState<number | null>(null);
+  // The tab shows how many plans are in progress before it is opened.
+  useEffect(() => {
+    api
+      .treatmentPlans(id)
+      .then((plans) => setActivePlans(plans.filter((p) => p.status === "active").length))
+      .catch(() => setActivePlans(null));
+  }, [id]);
 
   const load = useCallback(() => {
     api
@@ -336,6 +363,30 @@ function PatientCardView({
           </Button>
         </div>
       </section>
+      <div className="flex gap-1 border-b border-border" role="tablist" aria-label="Karta pacjenta">
+        {(["card", "plan"] as const).map((t) => (
+          <button
+            key={t}
+            role="tab"
+            aria-selected={tab === t}
+            onClick={() => setTab(t)}
+            className={`-mb-px border-b-2 px-3 py-2 text-sm ${tab === t ? "border-primary font-medium text-foreground" : "border-transparent text-muted-foreground hover:text-foreground"}`}
+          >
+            {t === "card" ? "Karta pacjenta" : `Plan leczenia${activePlans ? ` (${activePlans})` : ""}`}
+          </button>
+        ))}
+      </div>
+      {tab === "plan" && (
+        <TreatmentPlansTab
+          patientId={card.id}
+          staff={staff}
+          services={services}
+          appointments={card.appointments}
+          canPlan={canPlan}
+          myStaffId={myStaffId}
+          onCountChange={setActivePlans}
+        />
+      )}
       {printing && (
         <PatientPrint patientId={card.id} staff={staff} sites={sites} printedBy={userName} onClose={() => setPrinting(false)} />
       )}
@@ -363,6 +414,8 @@ function PatientCardView({
         />
       )}
 
+      {/* The card's own content, kept mounted (and its open sections) while the plan tab is shown. */}
+      <div hidden={tab !== "card"} className="space-y-6">
       <PatientDetails card={card} canSetOrigin={canSetOrigin} onOriginSaved={(origin) => setCard({ ...card, origin })} />
 
       {(card.dentalEntries.length > 0 || card.attachments.length > 0 || userId !== undefined) && (
@@ -404,6 +457,7 @@ function PatientCardView({
           <div className="mt-2">{historyOpen && <PatientHistory key={historyKey} patientId={card.id} />}</div>
         </details>
       )}
+      </div>
     </div>
   );
 }
