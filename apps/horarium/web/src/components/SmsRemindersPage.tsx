@@ -1,7 +1,8 @@
 import { Button } from "@opus-magnum/dentaplus-ui/components/button";
 import { Input, Label, Select } from "@opus-magnum/dentaplus-ui/components/field";
-import { useCallback, useEffect, useState, type FormEvent } from "react";
-import { api, SMS_REMINDER_LABEL, type Site, type SmsReminderSettings, type SmsRemindersOverview } from "../lib/api.ts";
+import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
+import { renderSmsText, smsLength, type SmsTextKey } from "../../../src/sms-texts.ts";
+import { api, SMS_REMINDER_LABEL, type Site, type SmsReminderSettings, type SmsRemindersOverview, type SmsTextEntry } from "../lib/api.ts";
 import { toClinicTime } from "../lib/time.ts";
 import { TimeInput } from "./SizedInput.tsx";
 
@@ -134,6 +135,8 @@ export function SmsRemindersPage({
             </section>
 
             <SettingsCard settings={data.settings} preview={data.preview} canChange={canChangeSettings} onSaved={load} />
+
+            <TextsCard texts={data.texts} noReply={data.settings.noReply} site={sites[0]?.name ?? ""} canChange={canChangeSettings} onSaved={load} />
           </>
         )}
       </div>
@@ -298,6 +301,138 @@ function SettingsCard({
           </div>
         ) : (
           <p className="text-xs text-muted-foreground">Ustawienia zmienia administrator.</p>
+        )}
+      </form>
+    </section>
+  );
+}
+
+const smsWord = (n: number) => (n === 1 ? "SMS" : n % 10 >= 2 && n % 10 <= 4 && (n % 100 < 10 || n % 100 >= 20) ? "SMS-y" : "SMS-ów");
+
+/** The wording of every text patients get. Admins change it; reception sees it. */
+function TextsCard({
+  texts,
+  noReply,
+  site,
+  canChange,
+  onSaved,
+}: {
+  texts: SmsTextEntry[];
+  noReply: SmsReminderSettings["noReply"];
+  site: string;
+  canChange: boolean;
+  onSaved: () => void;
+}) {
+  const initial = () => Object.fromEntries(texts.map((t) => [t.key, t.body])) as Record<SmsTextKey, string>;
+  const [form, setForm] = useState(initial);
+  const [busy, setBusy] = useState(false);
+  const [message, setMessage] = useState<{ ok: boolean; text: string } | null>(null);
+  const areas = useRef<Partial<Record<SmsTextKey, HTMLTextAreaElement | null>>>({});
+  useEffect(() => setForm(initial()), [texts]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // An example visit for the preview: tomorrow at 10:00.
+  const sample = new Date();
+  sample.setDate(sample.getDate() + 1);
+  sample.setHours(10, 0, 0, 0);
+
+  const set = (key: SmsTextKey, body: string) => {
+    setForm((f) => ({ ...f, [key]: body }));
+    setMessage(null);
+  };
+  const insert = (key: SmsTextKey, name: string) => {
+    const el = areas.current[key];
+    const body = form[key];
+    const at = el ? el.selectionStart : body.length;
+    const end = el ? el.selectionEnd : body.length;
+    const tag = `{${name}}`;
+    set(key, body.slice(0, at) + tag + body.slice(end));
+    requestAnimationFrame(() => {
+      el?.focus();
+      el?.setSelectionRange(at + tag.length, at + tag.length);
+    });
+  };
+  const changed = texts.filter((t) => form[t.key] !== t.body);
+
+  const save = async (e: FormEvent) => {
+    e.preventDefault();
+    setBusy(true);
+    try {
+      await api.saveSmsTexts(Object.fromEntries(changed.map((t) => [t.key, form[t.key]])));
+      setMessage({ ok: true, text: "Zapisano. Nowe SMS-y pójdą z tą treścią." });
+      onSaved();
+    } catch (err) {
+      setMessage({ ok: false, text: (err as Error).message });
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <section className="rounded-lg border border-border bg-surface">
+      <h2 className="border-b border-border px-4 py-2.5 text-sm font-semibold">Treści SMS-ów</h2>
+      <form onSubmit={save} className="space-y-5 p-3 sm:p-4">
+        <p className="text-xs text-muted-foreground">
+          Wstawki w nawiasach klamrowych Horarium uzupełnia przy wysyłce, np. {"{data}"} to data wizyty. Kliknij wstawkę pod polem, żeby ją dodać.
+          {" {brak_potwierdzenia}"} to zdanie „Brak potwierdzenia oznacza rezygnację z wizyty.”, dodawane tylko wtedy, gdy przy braku odpowiedzi
+          wizyta jest odwoływana. Polskie znaki skracają jeden SMS do 70 znaków; dłuższy tekst idzie w kilku częściach.
+        </p>
+        {texts.map((t) => {
+          const body = form[t.key];
+          const preview = renderSmsText(body.trim() || t.default, { startsAt: sample, site, noReply });
+          const len = smsLength(preview);
+          return (
+            <div key={t.key} className="space-y-1.5">
+              <div className="flex flex-wrap items-baseline gap-x-2">
+                <Label htmlFor={`sms-text-${t.key}`}>{t.label}</Label>
+                {t.body !== t.default && <span className="text-xs text-amber-700 dark:text-amber-400">zmieniona</span>}
+                <span className="text-xs text-muted-foreground">{t.when}</span>
+              </div>
+              <textarea
+                id={`sms-text-${t.key}`}
+                ref={(el) => {
+                  areas.current[t.key] = el;
+                }}
+                rows={t.key === "reminder" ? 5 : 2}
+                maxLength={640}
+                readOnly={!canChange}
+                value={body}
+                onChange={(e) => set(t.key, e.target.value)}
+                className="w-full rounded-md border border-input bg-surface px-3 py-2 text-sm read-only:bg-muted"
+              />
+              <div className="flex flex-wrap items-center gap-1.5 text-xs">
+                {canChange &&
+                  t.vars.map((v) => (
+                    <button
+                      key={v}
+                      type="button"
+                      className="rounded border border-border px-1.5 py-0.5 font-mono hover:bg-muted"
+                      onClick={() => insert(t.key, v)}
+                    >
+                      {`{${v}}`}
+                    </button>
+                  ))}
+                <span className="text-muted-foreground">
+                  {len.chars} znaków · {len.parts} {smsWord(len.parts)}
+                </span>
+                {canChange && body !== t.default && (
+                  <button type="button" className="ml-auto text-muted-foreground underline hover:text-foreground" onClick={() => set(t.key, t.default)}>
+                    Przywróć domyślną
+                  </button>
+                )}
+              </div>
+              <div className="rounded-md bg-muted px-3 py-2 text-xs whitespace-pre-line">{preview}</div>
+            </div>
+          );
+        })}
+        {canChange ? (
+          <div className="flex items-center gap-3">
+            <Button type="submit" disabled={busy || changed.length === 0}>
+              Zapisz treści
+            </Button>
+            {message && <span className={`text-sm ${message.ok ? "text-muted-foreground" : "text-destructive"}`}>{message.text}</span>}
+          </div>
+        ) : (
+          <p className="text-xs text-muted-foreground">Treści zmienia administrator.</p>
         )}
       </form>
     </section>

@@ -405,6 +405,15 @@ export interface SmsRemindersOverview {
     patientName: string | null;
   }[];
   preview: string;
+  texts: SmsTextEntry[];
+}
+export interface SmsTextEntry {
+  key: SmsTextKey;
+  body: string;
+  default: string;
+  label: string;
+  when: string;
+  vars: string[];
 }
 export interface ScheduleBlock {
   id: number;
@@ -416,6 +425,7 @@ export interface ScheduleBlock {
 }
 
 import type { Answers, IntakeForm, PatientDraft } from "../../../src/intake-form.ts";
+import type { SmsTextKey } from "../../../src/sms-texts.ts";
 
 export type KioskState =
   | { paired: false; sites: Site[] }
@@ -589,6 +599,7 @@ export const api = {
     request<{ id: number }>("POST", "/api/cash", body),
   smsReminders: () => request<SmsRemindersOverview>("GET", "/api/sms-reminders"),
   saveSmsReminderSettings: (body: SmsReminderSettings) => request<SmsReminderSettings>("PUT", "/api/sms-reminders/settings", body),
+  saveSmsTexts: (texts: Partial<Record<SmsTextKey, string | null>>) => request<{ ok: true }>("PUT", "/api/sms-texts", { texts }),
   smsReminderDone: (id: number) => request<{ ok: true }>("POST", `/api/sms-reminders/${id}/done`),
   smsInboxDone: (id: number) => request<{ ok: true }>("POST", `/api/sms-inbox/${id}/done`),
   saveTreatment: (id: number, text: string | null) =>

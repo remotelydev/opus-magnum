@@ -6,6 +6,7 @@ import { createUser } from "./auth.js";
 import type { Db } from "./db.js";
 import { handleIncomingSms, inSendingHours, parseReply, reminderText, remindersTick } from "./reminders.js";
 import type { SendSms } from "./sms.js";
+import { renderSmsText, SMS_TEXT_DEFAULTS, smsLength, unknownSmsVars } from "./sms-texts.js";
 import { freshDb, TEST_DATABASE_URL } from "./test-db.js";
 
 test("parseReply: a clear TAK or NIE, with polite extras, and nothing it could misread", () => {
@@ -29,6 +30,19 @@ test("reminder text is the clinic's Versum wording, with the cancel line only un
       "Pozdrawiamy!",
   );
   assert.doesNotMatch(reminderText(new Date("2026-11-30T12:45:00Z"), "keep"), /Brak potwierdzenia/);
+});
+
+test("SMS texts: placeholders filled in, an empty line leaves no gap, typos caught, length counted", () => {
+  const at = new Date("2026-12-02T09:00:00Z");
+  assert.equal(renderSmsText("Wizyta {data} o {godzina}, {placówka}.", { startsAt: at, site: "Turek" }), "Wizyta 02.12.2026 o 10:00, Turek.");
+  assert.equal(renderSmsText("A\n\n{brak_potwierdzenia}\n\nB", { noReply: "keep" }), "A\n\nB");
+  assert.equal(renderSmsText("{nieznana} zostaje"), "{nieznana} zostaje");
+  assert.deepEqual(unknownSmsVars("confirmed", "{data} {godz} {placówka}"), ["godz", "placówka"]);
+  assert.deepEqual(unknownSmsVars("reminder", SMS_TEXT_DEFAULTS.reminder), []);
+  assert.deepEqual(smsLength("Dzien dobry"), { chars: 11, parts: 1, unicode: false });
+  assert.deepEqual(smsLength("x".repeat(161)), { chars: 161, parts: 2, unicode: false });
+  assert.deepEqual(smsLength("Dzień dobry"), { chars: 11, parts: 1, unicode: true });
+  assert.deepEqual(smsLength("ą".repeat(71)), { chars: 71, parts: 2, unicode: true });
 });
 
 test("sending hours are clinic-local", () => {
@@ -96,7 +110,7 @@ describe("SMS reminders", { skip: TEST_DATABASE_URL ? false : "TEST_DATABASE_URL
   beforeEach(async () => {
     outbox = [];
     gatewayUp = true;
-    await db.query("DELETE FROM sms_inbox; DELETE FROM sms_reminders; DELETE FROM appointments; DELETE FROM patients;");
+    await db.query("DELETE FROM sms_inbox; DELETE FROM sms_reminders; DELETE FROM appointments; DELETE FROM patients; DELETE FROM sms_texts;");
     await db.query("UPDATE sms_reminder_settings SET enabled = true, no_reply = 'keep', hours_before = 24, reply_hours = 6, window_start = '09:00', window_end = '20:00', test_phones = '{}'");
   });
 
@@ -273,6 +287,32 @@ describe("SMS reminders", { skip: TEST_DATABASE_URL ? false : "TEST_DATABASE_URL
     assert.equal((await call("PUT", "/api/sms-reminders/settings", "admin", { ...body, testPhones: ["abc"] })).status, 400);
     assert.deepEqual((await call("PUT", "/api/sms-reminders/settings", "admin", body)).body.testPhones, ["+48501655027"], "left out: kept");
     assert.deepEqual(read.body.gateway, { sending: true, receiving: false });
+  });
+
+  test("texts: admins change the wording, reminders and answers use it, a reset brings back the default", async () => {
+    const reminder = "Przypominamy: {data} {godzina}, {placówka}. Odpisz TAK lub NIE.";
+    assert.equal((await call("PUT", "/api/sms-texts", "recepcja", { texts: { reminder } })).status, 403);
+    const typo = await call("PUT", "/api/sms-texts", "admin", { texts: { confirmed: "Do zobaczenia {godz}" } });
+    assert.equal(typo.status, 400);
+    assert.match(typo.body.error, /\{godz\}/);
+    const saved = await call("PUT", "/api/sms-texts", "admin", { texts: { reminder, confirmed: "Dziękujemy, do zobaczenia {data}!" } });
+    assert.equal(saved.status, 200);
+
+    const read = await call("GET", "/api/sms-reminders", "recepcja");
+    const entry = read.body.texts.find((t: { key: string }) => t.key === "reminder");
+    assert.equal(entry.body, reminder);
+    assert.equal(entry.default, SMS_TEXT_DEFAULTS.reminder);
+    assert.match(read.body.preview, /^Przypominamy: /);
+
+    await visit(hours(22));
+    await remindersTick(db, send, NOW);
+    const site = (await db.query("SELECT name FROM sites WHERE id = 'turek'")).rows[0].name;
+    assert.equal(outbox[0].text, renderSmsText(reminder, { startsAt: hours(22), site }));
+    await handleIncomingSms(db, send, { from: "+48600100200", text: "TAK" }, NOW);
+    assert.equal(outbox[1].text, renderSmsText("Dziękujemy, do zobaczenia {data}!", { startsAt: hours(22) }));
+
+    await call("PUT", "/api/sms-texts", "admin", { texts: { reminder: "", confirmed: SMS_TEXT_DEFAULTS.confirmed } });
+    assert.equal((await db.query("SELECT count(*)::int AS n FROM sms_texts")).rows[0].n, 0, "empty or default: back to the default");
   });
 
   test("the calendar shows each visit's reminder state", async () => {

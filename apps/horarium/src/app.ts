@@ -22,7 +22,7 @@ import { registerHiddenReports } from "./hidden-reports.js";
 import { registerIntake } from "./intake.js";
 import { createLoginLimiter, type LoginLimiter } from "./login-limit.js";
 import { normalizePhone } from "./phone.js";
-import { registerReminders, type SmsGatewayStatus } from "./reminders.js";
+import { loadSmsTexts, registerReminders, type SmsGatewayStatus } from "./reminders.js";
 import { movedVisitText, type SendSms } from "./sms.js";
 import { registerServices } from "./services.js";
 import { CLINIC_TZ, registerSettings } from "./settings.js";
@@ -868,7 +868,7 @@ export function buildApp(db: Db, opts: AppOptions = {}): FastifyInstance {
       [patientId, next.siteId],
     );
     if (!rows[0]?.phone) return fail("pacjent nie ma numeru telefonu");
-    const result = await opts.sendSms(rows[0].phone, movedVisitText(new Date(next.startsAt), rows[0].site_name));
+    const result = await opts.sendSms(rows[0].phone, movedVisitText(new Date(next.startsAt), rows[0].site_name, (await loadSmsTexts(db)).moved));
     if (!result.sent) return fail(result.reason ?? "nieznany błąd bramki");
     await audit(db, userId, "appointment.notify", "appointment", appointmentId, { channel: "sms", sent: true });
     return `Wysłano SMS do pacjenta (${rows[0].phone}).`;
