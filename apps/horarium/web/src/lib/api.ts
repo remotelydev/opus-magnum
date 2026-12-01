@@ -301,7 +301,7 @@ export interface VisitHistoryData {
   events: VisitEvent[];
 }
 /** "deleted" only comes from the Versum import: a visit removed there, kept for the history. */
-export type AppointmentStatus = "booked" | "confirmed" | "cancelled" | "no_show" | "done" | "deleted";
+export type AppointmentStatus = "booked" | "confirmed" | "arrived" | "cancelled" | "no_show" | "done" | "deleted";
 export interface Payment {
   method: string;
   methodLabel: string | null;

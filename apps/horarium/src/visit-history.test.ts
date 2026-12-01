@@ -212,6 +212,37 @@ describe("visit history API", { skip: TEST_DATABASE_URL ? false : "TEST_DATABASE
     assert.equal((await call("GET", "/api/appointments/999999/history", "recepcja")).status, 404);
   });
 
+  test("\"Obecny\": reception marks the patient in, the change goes to the visit's history, and it can be taken back", async () => {
+    const id = (
+      await call("POST", "/api/appointments", "recepcja", {
+        siteId: "turek",
+        staffId: jan,
+        title: "Kontrola",
+        startsAt: "2026-12-02T10:00:00Z",
+        endsAt: "2026-12-02T10:30:00Z",
+      })
+    ).body.id;
+    await call("PATCH", `/api/appointments/${id}`, "recepcja", { status: "confirmed" });
+    assert.equal((await call("PATCH", `/api/appointments/${id}`, "recepcja", { status: "arrived" })).status, 200);
+    const status = async () => (await db.query("SELECT status FROM appointments WHERE id = $1", [id])).rows[0].status;
+    assert.equal(await status(), "arrived");
+    await call("PATCH", `/api/appointments/${id}`, "recepcja", { status: "confirmed" });
+    const events = (await call("GET", `/api/appointments/${id}/history`, "recepcja")).body.events as { by: string; changes: unknown[] }[];
+    assert.deepEqual(events.slice(1).map((e) => e.changes), [
+      [{ field: "status", from: "booked", to: "confirmed" }],
+      [{ field: "status", from: "confirmed", to: "arrived" }],
+      [{ field: "status", from: "arrived", to: "confirmed" }],
+    ]);
+    assert.equal(events[2].by, "Ewa z recepcji");
+    // An arrived visit still holds its slot.
+    await call("PATCH", `/api/appointments/${id}`, "recepcja", { status: "arrived" });
+    const clash = await call("POST", "/api/appointments", "recepcja", {
+      siteId: "turek", staffId: jan, title: "Inna", startsAt: "2026-12-02T10:00:00Z", endsAt: "2026-12-02T10:30:00Z",
+    });
+    assert.notEqual(clash.status, 201);
+    assert.equal((await call("PATCH", `/api/appointments/${id}`, "recepcja", { status: "present" })).status, 400);
+  });
+
   test("a new term picked in the week view: another day and clinic in one change, and the week lists only that doctor", async () => {
     const id = (
       await call("POST", "/api/appointments", "recepcja", {

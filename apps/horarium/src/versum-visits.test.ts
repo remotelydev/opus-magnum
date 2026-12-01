@@ -83,6 +83,10 @@ test("normalizeVisit maps Versum statuses and tags", () => {
   assert.equal(normalizeVisit(calendarVisit(2, { tags: [{ id: 521798, title: "odwołano" }] }), names)!.status, "cancelled");
   assert.equal(normalizeVisit(calendarVisit(3, { finalized: false }), names)!.status, "confirmed");
   assert.equal(normalizeVisit(calendarVisit(4, { finalized: false, tags: [] }), names)!.status, "booked");
+  const arrived = normalizeVisit(calendarVisit(6, { finalized: false, tags: [{ id: 1, title: "obecny" }, { id: 2, title: "sms" }] }), names)!;
+  assert.equal(arrived.status, "arrived", "tag \"obecny\" on an open visit: the patient came in");
+  assert.deepEqual(arrived.tags, ["sms"]);
+  assert.equal(normalizeVisit(calendarVisit(7, { tags: [{ id: 1, title: "obecny" }] }), names)!.status, "done", "closed wins");
   assert.equal(normalizeVisit(deletedVisit(5), names)!.status, "deleted");
 });
 

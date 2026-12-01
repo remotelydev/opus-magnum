@@ -23,6 +23,9 @@
   --dp-status-confirmed: oklch(0.962 0.044 157);
   --dp-status-confirmed-accent: oklch(0.596 0.145 163);
   --dp-status-confirmed-foreground: oklch(0.262 0.051 173);
+  --dp-status-arrived: oklch(0.943 0.029 295);
+  --dp-status-arrived-accent: oklch(0.541 0.281 293);
+  --dp-status-arrived-foreground: oklch(0.283 0.141 291);
   --dp-status-done: oklch(0.968 0.007 248);
   --dp-status-done-accent: oklch(0.554 0.046 257);
   --dp-status-done-foreground: oklch(0.372 0.044 257);
@@ -62,6 +65,9 @@
     --dp-status-confirmed: oklch(0.262 0.051 173);
     --dp-status-confirmed-accent: oklch(0.596 0.145 163);
     --dp-status-confirmed-foreground: oklch(0.962 0.044 157);
+    --dp-status-arrived: oklch(0.283 0.141 291);
+    --dp-status-arrived-accent: oklch(0.541 0.281 293);
+    --dp-status-arrived-foreground: oklch(0.943 0.029 295);
     --dp-status-done: oklch(0.279 0.041 260);
     --dp-status-done-accent: oklch(0.554 0.046 257);
     --dp-status-done-foreground: oklch(0.869 0.022 252);
@@ -98,6 +104,9 @@
   --dp-status-confirmed: oklch(0.262 0.051 173);
   --dp-status-confirmed-accent: oklch(0.596 0.145 163);
   --dp-status-confirmed-foreground: oklch(0.962 0.044 157);
+  --dp-status-arrived: oklch(0.283 0.141 291);
+  --dp-status-arrived-accent: oklch(0.541 0.281 293);
+  --dp-status-arrived-foreground: oklch(0.943 0.029 295);
   --dp-status-done: oklch(0.279 0.041 260);
   --dp-status-done-accent: oklch(0.554 0.046 257);
   --dp-status-done-foreground: oklch(0.869 0.022 252);
@@ -133,6 +142,9 @@
   --color-status-confirmed: var(--dp-status-confirmed);
   --color-status-confirmed-accent: var(--dp-status-confirmed-accent);
   --color-status-confirmed-foreground: var(--dp-status-confirmed-foreground);
+  --color-status-arrived: var(--dp-status-arrived);
+  --color-status-arrived-accent: var(--dp-status-arrived-accent);
+  --color-status-arrived-foreground: var(--dp-status-arrived-foreground);
   --color-status-done: var(--dp-status-done);
   --color-status-done-accent: var(--dp-status-done-accent);
   --color-status-done-foreground: var(--dp-status-done-foreground);

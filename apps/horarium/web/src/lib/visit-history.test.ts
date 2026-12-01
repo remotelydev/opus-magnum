@@ -26,6 +26,9 @@ test("headline and author", () => {
   const moved = { at: "", by: null, kind: "changed" as const, changes: [{ field: "time" as const, from: null, to: { startsAt: "", endsAt: "" } }] };
   assert.equal(headline(moved), "Przełożona");
   assert.equal(headline({ ...moved, changes: [{ field: "status", from: "booked", to: "cancelled" }] }), "Odwołana");
+  assert.equal(headline({ ...moved, changes: [{ field: "status", from: "confirmed", to: "arrived" }] }), "Pacjent przyszedł");
+  assert.equal(headline({ ...moved, changes: [{ field: "status", from: "arrived", to: "confirmed" }] }), "Cofnięto „Obecny”");
+  assert.equal(describeChange({ field: "status", from: "booked", to: "arrived" }), "Status: Umówiona → Obecny");
   assert.equal(author({ ...moved, via: "sms", note: "Odpowiedź pacjenta na przypomnienie SMS" }), "pacjent (SMS)");
   assert.equal(author({ ...moved, kind: "created", via: "versum" }), "nie wiadomo kto");
 });

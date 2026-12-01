@@ -40,7 +40,7 @@ const WRITE_ROLES: Role[] = ["admin", "reception"];
 const ADMIN: Role[] = ["admin"];
 const ALL: Role[] = [...ROLES];
 
-const APPOINTMENT_STATUSES = ["booked", "confirmed", "cancelled", "no_show", "done"] as const;
+const APPOINTMENT_STATUSES = ["booked", "confirmed", "arrived", "cancelled", "no_show", "done"] as const;
 const PG_EXCLUSION_VIOLATION = "23P01";
 const PG_UNIQUE_VIOLATION = "23505";
 const PG_FK_VIOLATION = "23503";

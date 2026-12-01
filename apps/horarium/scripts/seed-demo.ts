@@ -278,6 +278,8 @@ function status(v: Visit, nowMinute: number): string {
   const r = rand();
   if (past) return r < 0.86 ? "done" : r < 0.93 ? "cancelled" : "no_show";
   if (r < 0.06) return "cancelled";
+  // Today's patient in the chair or due in the next quarter of an hour has come in: "Obecny".
+  if (v.offset === 0 && v.start <= nowMinute + 15) return "arrived";
   return v.offset <= 2 && r < 0.65 ? "confirmed" : "booked";
 }
 
