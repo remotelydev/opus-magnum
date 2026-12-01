@@ -2,9 +2,26 @@
 // "Przypomnienia SMS" page; what they have not changed uses the default below. No imports, so the
 // web page renders the same preview as the server sends.
 
-export type SmsTextKey = "reminder" | "moved" | "confirmed" | "cancelled" | "noReplyCancelled" | "unclear" | "severalVisits";
+export type SmsTextKey =
+  | "reminder"
+  | "moved"
+  | "confirmed"
+  | "cancelled"
+  | "noReplyCancelled"
+  | "unclear"
+  | "severalVisits"
+  | "planReminder";
 
-export const SMS_TEXT_KEYS: SmsTextKey[] = ["reminder", "moved", "confirmed", "cancelled", "noReplyCancelled", "unclear", "severalVisits"];
+export const SMS_TEXT_KEYS: SmsTextKey[] = [
+  "reminder",
+  "moved",
+  "confirmed",
+  "cancelled",
+  "noReplyCancelled",
+  "unclear",
+  "severalVisits",
+  "planReminder",
+];
 
 export type SmsTexts = Record<SmsTextKey, string>;
 
@@ -33,6 +50,11 @@ export const SMS_TEXT_INFO: Record<SmsTextKey, { label: string; when: string; va
     when: "Gdy pacjent odpisze NIE, a na jego numer jest umówionych kilka wizyt.",
     vars: [],
   },
+  planReminder: {
+    label: "Przypomnienie o kontynuacji leczenia",
+    when: "Gdy rejestracja wyśle je z planu leczenia pacjenta, który nie umówił kolejnego etapu (treść można zmienić przed wysłaniem).",
+    vars: ["placówka", "telefon"],
+  },
 };
 
 /** What {brak_potwierdzenia} turns into under the "cancel" policy; under "keep" it disappears. */
@@ -53,6 +75,8 @@ export const SMS_TEXT_DEFAULTS: SmsTexts = {
     "DentaPlus+: z powodu braku potwierdzenia wizyta {data} godz. {godzina} została odwołana. Aby umówić nowy termin, prosimy o kontakt z rejestracją.",
   unclear: "DentaPlus+: nie rozpoznaliśmy odpowiedzi. Prosimy odpisać TAK (potwierdzam wizytę) lub NIE (odwołuję).",
   severalVisits: "DentaPlus+: na ten numer są umówione różne wizyty. Rejestracja skontaktuje się, aby ustalić, którą odwołać.",
+  planReminder:
+    "Klinika DentaPlus+ przypomina o kontynuacji rozpoczętego leczenia. Prosimy o kontakt w celu umówienia kolejnej wizyty: {telefon} ({placówka}). Pozdrawiamy!",
 };
 
 export const SMS_TEXT_MAX = 640;

@@ -30,6 +30,7 @@ import { CLINIC_TZ, registerSettings } from "./settings.js";
 import { registerStatistics } from "./statistics.js";
 import { afterPassword, registerTwoFactor, type TwoFactorConfig } from "./two-factor.js";
 import { registerAccounts } from "./accounts.js";
+import { registerTreatmentPlans } from "./treatment-plans.js";
 
 declare module "fastify" {
   interface FastifyRequest {
@@ -417,6 +418,8 @@ export function buildApp(db: Db, opts: AppOptions = {}): FastifyInstance {
   registerReminders(app, db, { desk: guard(WRITE_ROLES), admin: guard(ADMIN) }, opts.smsGateway ?? (() => ({ sending: Boolean(opts.sendSms), receiving: false })));
   if (twoFactor) registerTwoFactor(app, db, { limiter, config: twoFactor, admin: guard(ADMIN) });
   registerAccounts(app, db, { admin: guard(ADMIN), limiter: signupLimiter, twoFactor });
+  // Plans are written and ticked off by doctors and hygienists; everyone reads them and records contacts.
+  registerTreatmentPlans(app, db, { read: guard(ALL), plan: guard(["admin", "doctor", "hygienist"]), contact: guard(ALL) }, opts.sendSms);
 
   // --- patients ---------------------------------------------------------------------------
   app.get<{ Querystring: { q?: string; limit?: number } }>(
