@@ -160,4 +160,38 @@ describe("importVisits", { skip: !TEST_DATABASE_URL }, () => {
       (e: { code?: string }) => e.code === "23P01",
     );
   });
+
+  test("history-only refreshes the raw record and leaves appointments changed in Horarium alone", async () => {
+    await importVisits(db, [calendarVisit(20, { start: "2025-04-01T10:00:00.000+02:00", end: "2025-04-01T10:30:00.000+02:00" })], STAFF);
+    const ref = "SELECT a.* FROM appointments a JOIN import_refs r ON r.entity_id = a.id AND r.entity = 'appointment' AND r.source_id = '20'";
+    const id = (await db.query(ref)).rows[0].id;
+    // Changed in Horarium after go-live: moved, notes edited, marked present.
+    await db.query(
+      "UPDATE appointments SET starts_at = '2025-04-01T12:00:00+02', ends_at = '2025-04-01T12:30:00+02', status = 'confirmed', treatment_notes = 'z Horarium', tags = '{obecny}' WHERE id = $1",
+      [id],
+    );
+    await db.query("INSERT INTO appointment_payments (appointment_id, method, amount, source) VALUES ($1, 'cash', 50, 'desk')", [id]);
+    const before = (await db.query(ref)).rows[0];
+    const paymentsBefore = (await db.query("SELECT method, amount, source FROM appointment_payments WHERE appointment_id = $1 ORDER BY id", [id])).rows;
+
+    const report = await importVisits(
+      db,
+      [
+        { ...calendarVisit(20, { description: "z Versum" }), versions: "<div class='inner event_versions'></div>" },
+        calendarVisit(21, { start: "2025-04-02T10:00:00.000+02:00", end: "2025-04-02T10:30:00.000+02:00" }), // not in Horarium
+      ],
+      STAFF,
+      { historyOnly: true },
+    );
+    assert.equal(report.historyUpdated, 1);
+    assert.deepEqual([report.inserted, report.updated], [0, 0]);
+    assert.deepEqual(report.skipped, { "wizyty nie ma w Horarium (tryb tylko historia)": 1 });
+
+    assert.deepEqual((await db.query(ref)).rows[0], before, "the appointment is untouched");
+    assert.deepEqual((await db.query("SELECT method, amount, source FROM appointment_payments WHERE appointment_id = $1 ORDER BY id", [id])).rows, paymentsBefore);
+    const raw = (await db.query("SELECT data FROM import_raw WHERE source = 'versum' AND entity = 'appointment' AND source_id = '20'")).rows[0].data;
+    assert.equal(raw.versions, "<div class='inner event_versions'></div>");
+    assert.equal((await db.query("SELECT count(*)::int AS n FROM import_refs WHERE entity = 'appointment' AND source_id = '21'")).rows[0].n, 0);
+    assert.equal((await db.query("SELECT count(*)::int AS n FROM import_raw WHERE source_id = '21'")).rows[0].n, 0);
+  });
 });
