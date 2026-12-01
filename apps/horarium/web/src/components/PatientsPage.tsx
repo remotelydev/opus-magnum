@@ -9,6 +9,7 @@ import { BookingDialog } from "./BookingDialog.tsx";
 import { Attachments, DentalHistory } from "./CardExtras.tsx";
 import { PatientHistory } from "./PatientHistory.tsx";
 import { VisitHistory } from "./VisitHistory.tsx";
+import { splitVisits } from "../lib/visits.ts";
 
 type PatientCard = Patient & PatientCardDetails & { appointments: Appointment[] };
 
@@ -265,8 +266,9 @@ function PatientCardView({
   }
 
   const now = Date.now();
-  const upcoming = card.appointments.filter((a) => new Date(a.startsAt).getTime() >= now).reverse();
-  const past = card.appointments.filter((a) => new Date(a.startsAt).getTime() < now);
+  const split = splitVisits(card.appointments, now);
+  const upcoming = split.upcoming.reverse();
+  const past = split.past;
   const all = site === ALL_SITES;
   const bookable = staff.filter((s) => s.active && (all || s.sites.includes(site)));
   const visitList = (list: Appointment[]) => (

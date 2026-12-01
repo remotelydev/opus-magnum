@@ -453,6 +453,16 @@ export function buildApp(db: Db, opts: AppOptions = {}): FastifyInstance {
         req.params.id,
       ]);
       const appointments: Record<string, unknown>[] = visits.rows.map(appointmentRow);
+      // What was done at each closed visit, by name (prices stay with the payments, for admins only).
+      if (appointments.length) {
+        const done = await db.query(
+          "SELECT appointment_id, name FROM appointment_services WHERE appointment_id = ANY($1) ORDER BY appointment_id, position, id",
+          [appointments.map((a) => a.id)],
+        );
+        const byVisit = new Map<number, string[]>();
+        for (const r of done.rows) byVisit.set(r.appointment_id, [...(byVisit.get(r.appointment_id) ?? []), r.name]);
+        for (const a of appointments) a.services = byVisit.get(a.id as number) ?? [];
+      }
       // Payments (amounts) only for admins.
       if (req.user!.role === "admin" && appointments.length) {
         const paid = await db.query(
