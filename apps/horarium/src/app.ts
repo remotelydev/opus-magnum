@@ -52,6 +52,8 @@ const MAX_RANGE_DAYS = 42;
 const LIVE_STATUSES = new Set(["booked", "confirmed", "arrived", "done"]);
 /** `site=all` in the calendar's reads: both clinics at once ("Wszystkie" in the site switcher). */
 const ALL_SITES = "all";
+/** The discreet mark's reasons; the reception UI words them (web/src/lib/attention.ts). */
+export const ATTENTION_CODES = ["late", "no_show", "anxious", "difficult", "demanding", "hearing", "language", "payments", "companion"];
 
 /** Largest file reception can add to a patient card. */
 export const MAX_ATTACHMENT_MB = 20;
@@ -142,6 +144,17 @@ function patientRow(r: Record<string, unknown>) {
     marketingConsent: r.marketing_consent ?? false,
     importedFrom: r.import_data ? "versum" : null,
     createdAt: r.created_at instanceof Date ? r.created_at.toISOString() : null,
+    medical: {
+      generalDiseases: r.general_diseases ?? null,
+      medications: r.medications ?? null,
+      anticoagulants: r.anticoagulants ?? null,
+      allergies: r.allergies ?? null,
+      other: r.medical_other ?? null,
+      lastCbctOn: r.last_cbct_on ?? null,
+      lastOpgOn: r.last_opg_on ?? null,
+    },
+    attention: r.attention ?? [],
+    attentionNote: r.attention_note ?? null,
   };
 }
 
@@ -211,6 +224,9 @@ function appointmentRow(r: Record<string, unknown>) {
     // The patient's note ("nie umawiać do…") and "brak przypomnienia", so the calendar can show them.
     patientNote: r.patient_note ?? null,
     patientNoReminders: r.patient_no_reminders ?? false,
+    // The discreet staff-only mark, so the calendar block can carry its small symbol.
+    patientAttention: (r.patient_attention as string[] | null | undefined) ?? [],
+    patientAttentionNote: r.patient_attention_note ?? null,
     // "Pacjent pierwszorazowy": no visit of theirs before this one actually took place (see APPOINTMENT_SELECT).
     firstVisit: r.first_visit ?? false,
     // A double booking: booked on purpose next to another visit of the same person (or imported so from Versum).
@@ -224,6 +240,7 @@ const APPOINTMENT_SELECT = `
   SELECT a.*, s.name AS service_name,
          CASE WHEN p.id IS NULL THEN NULL ELSE p.first_name || ' ' || p.last_name END AS patient_name,
          p.description AS patient_note, p.no_reminders AS patient_no_reminders,
+         p.attention AS patient_attention, p.attention_note AS patient_attention_note,
          (SELECT r.status FROM sms_reminders r WHERE r.appointment_id = a.id AND r.starts_at = a.starts_at) AS sms_reminder,
          -- First-time patient: no earlier visit that took place (closed, or "Obecny"), the Versum history included,
          -- since imported visits are ordinary rows here. Same "done" rule as "nowi" in the statistics.
@@ -786,6 +803,93 @@ export function buildApp(db: Db, opts: AppOptions = {}): FastifyInstance {
       if (!rowCount) return reply.code(404).send({ error: "Nie ma takiego pacjenta." });
       // Field names only: the change log must not copy medical content around.
       await audit(db, req.user!.id, "patient.update", "patient", req.params.id, { fields: keys });
+      return { ok: true };
+    },
+  );
+
+  // The doctor's panel on the card: diseases, medicines (anticoagulants apart), allergies, other history and the
+  // dates of the last CBCT and OPG. Everyone who treats or registers the patient keeps it up to date; the change
+  // log names the fields only, never the medical text.
+  const medicalColumns: Record<string, string> = {
+    generalDiseases: "general_diseases",
+    medications: "medications",
+    anticoagulants: "anticoagulants",
+    allergies: "allergies",
+    other: "medical_other",
+    lastCbctOn: "last_cbct_on",
+    lastOpgOn: "last_opg_on",
+  };
+  const medicalText = { type: ["string", "null"], maxLength: 5000 } as const;
+  const medicalDate = { type: ["string", "null"], pattern: "^\\d{4}-\\d{2}-\\d{2}$" } as const;
+  app.put<{ Params: { id: number }; Body: Record<string, string | null> }>(
+    "/api/patients/:id/medical",
+    { config: { access: "staff", audited: true },
+      preHandler: guard(ALL),
+      schema: {
+        params: { type: "object", properties: { id: { type: "integer" } } },
+        body: {
+          type: "object",
+          additionalProperties: false,
+          minProperties: 1,
+          properties: {
+            generalDiseases: medicalText,
+            medications: medicalText,
+            anticoagulants: medicalText,
+            allergies: medicalText,
+            other: medicalText,
+            lastCbctOn: medicalDate,
+            lastOpgOn: medicalDate,
+          },
+        },
+      },
+    },
+    async (req, reply) => {
+      const keys = Object.keys(req.body).filter((k) => k in medicalColumns);
+      if (!keys.length) noFields();
+      const values = keys.map((k) => (typeof req.body[k] === "string" ? req.body[k]!.trim() || null : null));
+      for (const k of ["lastCbctOn", "lastOpgOn"]) {
+        const v = req.body[k];
+        const t = v ? Date.parse(`${v}T12:00:00Z`) : NaN;
+        if (v && (Number.isNaN(t) || new Date(t).toISOString().slice(0, 10) !== v)) {
+          return reply.code(400).send({ error: "Nieprawidłowa data zdjęcia." });
+        }
+      }
+      const { rowCount } = await db.query(
+        `UPDATE patients SET ${keys.map((k, i) => `${medicalColumns[k]} = $${i + 2}`).join(", ")}, updated_at = now() WHERE id = $1`,
+        [req.params.id, ...values],
+      );
+      if (!rowCount) return reply.code(404).send({ error: "Nie ma takiego pacjenta." });
+      await audit(db, req.user!.id, "patient.medical", "patient", req.params.id, { fields: keys });
+      return { ok: true };
+    },
+  );
+
+  // The discreet mark: a small symbol by the name wherever staff see the patient; what it means only on hover.
+  app.put<{ Params: { id: number }; Body: { codes: string[]; note: string | null } }>(
+    "/api/patients/:id/attention",
+    { config: { access: "staff", audited: true },
+      preHandler: guard(ALL),
+      schema: {
+        params: { type: "object", properties: { id: { type: "integer" } } },
+        body: {
+          type: "object",
+          additionalProperties: false,
+          required: ["codes", "note"],
+          properties: {
+            codes: { type: "array", maxItems: 20, uniqueItems: true, items: { enum: ATTENTION_CODES } },
+            note: { type: ["string", "null"], maxLength: 500 },
+          },
+        },
+      },
+    },
+    async (req, reply) => {
+      const note = req.body.note?.trim() || null;
+      const { rowCount } = await db.query(
+        "UPDATE patients SET attention = $2, attention_note = $3, updated_at = now() WHERE id = $1",
+        [req.params.id, req.body.codes, note],
+      );
+      if (!rowCount) return reply.code(404).send({ error: "Nie ma takiego pacjenta." });
+      await audit(db, req.user!.id, "patient.attention", "patient", req.params.id, { set: req.body.codes.length > 0 || note !== null });
       return { ok: true };
     },
   );
