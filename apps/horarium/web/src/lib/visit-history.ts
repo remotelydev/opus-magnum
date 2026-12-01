@@ -65,13 +65,15 @@ export function headline(e: VisitEvent): string {
   if (e.changes.some((c) => c.field === "time")) return to === "cancelled" ? "Przełożona i odwołana" : "Przełożona";
   if (to === "cancelled") return "Odwołana";
   if (to === "deleted") return "Usunięta";
-  if (to === "confirmed") return "Potwierdzona";
+  if (to === "arrived") return "Pacjent przyszedł";
+  if (to === "confirmed") return status && "from" in status && status.from === "arrived" ? "Cofnięto „Obecny”" : "Potwierdzona";
   if (to === "no_show") return "Pacjent nie przyszedł";
   if (to === "done") return "Zakończona";
   if (to === "booked") return "Przywrócona";
   const tags = e.changes.find((c) => c.field === "tags");
   const added = tags && "added" in tags ? tags.added.map((t) => t.toLowerCase()) : [];
   if (added.includes("odwołano")) return "Odwołana";
+  if (added.includes("obecny")) return "Pacjent przyszedł";
   if (added.includes("pacjent potwierdzony")) return "Potwierdzona";
   if (e.changes.some((c) => c.field === "staff" || c.field === "site")) return "Zmiana lekarza lub placówki";
   return "Zmieniona";

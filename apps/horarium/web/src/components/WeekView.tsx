@@ -17,6 +17,7 @@ import {
 } from "../lib/time.ts";
 import { dayLabel, dayPlan, siteAt, weekDays } from "../lib/week.ts";
 import { AppointmentPanel } from "./AppointmentPanel.tsx";
+import { ArrivedMark } from "./ArrivedMark.tsx";
 import { BookingDialog } from "./BookingDialog.tsx";
 import { MoveDialog } from "./MoveDialog.tsx";
 
@@ -359,6 +360,7 @@ export function WeekView({
                     >
                       <span className="font-medium">{formatMinutes(startMin)}</span>{" "}
                       <span>{a.patientName ?? a.title ?? "Blokada"}</span>
+                      {a.status === "arrived" && <ArrivedMark />}
                       {a.smsReminder && (
                         <span className="ml-1 font-semibold" title={SMS_REMINDER_LABEL[a.smsReminder]} aria-label={SMS_REMINDER_LABEL[a.smsReminder]}>
                           {SMS_REMINDER_MARK[a.smsReminder]}

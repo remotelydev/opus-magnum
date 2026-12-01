@@ -8,6 +8,7 @@ export type AppointmentStatusKey = AppointmentStatusToken | "deleted";
 export const STATUS_CLASSES: Record<AppointmentStatusToken, string> = {
   booked: "bg-status-booked border-status-booked-accent text-status-booked-foreground",
   confirmed: "bg-status-confirmed border-status-confirmed-accent text-status-confirmed-foreground",
+  arrived: "bg-status-arrived border-status-arrived-accent text-status-arrived-foreground font-medium",
   done: "bg-status-done border-status-done-accent text-status-done-foreground",
   no_show: "bg-status-no-show border-status-no-show-accent text-status-no-show-foreground",
   cancelled:
@@ -20,6 +21,7 @@ export const statusClasses = (status: AppointmentStatusKey) => STATUS_CLASSES[st
 export const STATUS_LABEL: Record<AppointmentStatusKey, string> = {
   booked: "Umówiona",
   confirmed: "Potwierdzona",
+  arrived: "Obecny",
   done: "Zakończona",
   no_show: "Nie przyszedł",
   cancelled: "Odwołana",

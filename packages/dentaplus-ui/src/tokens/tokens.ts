@@ -34,6 +34,9 @@ export const palette = {
   green100: "oklch(0.962 0.044 157)",
   green600: "oklch(0.596 0.145 163)",
   green950: "oklch(0.262 0.051 173)",
+  violet100: "oklch(0.943 0.029 295)",
+  violet600: "oklch(0.541 0.281 293)",
+  violet950: "oklch(0.283 0.141 291)",
 } as const;
 
 const p = palette;
@@ -64,6 +67,10 @@ export const color: Record<string, Pair> = {
   "status-confirmed": { light: p.green100, dark: p.green950 },
   "status-confirmed-accent": { light: p.green600, dark: p.green600 },
   "status-confirmed-foreground": { light: p.green950, dark: p.green100 },
+  // "Obecny": the patient is in the clinic. Violet, so it stands out from booked, confirmed and done.
+  "status-arrived": { light: p.violet100, dark: p.violet950 },
+  "status-arrived-accent": { light: p.violet600, dark: p.violet600 },
+  "status-arrived-foreground": { light: p.violet950, dark: p.violet100 },
   "status-done": { light: p.slate100, dark: p.slate800 },
   "status-done-accent": { light: p.slate500, dark: p.slate500 },
   "status-done-foreground": { light: p.slate700, dark: p.slate300 },
@@ -91,7 +98,7 @@ export const calendar = {
   columnMinWidth: "10rem",
 } as const;
 
-export type AppointmentStatusToken = "booked" | "confirmed" | "done" | "no_show" | "cancelled";
+export type AppointmentStatusToken = "booked" | "confirmed" | "arrived" | "done" | "no_show" | "cancelled";
 
 /** Token name prefix for an appointment status (`no_show` -> `status-no-show`). */
 export const statusToken = (status: AppointmentStatusToken) => `status-${status.replace("_", "-")}`;

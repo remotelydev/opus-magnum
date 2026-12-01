@@ -116,7 +116,7 @@ erDiagram
         text title
         timestamptz starts_at
         timestamptz ends_at
-        text status "booked | confirmed | cancelled | no_show | done"
+        text status "booked | confirmed | arrived | cancelled | no_show | done | deleted"
         text source "desk | bot | import"
         text notes
         int created_by FK

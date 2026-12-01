@@ -1,12 +1,12 @@
 import { Button } from "@opus-magnum/dentaplus-ui/components/button";
 import { Input, Label } from "@opus-magnum/dentaplus-ui/components/field";
+import { StatusBadge } from "@opus-magnum/dentaplus-ui/components/status";
 import { useEffect, useState } from "react";
 import {
   api,
   SMS_REMINDER_LABEL,
   STATUS_LABEL,
   type Appointment,
-  type AppointmentStatus,
   type Patient,
   type Service,
   type Site,
@@ -21,6 +21,7 @@ import { PatientNote } from "./PatientNote.tsx";
 import { PatientHistory } from "./PatientHistory.tsx";
 import { VisitHistory } from "./VisitHistory.tsx";
 import { formatMinutes, fromClinicTime, parseHhmm, toClinicTime } from "../lib/time.ts";
+import { statusActions } from "../lib/visits.ts";
 
 interface Props {
   appointment: Appointment;
@@ -47,8 +48,6 @@ interface Props {
 /** 1 zmiana, 2–4 zmiany, 5 zmian, 22 zmiany. */
 const changesWord = (n: number) =>
   n === 1 ? "zmiana" : n % 10 >= 2 && n % 10 <= 4 && (n % 100 < 12 || n % 100 > 14) ? "zmiany" : "zmian";
-
-const STATUS_ACTIONS: AppointmentStatus[] = ["confirmed", "done", "no_show", "cancelled", "booked"];
 
 export function AppointmentPanel({
   appointment: a,
@@ -170,7 +169,8 @@ export function AppointmentPanel({
             {formatMinutes(start.minutes)}–{formatMinutes(end.minutes)} · {doctor} · {siteName(sites, a.siteId)}
           </p>
           <p className="text-muted-foreground">
-            {a.serviceName ?? a.title ?? "Usługa spoza cennika"} · {STATUS_LABEL[a.status]}
+            {a.serviceName ?? a.title ?? "Usługa spoza cennika"} ·{" "}
+            <StatusBadge status={a.status} className="align-middle" />
             {a.source === "bot" ? " · umówione przez bota" : ""}
             {a.smsReminder ? ` · ${SMS_REMINDER_LABEL[a.smsReminder]}` : ""}
           </p>
@@ -209,18 +209,28 @@ export function AppointmentPanel({
       {canEdit && (
         <>
           <section className="flex flex-wrap gap-1.5">
-            {STATUS_ACTIONS.filter((s) => s !== a.status).map((s) => (
+            {statusActions(a.status, !!a.patientId, start.date <= toClinicTime(new Date()).date).map((s) => (
               <Button
                 key={s}
                 size="sm"
-                variant={s === "cancelled" ? "destructive" : "outline"}
+                variant={s === "cancelled" ? "destructive" : s === "arrived" ? "primary" : "outline"}
                 disabled={busy}
                 // A patient's visit is finished by closing it: what was done and how it was paid.
-                onClick={() => (s === "done" && a.patientId ? setCheckout(true) : run({ status: s }, `Status: ${STATUS_LABEL[s]}.`))}
+                onClick={() =>
+                  s === "done" && a.patientId
+                    ? setCheckout(true)
+                    : run({ status: s }, s === "arrived" ? "Pacjent przyszedł: status Obecny." : `Status: ${STATUS_LABEL[s]}.`)
+                }
+                data-status-action={s}
               >
-                {s === "booked" ? "Przywróć" : s === "done" && a.patientId ? "Zakończ wizytę" : STATUS_LABEL[s]}
+                {s === "arrived" ? "Pacjent przyszedł" : s === "booked" ? "Przywróć" : s === "done" && a.patientId ? "Zakończ wizytę" : STATUS_LABEL[s]}
               </Button>
             ))}
+            {a.status === "arrived" && (
+              <Button size="sm" variant="outline" disabled={busy} onClick={() => run({ status: "confirmed" }, "Cofnięto status Obecny.")}>
+                Cofnij „Obecny”
+              </Button>
+            )}
             {a.status === "done" && a.patientId && (
               <Button size="sm" variant="outline" disabled={busy} onClick={() => setCheckout(true)}>
                 Usługi i płatność

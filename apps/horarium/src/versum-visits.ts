@@ -11,7 +11,8 @@
 //   or is reported and its visits skipped.
 // - Double bookings (one person, two visits at once) were allowed in Versum: kept, marked overlap_allowed.
 // - Status: removed in Versum → "deleted" (history only); tag "odwołano" → "cancelled"; finalised →
-//   "done"; tag "pacjent potwierdzony" → "confirmed"; otherwise "booked". Other tags are kept as tags.
+//   "done"; tag "obecny" → "arrived"; tag "pacjent potwierdzony" → "confirmed"; otherwise "booked". Other
+//   tags are kept as tags.
 // - "Opis" → treatment_notes, as it is (it also holds some reception notes; the clinic chose to keep it
 //   whole). On entries without a patient (blocks such as "grafik") it goes to notes instead.
 // - Payments → appointment_payments (admins only).
@@ -96,7 +97,7 @@ export interface Visit {
   staff: { versumId: string; name: string | null }[];
   startsAt: string;
   endsAt: string;
-  status: "booked" | "confirmed" | "cancelled" | "done" | "deleted";
+  status: "booked" | "confirmed" | "arrived" | "cancelled" | "done" | "deleted";
   tags: string[];
   description: string | null;
   infoFromCustomer: string | null;
@@ -127,10 +128,12 @@ export function normalizeVisit(rec: ExportedVisit, staffNames: Map<string, strin
       ? "cancelled"
       : finalized
         ? "done"
-        : lower.includes("pacjent potwierdzony")
-          ? "confirmed"
-          : "booked";
-  const keptTags = tags.filter((t) => !["odwołano", "pacjent potwierdzony"].includes(t.toLowerCase()));
+        : lower.includes("obecny")
+          ? "arrived"
+          : lower.includes("pacjent potwierdzony")
+            ? "confirmed"
+            : "booked";
+  const keptTags = tags.filter((t) => !["odwołano", "obecny", "pacjent potwierdzony"].includes(t.toLowerCase()));
 
   let staff: Visit["staff"];
   let services: string[];

@@ -15,6 +15,7 @@ import {
   toClinicTime,
 } from "../lib/time.ts";
 import { AppointmentPanel } from "./AppointmentPanel.tsx";
+import { ArrivedMark } from "./ArrivedMark.tsx";
 import { BookingDialog } from "./BookingDialog.tsx";
 import { MoveDialog } from "./MoveDialog.tsx";
 
@@ -333,6 +334,7 @@ export function DayView({
                         {formatMinutes(startMin)}–{formatMinutes(endMin)}{" "}
                         {a.patientName ?? a.title ?? "Blokada"}
                       </span>
+                      {a.status === "arrived" && <ArrivedMark />}
                       {a.patientNote && (
                         <span
                           className="ml-1 font-semibold"

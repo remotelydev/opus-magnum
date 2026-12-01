@@ -156,7 +156,7 @@ export function registerStatistics(
                   extract(epoch FROM a.ends_at - a.starts_at) / 60 AS minutes,
                   (SELECT count(*) FROM appointment_services x WHERE x.appointment_id = a.id) AS items
              FROM appointments a
-            WHERE a.status IN ('done', 'booked', 'confirmed') AND a.patient_id IS NOT NULL AND ${WINDOW}
+            WHERE a.status IN ('done', 'booked', 'confirmed', 'arrived') AND a.patient_id IS NOT NULL AND ${WINDOW}
          ), lines AS (
            SELECT v.staff_id, true AS done, x.service_id, x.name, x.price AS amount, v.minutes / v.items AS minutes
              FROM visits v JOIN appointment_services x ON x.appointment_id = v.id
