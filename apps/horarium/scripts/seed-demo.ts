@@ -520,6 +520,115 @@ async function demoVersumHistory(client: Pick<Db, "query">) {
   );
 }
 
+/**
+ * Each visit's history: made-up Versum version pages for the visits "from Versum" (booked by someone,
+ * some moved to another day, confirmed, finalised; kept in import_raw as the real import does), and for
+ * visits booked in Horarium who booked them plus some moves and cancellations in the change log. Once.
+ */
+async function demoVisitStories(client: Pick<Db, "query">) {
+  const done = await client.query("SELECT 1 FROM import_raw WHERE source = 'versum' AND entity = 'appointment' LIMIT 1");
+  if (done.rowCount) return;
+  const users = new Map(
+    (await client.query("SELECT login, id FROM users WHERE login IN ('recepcja', 'admin')")).rows.map((r) => [r.login as string, r.id as number]),
+  );
+  const desk = users.get("recepcja");
+  if (!desk) return;
+
+  // Visits from Versum.
+  const imported = (
+    await client.query(
+      `SELECT a.id, a.starts_at, a.ends_at, a.status, a.tags, a.site_id, st.name AS staff_name, s.name AS site_name,
+              p.first_name || ' ' || p.last_name AS patient, coalesce(sv.name, a.title, 'Usługa spoza cennika') AS service
+         FROM appointments a JOIN staff st ON st.id = a.staff_id JOIN sites s ON s.id = a.site_id
+         JOIN patients p ON p.id = a.patient_id LEFT JOIN services sv ON sv.id = a.service_id
+        WHERE a.source = 'import' ORDER BY a.id`,
+    )
+  ).rows;
+  const reception = ["Monika Rejestracyjna", "Karolina Zapisowa", "Rejestracja"];
+  const local = new Intl.DateTimeFormat("pl-PL", { timeZone: TZ, weekday: "long", day: "numeric", month: "long", year: "numeric" });
+  const clock = new Intl.DateTimeFormat("pl-PL", { timeZone: TZ, hour: "2-digit", minute: "2-digit" });
+  const stamp = (d: Date) =>
+    new Intl.DateTimeFormat("pl-PL", { timeZone: TZ, day: "2-digit", month: "2-digit", year: "numeric" }).format(d) + " " + clock.format(d);
+  const withSite = (name: string, site: string) => (name === "Rejestracja" ? name : `${name} ${site}`);
+  const page = (n: number, at: Date, by: string, v: { start: Date; end: Date; status: string; staff: string; tags: string[]; service: string; patient: string }) => `<div>
+<h2>Wersja ${n}, zaktualizowana ${stamp(at)}</h2>
+<table class='info_table compact'>
+<tr>\n<td class='key'>Termin:</td>\n<td class='value'>\n${local.format(v.start)}\nod\n${clock.format(v.start)}\ndo\n${clock.format(v.end)}\n</td>\n</tr>
+<tr>\n<td class='key'>Status wizyty:</td>\n<td class='value'>${v.status}</td>\n</tr>
+<tr>\n<td class='key'>Pacjent:</td>\n<td class='value'>${v.patient}</td>\n</tr>
+<tr>\n<td class='key'>Wybrane usługi:</td>\n<td class='value services'>\n<ol>\n<li>\n${v.service}\n<br>\nPracownik:\n${v.staff}\n</li>\n</ol>\n</td>\n</tr>
+<tr>\n<td class='key'>Etykiety:</td>\n<td class='value'>\n${v.tags.length ? v.tags.map((t) => `<span class='tag t10'>${t}</span>`).join(" ") : "brak"}\n</td>\n</tr>
+<tr>\n<td class='key'>Dodatkowy opis:</td>\n<td class='value'>\nbrak\n</td>\n</tr>
+<tr>\n<td class='key'>Ostatnia aktualizacja:</td>\n<td class='value'>\nWprowadzone: ${stamp(at)}\nprzez ${by}\n</td>\n</tr>
+</table>\n</div>\n<br>`;
+  const refs: [string, number][] = [];
+  const raws: [string, string][] = [];
+  for (const a of imported) {
+    const start = a.starts_at as Date;
+    const end = a.ends_at as Date;
+    const staff = withSite(a.staff_name, a.site_name);
+    const base = { start, end, status: "Oczekująca", staff, tags: [] as string[], service: a.service, patient: a.patient };
+    const versions: { at: Date; by: string; v: typeof base }[] = [];
+    const booker = withSite(pick(reception), a.site_name);
+    const bookedAt = new Date(start.getTime() - (5 + Math.floor(rand() * 30)) * 86_400_000 - Math.floor(rand() * 8) * 3_600_000);
+    if (chance(0.3)) {
+      // Booked for another day first, then moved by the patient's request.
+      const earlier = new Date(start.getTime() - (1 + Math.floor(rand() * 4)) * 86_400_000);
+      const movedAt = new Date(Math.min(earlier.getTime() - 3_600_000, bookedAt.getTime() + 2 * 86_400_000));
+      versions.push({ at: bookedAt, by: booker, v: { ...base, start: earlier, end: new Date(earlier.getTime() + end.getTime() - start.getTime()) } });
+      versions.push({ at: movedAt, by: withSite(pick(reception), a.site_name), v: base });
+    } else versions.push({ at: bookedAt, by: booker, v: base });
+    const dayBefore = new Date(start.getTime() - 26 * 3_600_000 - Math.floor(rand() * 50) * 60_000);
+    if (chance(0.6)) versions.push({ at: dayBefore, by: withSite(pick(reception), a.site_name), v: { ...base, tags: ["pacjent potwierdzony"] } });
+    const last = versions.at(-1)!.v;
+    if (a.status === "deleted") versions.push({ at: new Date(start.getTime() - 2 * 3_600_000), by: booker, v: { ...last, status: "usunięto" } });
+    else if (a.status === "done") versions.push({ at: new Date(end.getTime() + 10 * 60_000), by: staff, v: { ...last, status: "Sfinalizowana" } });
+    const html = `<div class='inner event_versions'>\n${versions.map((x, i) => page(i + 1, x.at, x.by, x.v)).reverse().join("\n")}\n</div>`;
+    const versumId = String(900_000_000 + Number(a.id));
+    refs.push([versumId, a.id]);
+    raws.push([versumId, JSON.stringify({ id: versumId, versions: html })]);
+  }
+  await insertMany(
+    client,
+    "INSERT INTO import_refs (source, entity, source_id, entity_id) SELECT 'versum', 'appointment', s, e FROM unnest($1::text[], $2::int[]) AS t(s, e) ON CONFLICT DO NOTHING",
+    [refs.map((r) => r[0]), refs.map((r) => r[1])],
+  );
+  await insertMany(
+    client,
+    "INSERT INTO import_raw (source, entity, source_id, data) SELECT 'versum', 'appointment', s, d::jsonb FROM unnest($1::text[], $2::text[]) AS t(s, d) ON CONFLICT DO NOTHING",
+    [raws.map((r) => r[0]), raws.map((r) => r[1])],
+    500,
+  );
+
+  // Visits booked in Horarium: who booked them, and moves and cancellations in the change log.
+  await client.query("UPDATE appointments SET created_by = CASE WHEN id % 5 = 0 AND $2::int IS NOT NULL THEN $2 ELSE $1 END WHERE source <> 'import' AND created_by IS NULL", [
+    desk,
+    users.get("admin") ?? null,
+  ]);
+  await client.query(
+    `INSERT INTO audit_log (at, user_id, action, entity, entity_id, changes)
+     SELECT (date_trunc('day', a.created_at AT TIME ZONE '${TZ}') + interval '1 day' + (9 + a.id % 8) * interval '1 hour' + (a.id % 50) * interval '1 minute') AT TIME ZONE '${TZ}', CASE WHEN a.id % 3 = 0 THEN a.created_by ELSE $1 END,
+            'appointment.update', 'appointment', a.id::text,
+            jsonb_build_object('fields', ARRAY['startsAt', 'endsAt'], 'startsAt', a.starts_at,
+              'before', jsonb_build_object('startsAt', a.starts_at - (1 + a.id % 3) * interval '1 day' - (a.id % 4) * interval '1 hour',
+                                           'endsAt', a.ends_at - (1 + a.id % 3) * interval '1 day' - (a.id % 4) * interval '1 hour'),
+              'after', jsonb_build_object('startsAt', a.starts_at, 'endsAt', a.ends_at))
+       FROM appointments a
+      WHERE a.source <> 'import' AND a.patient_id IS NOT NULL AND a.id % 4 = 1
+        AND a.created_at + interval '2 days' < least(now(), a.starts_at - interval '1 day')`,
+    [desk],
+  );
+  await client.query(
+    `INSERT INTO audit_log (at, user_id, action, entity, entity_id, changes)
+     SELECT greatest(a.created_at + interval '1 hour', least(now() - interval '1 hour', a.starts_at - interval '1 day' + (a.id % 5) * interval '1 hour')), $1, 'appointment.update', 'appointment', a.id::text,
+            jsonb_build_object('fields', ARRAY['status'], 'status', 'cancelled',
+              'before', jsonb_build_object('status', 'booked'), 'after', jsonb_build_object('status', 'cancelled'))
+       FROM appointments a WHERE a.source <> 'import' AND a.status = 'cancelled' AND a.created_at < now() - interval '1 hour'`,
+    [desk],
+  );
+  console.log(`demo data: visit histories (${imported.length} from Versum)`);
+}
+
 /** Visits closed at the desk in the last two months (services from the price list, cash or card), so the
  *  statistics have something to show next to the Versum history. Only once. */
 async function demoStatistics(client: Pick<Db, "query">) {
@@ -672,6 +781,7 @@ try {
       await demoStatistics(db);
       await demoHiddenReports(db);
       await demoLogins(db);
+      await demoVisitStories(db);
       await demoSmsReminders(db);
       console.log("demo data already at full scale");
       process.exit(0);
@@ -700,6 +810,7 @@ try {
   await demoStatistics(db);
   await demoHiddenReports(db);
   await demoLogins(db);
+  await demoVisitStories(db);
   await demoSmsReminders(db);
   console.log(
     `demo data: ${counts.staff} staff, ${counts.services} services, ${counts.patients} patients, ${counts.visits} visits, logins recepcja/admin/bartosz/lekarz/higienistka/nowy`,

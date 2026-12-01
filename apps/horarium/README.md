@@ -2,7 +2,7 @@
 
 *Horarium*: the medieval monastic timetable of the hours of the day.
 
-Practice management for the DentaPlus+ clinic (Turek and Poddębice): logins and roles, staff and sites, opening hours, work schedules, services, patients, working hours and appointments, with a change log, plus the reception UI (day view per site, booking, drag to move, visit details, patient search with the full card and editing). SMS visit reminders with TAK/NIE answers.
+Practice management for the DentaPlus+ clinic (Turek and Poddębice): logins and roles, staff and sites, opening hours, work schedules, services, patients, working hours and appointments, with a change log, plus the reception UI (day view per site, booking, drag to move, visit details, patient search with the full card and editing). SMS visit reminders with TAK/NIE answers. Each visit shows when and by whom it was booked and its history (moves with the old and new term, doctor, clinic, status), including Versum's own version history for imported visits.
 
 - `src/`: API (Fastify + PostgreSQL).
 - `web/`: reception UI (React + Vite). Built to `web/dist` and served by the same process, so the clinic runs one service.
