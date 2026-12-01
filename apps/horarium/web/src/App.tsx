@@ -459,6 +459,7 @@ function Workspace({ user, onLogout }: { user: User; onLogout: () => void }) {
             userName={user.name}
             userId={user.id}
             isAdmin={user.role === "admin"}
+            canChart={user.role !== "reception"}
             onOpenDay={openVisit}
           />
         ) : (

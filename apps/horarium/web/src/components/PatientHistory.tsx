@@ -9,6 +9,10 @@ const ACTION_LABEL: Record<string, string> = {
   "patient.attachment_view": "otworzył(a) plik z karty",
   "patient.attachment_add": "dodał(a) plik do karty",
   "patient.attachment_delete": "usunął(-ęła) plik z karty",
+  "patient.dental_add": "dodał(a) oznaczenie na diagramie zębowym",
+  "patient.dental_done": "oznaczył(a) leczenie z diagramu jako wykonane",
+  "patient.dental_resolve": "oznaczył(a) wpis diagramu jako nieaktualny",
+  "patient.dental_remove": "usunął(-ęła) oznaczenie z diagramu",
   "appointment.create": "umówił(a) wizytę",
   "appointment.update": "zmienił(a) wizytę",
 };

@@ -163,6 +163,13 @@ erDiagram
         text color
         timestamptz recorded_at
         jsonb import_data
+        text kind "pathology | existing | planned; null = Versum"
+        text code "see src/dental-chart.ts"
+        text_arr surfaces "M O D B L; empty = whole tooth"
+        timestamptz done_at
+        timestamptz resolved_at
+        timestamptz removed_at
+        int plan_item_id
     }
     patient_attachments {
         serial id PK

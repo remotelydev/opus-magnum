@@ -1,57 +1,12 @@
 import { Button } from "@opus-magnum/dentaplus-ui/components/button";
 import { Input } from "@opus-magnum/dentaplus-ui/components/field";
 import { useRef, useState } from "react";
-import { api, attachmentUrl, MAX_ATTACHMENT_MB, type Attachment, type DentalEntry } from "../lib/api.ts";
+import { api, attachmentUrl, MAX_ATTACHMENT_MB, type Attachment } from "../lib/api.ts";
 import { filesLabel, formatSize, rejectedFiles } from "../lib/attachments.ts";
-import { surfaceLabel } from "../lib/dental.ts";
 import { toClinicTime } from "../lib/time.ts";
 
 const dateFmt = new Intl.DateTimeFormat("pl-PL", { day: "numeric", month: "short", year: "numeric", timeZone: "UTC" });
 const formatDay = (iso: string) => dateFmt.format(new Date(`${toClinicTime(iso).date}T12:00:00Z`));
-
-/** Entries of the dental diagram kept in Versum, newest first. Read-only. */
-export function DentalHistory({ entries }: { entries: DentalEntry[] }) {
-  if (!entries.length) return null;
-  return (
-    <details className="space-y-2">
-      <summary className="cursor-pointer text-sm font-medium">Diagram uzębienia z Versum ({entries.length})</summary>
-      <div className="mt-2 overflow-x-auto">
-        <table className="w-full text-left text-sm">
-          <thead className="text-muted-foreground">
-            <tr>
-              <th className="py-1 pr-3 font-normal">Data</th>
-              <th className="py-1 pr-3 font-normal">Ząb</th>
-              <th className="py-1 pr-3 font-normal">Rozpoznanie</th>
-              <th className="py-1 pr-3 font-normal">Leczenie</th>
-              <th className="py-1 pr-3 font-normal">Lekarz</th>
-              <th className="py-1 font-normal">Opis</th>
-            </tr>
-          </thead>
-          <tbody>
-            {entries.map((e) => (
-              <tr key={e.id} className="border-t border-border align-top">
-                <td className="whitespace-nowrap py-1 pr-3">{formatDay(e.recordedAt)}</td>
-                <td className="whitespace-nowrap py-1 pr-3">
-                  {e.color && (
-                    <span aria-hidden className="mr-1 inline-block size-2 rounded-full" style={{ backgroundColor: e.color }} />
-                  )}
-                  {e.tooth}
-                  {surfaceLabel(e.tooth, e.surface) && (
-                    <span className="text-muted-foreground"> · {surfaceLabel(e.tooth, e.surface)}</span>
-                  )}
-                </td>
-                <td className="py-1 pr-3">{e.diagnosis ?? "—"}</td>
-                <td className="py-1 pr-3">{e.treatment ?? "—"}</td>
-                <td className="py-1 pr-3">{e.doctorName ?? "—"}</td>
-                <td className="whitespace-pre-line py-1">{e.description ?? ""}</td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      </div>
-    </details>
-  );
-}
 
 /**
  * Photos and files attached to the card: imported from Versum, or added here ("Dodaj pliki" or dropped onto

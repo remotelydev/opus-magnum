@@ -6,7 +6,8 @@ import { api, type Appointment, type Patient, type PatientCardDetails, type Pati
 import { ALL_SITES } from "../lib/sites.ts";
 import { formatMinutes, toClinicTime, todayInClinic } from "../lib/time.ts";
 import { BookingDialog } from "./BookingDialog.tsx";
-import { Attachments, DentalHistory } from "./CardExtras.tsx";
+import { Attachments } from "./CardExtras.tsx";
+import { DentalChart } from "./DentalChart.tsx";
 import { PatientHistory } from "./PatientHistory.tsx";
 import { PatientNote } from "./PatientNote.tsx";
 import { PatientPrint } from "./PatientPrint.tsx";
@@ -35,6 +36,8 @@ interface Props {
   userId?: number;
   /** Admins may delete any file added to a card. */
   isAdmin?: boolean;
+  /** Doctors, hygienists and admins mark teeth on the dental chart. */
+  canChart?: boolean;
   /** Jump to the calendar on the day and site of a visit, with that visit open. */
   onOpenDay: (site: string, date: string, appointmentId: number) => void;
   /** Card to open straight away, e.g. from "Karta pacjenta" in the calendar's visit panel. */
@@ -58,6 +61,7 @@ export function PatientsPage({
   userName = "",
   userId,
   isAdmin = false,
+  canChart = false,
   onOpenDay,
   initialPatientId = null,
 }: Props) {
@@ -126,6 +130,7 @@ export function PatientsPage({
             userName={userName}
             userId={userId}
             isAdmin={isAdmin}
+            canChart={canChart}
             onOpenDay={onOpenDay}
             onChanged={() => setReloadKey((k) => k + 1)}
           />
@@ -248,6 +253,7 @@ function PatientCardView({
   userName = "",
   userId,
   isAdmin = false,
+  canChart = false,
   onOpenDay,
   onChanged,
 }: Omit<Props, "onOpenDay" | "initialPatientId"> & {
@@ -365,7 +371,21 @@ function PatientCardView({
 
       <PatientDetails card={card} canSetOrigin={canSetOrigin} onOriginSaved={(origin) => setCard({ ...card, origin })} />
 
-      {(card.dentalEntries.length > 0 || card.attachments.length > 0 || userId !== undefined) && (
+      <section>
+        <DentalChart
+          patientId={card.id}
+          entries={card.dentalEntries}
+          canEdit={canChart}
+          userId={userId}
+          isAdmin={isAdmin}
+          onChanged={() => {
+            setHistoryKey((k) => k + 1);
+            load();
+          }}
+        />
+      </section>
+
+      {(card.attachments.length > 0 || userId !== undefined) && (
         <section className="space-y-3">
           <Attachments
             patientId={card.id}
@@ -377,7 +397,6 @@ function PatientCardView({
               load();
             }}
           />
-          <DentalHistory entries={card.dentalEntries} />
         </section>
       )}
 
