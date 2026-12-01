@@ -339,6 +339,91 @@ describe("horarium API", { skip: TEST_DATABASE_URL ? false : "TEST_DATABASE_URL 
     assert.deepEqual(card.body.medicalFlags, ["cukrzyca"]);
   });
 
+  test("double visits: refused by default, booked on purpose side by side, a third still asks", async () => {
+    const staffId = (await call("GET", "/api/staff", "admin")).body[0].id;
+    const patientId = (await call("GET", "/api/patients?q=testowy", "admin")).body[0].id;
+    const at = (start: string, end: string, extra: object = {}) => ({
+      siteId: "turek",
+      staffId,
+      patientId,
+      startsAt: `2026-12-03T${start}:00Z`,
+      endsAt: `2026-12-03T${end}:00Z`,
+      ...extra,
+    });
+    const a = await call("POST", "/api/appointments", "recepcja.turek", at("08:00", "09:00"));
+    assert.equal(a.status, 201);
+    const clash = await call("POST", "/api/appointments", "recepcja.turek", at("08:30", "09:00"));
+    assert.deepEqual([clash.status, clash.body.code], [409, "overlap"]);
+    const b = await call("POST", "/api/appointments", "recepcja.turek", at("08:30", "09:00", { allowOverlap: true }));
+    assert.equal(b.status, 201);
+    // A third visit beside the pair is refused again unless booked as double too.
+    const third = await call("POST", "/api/appointments", "recepcja.turek", at("08:45", "09:15"));
+    assert.deepEqual([third.status, third.body.code], [409, "overlap"]);
+
+    // Moving onto another visit asks too; "Przenieś jako podwójną" lets it through.
+    const c = await call("POST", "/api/appointments", "recepcja.turek", at("10:00", "10:30"));
+    const onto = { startsAt: "2026-12-03T08:00:00Z" };
+    const refused = await call("PATCH", `/api/appointments/${c.body.id}`, "recepcja.turek", onto);
+    assert.deepEqual([refused.status, refused.body.code], [409, "overlap"]);
+    assert.equal((await call("PATCH", `/api/appointments/${c.body.id}`, "recepcja.turek", { ...onto, allowOverlap: true })).status, 200);
+    // Bringing back a cancelled visit onto a taken slot asks as well.
+    assert.equal((await call("PATCH", `/api/appointments/${c.body.id}`, "recepcja.turek", { status: "cancelled" })).status, 200);
+    const d = await call("POST", "/api/appointments", "recepcja.turek", at("11:00", "11:30"));
+    assert.equal((await call("PATCH", `/api/appointments/${d.body.id}`, "recepcja.turek", { status: "cancelled" })).status, 200);
+    await call("POST", "/api/appointments", "recepcja.turek", at("11:00", "11:30"));
+    const revived = await call("PATCH", `/api/appointments/${d.body.id}`, "recepcja.turek", { status: "booked" });
+    assert.deepEqual([revived.status, revived.body.code], [409, "overlap"]);
+
+    const day = await call("GET", "/api/appointments?site=turek&from=2026-12-03T00:00:00Z&to=2026-12-04T00:00:00Z", "recepcja.turek");
+    const flag = (id: number) => day.body.find((v: { id: number }) => v.id === id).overlapAllowed;
+    assert.deepEqual([flag(a.body.id), flag(b.body.id), flag(c.body.id)], [false, true, true]);
+  });
+
+  test("first-time patient: marked until a visit of theirs has taken place, Versum history included", async () => {
+    const staffId = (await call("GET", "/api/staff", "admin")).body[0].id;
+    const created = await call("POST", "/api/patients", "recepcja.turek", { firstName: "Ewa", lastName: "Pierwszorazowa" });
+    const patientId = created.body.id;
+    const book = async (day: string) =>
+      (
+        await call("POST", "/api/appointments", "recepcja.turek", {
+          siteId: "turek",
+          staffId,
+          patientId,
+          startsAt: `2026-12-${day}T13:00:00Z`,
+          endsAt: `2026-12-${day}T13:30:00Z`,
+        })
+      ).body.id as number;
+    const first = await book("10");
+    const second = await book("17");
+    const read = async () => {
+      const res = await call("GET", "/api/appointments?site=turek&from=2026-12-01T00:00:00Z&to=2026-12-31T00:00:00Z", "recepcja.turek");
+      const of = (id: number) => res.body.find((v: { id: number }) => v.id === id).firstVisit;
+      return [of(first), of(second)];
+    };
+    // Nothing has taken place yet: both are first-time visits.
+    assert.deepEqual(await read(), [true, true]);
+    // A cancelled visit does not count.
+    await call("PATCH", `/api/appointments/${first}`, "recepcja.turek", { status: "cancelled" });
+    assert.deepEqual(await read(), [true, true]);
+    // A closed visit earlier (here an imported Versum one) makes every later visit a returning one.
+    await db.query(
+      `INSERT INTO appointments (site_id, staff_id, patient_id, starts_at, ends_at, status, source)
+       VALUES ('turek', $1, $2, '2024-05-06T08:00:00Z', '2024-05-06T08:30:00Z', 'done', 'import')`,
+      [staffId, patientId],
+    );
+    assert.deepEqual(await read(), [false, false]);
+    // A block (no patient) is never a first-time visit.
+    const block = await call("POST", "/api/appointments", "recepcja.turek", {
+      siteId: "turek",
+      staffId,
+      title: "Przerwa",
+      startsAt: "2026-12-10T15:00:00Z",
+      endsAt: "2026-12-10T15:30:00Z",
+    });
+    const res = await call("GET", "/api/appointments?site=turek&from=2026-12-10T00:00:00Z&to=2026-12-11T00:00:00Z", "recepcja.turek");
+    assert.equal(res.body.find((v: { id: number }) => v.id === block.body.id).firstVisit, false);
+  });
+
   test("patient history: edits, card views and visit changes, admin only", async () => {
     const patientId = (await call("GET", "/api/patients?q=testowy", "admin")).body[0].id;
     assert.equal((await call("GET", `/api/patients/${patientId}/history`, "recepcja.turek")).status, 403);

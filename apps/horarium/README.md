@@ -159,7 +159,10 @@ Without `TEST_DATABASE_URL` the API tests are skipped. CI runs them against a Po
 | POST / PATCH | `/api/appointments`, `/api/appointments/:id` | admin, reception |
 
 Rules built in:
-- One staff member cannot have two live appointments at the same time (database constraint, answers 409). Cancelled and no-show visits free the slot.
+- One staff member cannot have two live appointments at the same time (database constraint, answers 409 with `code: "overlap"`). Cancelled and no-show visits free the slot.
+- "Podwójna wizyta": reception can book two visits at once with one person on purpose (two chairs, an assistant), as Versum allowed. "+ Druga wizyta w tym czasie" in the visit panel, "Zapisz jako podwójną wizytę" after a 409 in the booking form, or "Przenieś jako podwójną wizytę" when a move lands on another visit (`allowOverlap: true` on `POST`/`PATCH /api/appointments`, stored as `overlap_allowed`). The tiles stand side by side. A third visit beside the pair still asks.
+- "Pacjent pierwszorazowy": a visit whose patient has no earlier visit that took place (closed or "Obecny"), the imported Versum history included, gets an amber "NOWY" on its tile and a line in the visit panel (`firstVisit` on each appointment).
+- A thin red line marks the current time across the day view and the week holding today (solid on today, faint on the other days), with the time in the hours column; it moves every 30 s.
 - A visit without an end time takes the service duration. A move keeps the visit length.
 - Booking outside the working hours, at the wrong site or during an absence is allowed but returns `warnings`, as reception sometimes needs it.
 - "Wszystkie" in the calendar's site switcher shows both clinics on one day view, told apart by colour: each clinic's working hours are lightly tinted and each visit has the clinic's colour on its left stripe (Turek blue, Poddębice orange, also on the switcher's buttons). Booking there asks for the clinic, filled in from where the doctor works that day.

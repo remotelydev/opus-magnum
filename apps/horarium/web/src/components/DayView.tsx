@@ -1,7 +1,7 @@
 import { statusClasses } from "@opus-magnum/dentaplus-ui/components/status";
 import { calendar } from "@opus-magnum/dentaplus-ui/tokens";
 import { useEffect, useMemo, useRef, useState, type CSSProperties, type DragEvent } from "react";
-import { api, SMS_REMINDER_LABEL, SMS_REMINDER_MARK, type Appointment, type ScheduleBlock, type Service, type Site, type Staff } from "../lib/api.ts";
+import { api, isOverlap, SMS_REMINDER_LABEL, SMS_REMINDER_MARK, type Appointment, type ScheduleBlock, type Service, type Site, type Staff } from "../lib/api.ts";
 import { staffColor } from "../lib/columns.ts";
 import { ALL_SITES, siteColor, siteName, type CalendarColumn } from "../lib/sites.ts";
 import {
@@ -16,8 +16,10 @@ import {
 } from "../lib/time.ts";
 import { AppointmentPanel } from "./AppointmentPanel.tsx";
 import { ArrivedMark } from "./ArrivedMark.tsx";
+import { FirstVisitMark } from "./FirstVisitMark.tsx";
+import { NowLabel, NowLine } from "./NowLine.tsx";
 import { BookingDialog } from "./BookingDialog.tsx";
-import { MoveDialog } from "./MoveDialog.tsx";
+import { MoveDialog, OVERLAP_MOVE } from "./MoveDialog.tsx";
 
 const PX_PER_MIN = calendar.pxPerMinute;
 /** Every column gets an equal share; the rows are at least 9rem (8rem on desktops) per doctor wide,
@@ -66,7 +68,7 @@ interface Props {
   onOpenWeek?: (staffId: number) => void;
 }
 
-type Booking = { staffId: number; startMin: number; siteId: string | null };
+type Booking = { staffId: number; startMin: number; siteId: string | null; double?: boolean };
 type Hover = { key: string; startMin: number };
 type Move = { appt: Appointment; staffId: number; siteId: string; startMin: number };
 
@@ -101,6 +103,7 @@ export function DayView({
   const [move, setMove] = useState<Move | null>(null);
   const [moveBusy, setMoveBusy] = useState(false);
   const [moveError, setMoveError] = useState<string | null>(null);
+  const [moveConflict, setMoveConflict] = useState(false);
   /** The free slot under the mouse, as in Versum: its start time shows in the slot's top-left corner.
    *  Mouse only: touch screens have no hover and keep the plain tap-to-book. */
   const [hover, setHover] = useState<Hover | null>(null);
@@ -152,19 +155,22 @@ export function DayView({
     const siteId = column.siteId ?? appt.siteId;
     if (startMin === current && column.staff.id === appt.staffId && siteId === appt.siteId) return;
     setMoveError(null);
+    setMoveConflict(false);
     setMove({ appt, staffId: column.staff.id, siteId, startMin });
   };
 
-  const confirmMove = async (notifyPatient: boolean) => {
+  const confirmMove = async (notifyPatient: boolean, allowOverlap = false) => {
     if (!move) return;
     setMoveBusy(true);
     setMoveError(null);
+    setMoveConflict(false);
     try {
       const res = await api.updateAppointment(move.appt.id, {
         staffId: move.staffId,
         ...(move.siteId !== move.appt.siteId ? { siteId: move.siteId } : {}),
         startsAt: fromClinicTime(date, move.startMin).toISOString(),
         ...(notifyPatient ? { notifyPatient: true } : {}),
+        ...(allowOverlap ? { allowOverlap: true } : {}),
       });
       const parts = ["Przeniesiono wizytę."];
       if (res.sms) parts.push(res.sms);
@@ -173,7 +179,8 @@ export function DayView({
       setMove(null);
       load();
     } catch (err) {
-      setMoveError((err as Error).message);
+      setMoveConflict(isOverlap(err));
+      setMoveError(isOverlap(err) ? OVERLAP_MOVE : (err as Error).message);
     } finally {
       setMoveBusy(false);
     }
@@ -282,6 +289,7 @@ export function DayView({
                   {formatMinutes(h)}
                 </div>
               ))}
+              <NowLabel date={date} pxPerMinute={PX_PER_MIN} />
             </div>
             {columns.map((c, i) => {
               const s = c.staff;
@@ -347,6 +355,7 @@ export function DayView({
                       style={{ top: (h - DAY_START_MIN) * PX_PER_MIN }}
                     />
                   ))}
+                  <NowLine date={date} pxPerMinute={PX_PER_MIN} />
                   {hover?.key === c.key && (
                     <div
                       className="pointer-events-none absolute inset-x-0 rounded-sm bg-primary/10 px-1 text-[11px] font-medium leading-4 text-foreground ring-1 ring-inset ring-primary/40"
@@ -387,6 +396,7 @@ export function DayView({
                         {a.patientName ?? a.title ?? "Blokada"}
                       </span>
                       {a.status === "arrived" && <ArrivedMark />}
+                      {a.firstVisit && a.status !== "cancelled" && a.status !== "no_show" && <FirstVisitMark />}
                       {a.patientNote && (
                         <span
                           className="ml-1 font-semibold"
@@ -426,6 +436,11 @@ export function DayView({
           onOpenPatient={onOpenPatient}
           onOpenVisit={onOpenVisit}
           onReschedule={onReschedule}
+          onBookAlongside={
+            canEdit
+              ? (v) => setBooking({ staffId: v.staffId, startMin: toClinicTime(v.startsAt).minutes, siteId: v.siteId, double: true })
+              : undefined
+          }
           canEdit={canEdit}
           canSeeHistory={canSeeHistory}
           canDescribe={canDescribe}
@@ -445,6 +460,7 @@ export function DayView({
           staff={staff}
           services={services}
           initial={booking}
+          double={booking.double}
           onClose={() => setBooking(null)}
           onBooked={(message) => {
             setBooking(null);
@@ -464,6 +480,7 @@ export function DayView({
           to={{ startMin: move.startMin, staffName: staffName(move.staffId), siteName: siteName(sites, move.siteId) }}
           busy={moveBusy}
           error={moveError}
+          conflict={moveConflict}
           onConfirm={confirmMove}
           onCancel={() => setMove(null)}
         />

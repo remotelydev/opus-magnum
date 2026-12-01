@@ -1,7 +1,7 @@
 import { Button } from "@opus-magnum/dentaplus-ui/components/button";
 import { Input, Label, Select } from "@opus-magnum/dentaplus-ui/components/field";
-import { useEffect, useMemo, useState, type FormEvent } from "react";
-import { api, EMPTY_PATIENT_FIELDS, type Patient, type PatientSummary, type Service, type Site, type Staff } from "../lib/api.ts";
+import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
+import { api, EMPTY_PATIENT_FIELDS, isOverlap, type Patient, type PatientSummary, type Service, type Site, type Staff } from "../lib/api.ts";
 import { ALL_SITES } from "../lib/sites.ts";
 import { addDays, formatMinutes, fromClinicTime, parseHhmm, toClinicTime } from "../lib/time.ts";
 import { Modal } from "@opus-magnum/dentaplus-ui/components/modal";
@@ -18,6 +18,8 @@ interface Props {
   /** Booking from the patient card: the patient is known and the day is chosen in the dialog. */
   initialPatient?: Patient | null;
   pickDate?: boolean;
+  /** "Druga wizyta w tym czasie" from a visit's panel: booked as a double visit from the start. */
+  double?: boolean;
   onClose: () => void;
   onBooked: (message: string) => void;
 }
@@ -33,6 +35,7 @@ export function BookingDialog({
   initial,
   initialPatient = null,
   pickDate = false,
+  double: initialDouble = false,
   onClose,
   onBooked,
 }: Props) {
@@ -79,6 +82,12 @@ export function BookingDialog({
   const [newPatient, setNewPatient] = useState({ firstName: "", lastName: "", phone: "", smsConsent: true });
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  // "Podwójna wizyta": two visits at once with one person (two chairs, an assistant), as Versum allowed.
+  const [double, setDouble] = useState(initialDouble);
+  // The doctor already has a visit then: reception may save it as a double visit instead.
+  const [conflict, setConflict] = useState(false);
+  // A patient added here is saved once, even when the visit needs a second try (e.g. as a double visit).
+  const createdPatientId = useRef<number | null>(null);
 
   const byCategory = useMemo(() => {
     const groups = new Map<string, Service[]>();
@@ -86,16 +95,21 @@ export function BookingDialog({
     return [...groups.entries()];
   }, [services]);
 
-  const submit = async (e: FormEvent) => {
+  const submit = (e: FormEvent) => {
     e.preventDefault();
+    void save(double);
+  };
+
+  const save = async (asDouble: boolean) => {
     setError(null);
+    setConflict(false);
     const startMin = parseHhmm(start);
     if (startMin === null) return setError("Godzina w formacie GG:MM, np. 9:15.");
     if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) return setError("Wybierz dzień.");
     if (!site) return setError("Wybierz klinikę.");
     setBusy(true);
     try {
-      let patientId = patient?.id ?? null;
+      let patientId = patient?.id ?? createdPatientId.current;
       if (!patientId && creatingPatient) {
         const created = await api.createPatient({
           firstName: newPatient.firstName.trim(),
@@ -104,6 +118,7 @@ export function BookingDialog({
           smsConsent: newPatient.smsConsent,
         });
         patientId = created.id;
+        createdPatientId.current = created.id;
       }
       if (!patientId) {
         setBusy(false);
@@ -120,17 +135,20 @@ export function BookingDialog({
         startsAt: startsAt.toISOString(),
         endsAt: custom ? new Date(startsAt.getTime() + customMinutes * 60_000).toISOString() : undefined,
         notes: notes.trim() || null,
+        ...(asDouble ? { allowOverlap: true } : {}),
       });
       const where = pickSite ? ` (${sites.find((s) => s.id === site)?.name ?? site})` : "";
-      onBooked(res.warnings.length ? `Umówiono${where}. Uwaga: ${res.warnings.join(" ")}` : `Umówiono wizytę${where}.`);
+      const what = asDouble ? "Umówiono podwójną wizytę" : "Umówiono wizytę";
+      onBooked(res.warnings.length ? `${what}${where}. Uwaga: ${res.warnings.join(" ")}` : `${what}${where}.`);
     } catch (err) {
-      setError((err as Error).message);
+      setConflict(isOverlap(err));
+      setError(isOverlap(err) ? "Ten lekarz ma już wizytę w tym czasie." : (err as Error).message);
       setBusy(false);
     }
   };
 
   return (
-    <Modal title="Nowa wizyta" onClose={onClose}>
+    <Modal title={initialDouble ? "Druga wizyta w tym czasie" : "Nowa wizyta"} onClose={onClose}>
       <form onSubmit={submit} className="space-y-4">
         <PatientPicker
           patient={patient}
@@ -264,10 +282,29 @@ export function BookingDialog({
           <Input id="b-notes" value={notes} onChange={(e) => setNotes(e.target.value)} />
         </div>
 
+        {(double || conflict) && (
+          <label className="flex items-start gap-2 text-sm">
+            <input type="checkbox" className="mt-0.5" checked={double} onChange={(e) => setDouble(e.target.checked)} />
+            <span>
+              Podwójna wizyta
+              <span className="block text-xs text-muted-foreground">
+                Zapisz obok innej wizyty tego lekarza w tym samym czasie (np. drugi fotel, asystentka).
+              </span>
+            </span>
+          </label>
+        )}
         {error && (
-          <p role="alert" className="text-sm text-destructive">
-            {error}
-          </p>
+          <div role="alert" className="space-y-2 text-sm text-destructive">
+            <p>{error}</p>
+            {conflict && !double && (
+              <Button type="button" size="sm" variant="outline" disabled={busy} onClick={() => {
+                setDouble(true);
+                void save(true);
+              }}>
+                Zapisz jako podwójną wizytę
+              </Button>
+            )}
+          </div>
         )}
         <div className="flex justify-end gap-2">
           <Button type="button" variant="ghost" onClick={onClose}>

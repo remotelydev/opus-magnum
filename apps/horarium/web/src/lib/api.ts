@@ -333,6 +333,10 @@ export interface Appointment {
   patientNote?: string | null;
   /** The patient has "brak przypomnienia": no SMS reminders. */
   patientNoReminders?: boolean;
+  /** "Pacjent pierwszorazowy": none of the patient's visits before this one took place (Versum history included). */
+  firstVisit?: boolean;
+  /** "Podwójna wizyta": booked on purpose beside another visit of the same person. */
+  overlapAllowed?: boolean;
   /** Money taken for the visit; present for admins and doctors, in the patient card. */
   payments?: Payment[];
   /** Services entered when the visit was closed, by name; present in the patient card. */
@@ -483,6 +487,8 @@ export class ApiError extends Error {
     message: string,
     /** Per-field messages, when the server checked a form. */
     readonly fields?: Record<string, string>,
+    /** What went wrong, for the UI to offer a way on: "overlap" = the person already has a visit then. */
+    readonly code?: string,
   ) {
     super(message);
   }
@@ -497,8 +503,8 @@ async function request<T>(method: string, path: string, body?: unknown): Promise
   });
   const data = res.status === 204 ? null : await res.json().catch(() => null);
   if (!res.ok) {
-    const err = data as { error?: string; fields?: Record<string, string> } | null;
-    throw new ApiError(res.status, err?.error ?? `Błąd ${res.status}`, err?.fields);
+    const err = data as { error?: string; fields?: Record<string, string>; code?: string } | null;
+    throw new ApiError(res.status, err?.error ?? `Błąd ${res.status}`, err?.fields, err?.code);
   }
   return data as T;
 }
@@ -587,6 +593,8 @@ export const api = {
     startsAt: string;
     endsAt?: string;
     notes?: string | null;
+    /** "Podwójna wizyta": book it even though the person has another visit then. */
+    allowOverlap?: boolean;
   }) => request<{ id: number; endsAt: string; warnings: string[] }>("POST", "/api/appointments", body),
   updateAppointment: (
     id: number,
@@ -599,6 +607,8 @@ export const api = {
       notes: string | null;
       /** Ask the server to text the patient the new time (after a confirmed move). */
       notifyPatient: boolean;
+      /** Move it onto another visit of the same person, as a double visit. */
+      allowOverlap: boolean;
     }>,
   ) => request<{ ok: true; endsAt: string; warnings: string[]; sms?: string }>("PATCH", `/api/appointments/${id}`, body),
   checkout: (id: number) =>
@@ -631,3 +641,6 @@ export const api = {
 };
 
 export { STATUS_LABEL } from "@opus-magnum/dentaplus-ui/components/status";
+
+/** The server refused because the person already has a visit then: the UI can offer a double visit. */
+export const isOverlap = (err: unknown): boolean => err instanceof ApiError && err.code === "overlap";
