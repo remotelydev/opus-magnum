@@ -95,4 +95,5 @@ test("liveVisitAt: only live visits count, end exclusive", () => {
   assert.equal(liveVisitAt(items, 600), true);
   assert.equal(liveVisitAt(items, 629), true);
   assert.equal(liveVisitAt(items, 630), false);
+  assert.equal(liveVisitAt([{ startMin: 600, endMin: 630, live: true, blocks: false }], 610), false);
 });

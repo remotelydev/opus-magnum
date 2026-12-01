@@ -344,6 +344,8 @@ export interface Appointment {
   firstVisit?: boolean;
   /** "Podwójna wizyta": booked on purpose beside another visit of the same person. */
   overlapAllowed?: boolean;
+  /** "note": a note in the calendar ("Notatka w grafiku"), its text in `notes`; no patient, so no SMS. */
+  kind?: "visit" | "note";
   /** Money taken for the visit; present for admins and doctors, in the patient card. */
   payments?: Payment[];
   /** Services entered when the visit was closed, by name; present in the patient card. */
@@ -612,7 +614,11 @@ export const api = {
     notes?: string | null;
     /** "Podwójna wizyta": book it even though the person has another visit then. */
     allowOverlap?: boolean;
+    /** "note": a note in the calendar with no patient; its text goes in `notes`. */
+    kind?: "visit" | "note";
   }) => request<{ id: number; endsAt: string; warnings: string[] }>("POST", "/api/appointments", body),
+  /** "Usuń notatkę": only notes in the calendar can be deleted; patient visits are cancelled. */
+  deleteNote: (id: number) => request<{ ok: true }>("DELETE", `/api/appointments/${id}`),
   updateAppointment: (
     id: number,
     body: Partial<{

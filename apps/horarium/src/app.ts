@@ -215,6 +215,8 @@ function appointmentRow(r: Record<string, unknown>) {
     firstVisit: r.first_visit ?? false,
     // A double booking: booked on purpose next to another visit of the same person (or imported so from Versum).
     overlapAllowed: r.overlap_allowed ?? false,
+    // "Notatka w grafiku": a note in a doctor's column, with no patient (so no SMS) and no slot held.
+    kind: r.kind ?? "visit",
   };
 }
 
@@ -1027,7 +1029,7 @@ export function buildApp(db: Db, opts: AppOptions = {}): FastifyInstance {
   async function assertFree(staffId: number, startsAt: string, endsAt: string, exceptId: number | null = null) {
     const { rowCount } = await db.query(
       `SELECT 1 FROM appointments
-        WHERE staff_id = $1 AND starts_at < $3 AND ends_at > $2 AND ($4::int IS NULL OR id <> $4)
+        WHERE staff_id = $1 AND starts_at < $3 AND ends_at > $2 AND ($4::int IS NULL OR id <> $4) AND kind = 'visit'
           AND status NOT IN ('cancelled', 'no_show', 'deleted') LIMIT 1`,
       [staffId, startsAt, endsAt, exceptId],
     );
@@ -1053,6 +1055,8 @@ export function buildApp(db: Db, opts: AppOptions = {}): FastifyInstance {
     source?: "desk" | "bot";
     /** "Podwójna wizyta": reception books it next to another visit of the same person, on purpose. */
     allowOverlap?: boolean;
+    /** "note": a note in the calendar, its text in `notes`; no patient, no service, no SMS, no slot held. */
+    kind?: "visit" | "note";
   };
 
   app.post<{ Body: AppointmentBody }>(
@@ -1074,12 +1078,21 @@ export function buildApp(db: Db, opts: AppOptions = {}): FastifyInstance {
             notes: { type: ["string", "null"] },
             source: { enum: ["desk", "bot"] },
             allowOverlap: { type: "boolean" },
+            kind: { enum: ["visit", "note"] },
           },
         },
       },
     },
     async (req, reply) => {
       const b = req.body;
+      const note = b.kind === "note";
+      // Notes in the calendar stay reception's and admins'; doctors book and edit visits only.
+      if (note && !WRITE_ROLES.includes(req.user!.role)) return reply.code(403).send({ error: "Brak uprawnień." });
+      if (note) {
+        if (b.patientId || b.serviceId) return reply.code(400).send({ error: "Notatka w grafiku nie ma pacjenta ani usługi." });
+        if (!b.notes?.trim()) return reply.code(400).send({ error: "Wpisz treść notatki." });
+        if (!b.endsAt) return reply.code(400).send({ error: "Podaj koniec notatki." });
+      }
       let endsAt = b.endsAt;
       if (!endsAt) {
         const minutes = await serviceDuration(b.serviceId);
@@ -1088,31 +1101,35 @@ export function buildApp(db: Db, opts: AppOptions = {}): FastifyInstance {
       }
       if (new Date(endsAt) <= new Date(b.startsAt)) return reply.code(400).send({ error: "Koniec przed początkiem." });
       const warnings = await scheduleWarnings(b.staffId, b.siteId, b.startsAt, endsAt);
-      if (!b.allowOverlap) await assertFree(b.staffId, b.startsAt, endsAt);
+      // A note never holds the slot, so it is not checked against the doctor's visits.
+      if (!b.allowOverlap && !note) await assertFree(b.staffId, b.startsAt, endsAt);
       const { rows } = await db.query<{ id: number }>(
-        `INSERT INTO appointments (site_id, staff_id, patient_id, service_id, title, starts_at, ends_at, notes, source, created_by, overlap_allowed)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11) RETURNING id`,
+        `INSERT INTO appointments (site_id, staff_id, patient_id, service_id, title, starts_at, ends_at, notes, source, created_by, overlap_allowed, kind)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12) RETURNING id`,
         [
           b.siteId,
           b.staffId,
-          b.patientId ?? null,
-          b.serviceId ?? null,
-          b.title ?? null,
+          note ? null : (b.patientId ?? null),
+          note ? null : (b.serviceId ?? null),
+          note ? null : (b.title ?? null),
           b.startsAt,
           endsAt,
-          b.notes ?? null,
+          note ? b.notes!.trim() : (b.notes ?? null),
           b.source ?? "desk",
           req.user!.id,
-          b.allowOverlap === true,
+          !note && b.allowOverlap === true,
+          note ? "note" : "visit",
         ],
       );
+      // The note's text is never copied into the change log, as with a visit's notes.
       await audit(db, req.user!.id, "appointment.create", "appointment", rows[0].id, {
         siteId: b.siteId,
         staffId: b.staffId,
         startsAt: b.startsAt,
         endsAt,
         source: b.source ?? "desk",
-        ...(b.allowOverlap ? { allowOverlap: true } : {}),
+        ...(note ? { kind: "note" } : {}),
+        ...(b.allowOverlap && !note ? { allowOverlap: true } : {}),
       });
       return reply.code(201).send({ id: rows[0].id, endsAt, warnings });
     },
@@ -1150,6 +1167,10 @@ export function buildApp(db: Db, opts: AppOptions = {}): FastifyInstance {
       if (!current) return reply.code(404).send({ error: "Nie ma takiej wizyty." });
       const { notifyPatient, allowOverlap, ...b } = req.body;
       if ((notifyPatient !== undefined || allowOverlap !== undefined) && !Object.keys(b).length) noFields();
+      const note = current.kind === "note";
+      if (note && !WRITE_ROLES.includes(req.user!.role)) return reply.code(403).send({ error: "Brak uprawnień." });
+      if (note && (b.serviceId || b.title)) return reply.code(400).send({ error: "Notatka w grafiku nie ma usługi." });
+      if (note && b.notes !== undefined && !b.notes?.trim()) return reply.code(400).send({ error: "Notatka nie może być pusta. Usuń ją, jeśli jest zbędna." });
       const next = {
         staffId: b.staffId ?? current.staff_id,
         siteId: b.siteId ?? current.site_id,
@@ -1172,7 +1193,7 @@ export function buildApp(db: Db, opts: AppOptions = {}): FastifyInstance {
       // ("Przenieś jako podwójną") it becomes a double booking. Left where it is, it keeps what it was.
       const revived = !LIVE_STATUSES.has(current.status) && LIVE_STATUSES.has(next.status);
       let overlapAllowed: boolean = current.overlap_allowed;
-      if (moved || revived) {
+      if ((moved || revived) && !note) {
         overlapAllowed = allowOverlap === true;
         if (!overlapAllowed && LIVE_STATUSES.has(next.status)) await assertFree(next.staffId, next.startsAt, next.endsAt, current.id);
       }
@@ -1207,8 +1228,31 @@ export function buildApp(db: Db, opts: AppOptions = {}): FastifyInstance {
         ...(changed.includes("notes") ? { notesChanged: true } : {}),
         ...(allowOverlap && !current.overlap_allowed ? { allowOverlap: true } : {}),
       });
-      const sms = notifyPatient ? await notifyMoved(req.user!.id, req.params.id, current.patient_id, next) : undefined;
+      const sms = notifyPatient && !note ? await notifyMoved(req.user!.id, req.params.id, current.patient_id, next) : undefined;
       return { ok: true, endsAt: next.endsAt, warnings, ...(sms ? { sms } : {}) };
+    },
+  );
+
+  // "Usuń notatkę": a note in the calendar goes away. Kept as "deleted" (hidden everywhere, like a visit
+  // removed in Versum) so its history stays; patient visits are cancelled, never deleted.
+  app.delete<{ Params: { id: number } }>(
+    "/api/appointments/:id",
+    { config: { access: "staff", audited: true },
+      preHandler: guard(WRITE_ROLES),
+      schema: { params: { type: "object", properties: { id: { type: "integer" } } } },
+    },
+    async (req, reply) => {
+      const current = (await db.query("SELECT kind, status FROM appointments WHERE id = $1", [req.params.id])).rows[0];
+      if (!current || current.status === "deleted") return reply.code(404).send({ error: "Nie ma takiej notatki." });
+      if (current.kind !== "note") return reply.code(400).send({ error: "Wizytę pacjenta można odwołać, nie usunąć." });
+      await db.query("UPDATE appointments SET status = 'deleted', updated_at = now() WHERE id = $1", [req.params.id]);
+      await audit(db, req.user!.id, "appointment.update", "appointment", req.params.id, {
+        fields: ["status"],
+        status: "deleted",
+        before: { status: current.status },
+        after: { status: "deleted" },
+      });
+      return { ok: true };
     },
   );
 

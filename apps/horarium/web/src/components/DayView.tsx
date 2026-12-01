@@ -23,6 +23,7 @@ import { FirstVisitMark } from "./FirstVisitMark.tsx";
 import { NowLabel, NowLine } from "./NowLine.tsx";
 import { BookingDialog } from "./BookingDialog.tsx";
 import { MoveDialog, OVERLAP_MOVE } from "./MoveDialog.tsx";
+import { appointmentLabel, isNote, NOTE_CLASSES } from "../lib/visits.ts";
 
 const PX_PER_MIN = calendar.pxPerMinute;
 /** Every column gets an equal share; the rows are at least 9rem (8rem on desktops) per doctor wide,
@@ -49,6 +50,8 @@ interface Props {
   reload: () => void;
   services: Service[];
   canEdit: boolean;
+  /** Notes in the calendar (without a patient): reception and admins write them, doctors only see them. */
+  canWriteNotes?: boolean;
   /** Admins see each patient's change log in the visit panel. */
   canSeeHistory?: boolean;
   /** Doctors and admins write the treatment description in the visit panel. */
@@ -88,6 +91,7 @@ export function DayView({
   reload: load,
   services,
   canEdit,
+  canWriteNotes = true,
   canSeeHistory = false,
   canDescribe = false,
   closesVisitsOf = null,
@@ -303,6 +307,8 @@ export function DayView({
                 startMin: toClinicTime(a.startsAt).minutes,
                 endMin: toClinicTime(a.endsAt).date === date ? toClinicTime(a.endsAt).minutes : DAY_END_MIN,
                 live: isLiveStatus(a.status),
+                // A note never blocks the slot: a click beside it books an ordinary visit.
+                blocks: isLiveStatus(a.status) && !isNote(a),
               }));
               const placed = layoutVisits(items);
               // With editing, an empty strip on the right: a click there beside a visit books a double visit.
@@ -392,7 +398,7 @@ export function DayView({
                       }}
                       onClick={() => setSelected(a.id)}
                       className={`absolute z-10 overflow-hidden rounded-sm border-l-4 px-1.5 py-0.5 text-left text-[11px] leading-tight shadow-sm ${
-                        statusClasses(a.status)
+                        isNote(a) ? NOTE_CLASSES : statusClasses(a.status)
                       } ${selected === a.id ? "ring-2 ring-ring" : ""} ${live ? "" : "whitespace-nowrap"}`}
                       style={{
                         top: top * PX_PER_MIN,
@@ -404,17 +410,32 @@ export function DayView({
                         ...(all ? { borderLeftColor: siteColor(a.siteId) } : {}),
                       }}
                       title={
-                        live
-                          ? all ? siteName(sites, a.siteId) : undefined
-                          : `${a.patientName ?? a.title ?? "Blokada"} (${a.status === "cancelled" ? "odwołana" : "nie przyszedł"}): termin wolny`
+                        isNote(a)
+                          ? `Notatka: ${appointmentLabel(a)}`
+                          : !live
+                            ? `${appointmentLabel(a)} (${a.status === "cancelled" ? "odwołana" : "nie przyszedł"}): termin wolny`
+                            : all ? siteName(sites, a.siteId) : undefined
                       }
                       data-site={a.siteId}
                       data-appt={a.id}
+                      data-kind={a.kind ?? "visit"}
                     >
+                      {isNote(a) ? (
+                        // A note: its time, then the whole text, as many lines as the tile has room for.
+                        <>
+                          <span className="font-medium">
+                            <span aria-hidden="true">✎ </span>
+                            {formatMinutes(startMin)}–{formatMinutes(endMin)}
+                            <span className="sr-only"> Notatka</span>
+                          </span>{" "}
+                          <span className="whitespace-pre-line">{appointmentLabel(a)}</span>
+                        </>
+                      ) : (
                       <span className="font-medium">
                         {formatMinutes(startMin)}–{formatMinutes(endMin)}{" "}
-                        {a.patientName ?? a.title ?? "Blokada"}
+                        {appointmentLabel(a)}
                       </span>
+                      )}
                       {a.status === "arrived" && <ArrivedMark />}
                       {a.firstVisit && a.status !== "cancelled" && a.status !== "no_show" && <FirstVisitMark />}
                       {a.patientNote && (
@@ -432,7 +453,7 @@ export function DayView({
                           {SMS_REMINDER_MARK[a.smsReminder]}
                         </span>
                       )}
-                      {height >= 30 && (
+                      {height >= 30 && !isNote(a) && (
                         <span className="block truncate opacity-80">
                           {a.serviceName ?? (a.patientName ? a.title ?? "Usługa spoza cennika" : "")}
                           {a.source === "bot" ? " · bot" : ""}
@@ -458,13 +479,14 @@ export function DayView({
           onReschedule={onReschedule}
           onBookAlongside={
             canEdit
-              ? (v) => setBooking({ staffId: v.staffId, startMin: toClinicTime(v.startsAt).minutes, siteId: v.siteId, double: true })
+              ? (v) => setBooking({ staffId: v.staffId, startMin: toClinicTime(v.startsAt).minutes, siteId: v.siteId, double: !isNote(v) })
               : undefined
           }
           onBookInPlace={
             canEdit ? (v) => setBooking({ staffId: v.staffId, startMin: toClinicTime(v.startsAt).minutes, siteId: v.siteId }) : undefined
           }
           canEdit={canEdit}
+          canWriteNotes={canWriteNotes}
           canSeeHistory={canSeeHistory}
           canDescribe={canDescribe}
           canClose={closesVisitsOf === "all" || (closesVisitsOf !== null && closesVisitsOf === selectedAppt.staffId)}
@@ -484,6 +506,7 @@ export function DayView({
           services={services}
           initial={booking}
           double={booking.double}
+          allowNote={canWriteNotes}
           onClose={() => setBooking(null)}
           onBooked={(message) => {
             setBooking(null);

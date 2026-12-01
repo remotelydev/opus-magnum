@@ -179,9 +179,10 @@ export function layoutVisits<T extends { startMin: number; endMin: number; live:
   ];
 }
 
-/** True when a live visit takes the given minute: a click beside it books a double visit. */
-export const liveVisitAt = (items: { startMin: number; endMin: number; live: boolean }[], minute: number) =>
-  items.some((i) => i.live && i.startMin <= minute && i.endMin > minute);
+/** True when a live visit takes the given minute: a click beside it books a double visit. `blocks: false`
+ *  (a note in the calendar) is live on screen but never makes the time taken. */
+export const liveVisitAt = (items: { startMin: number; endMin: number; live: boolean; blocks?: boolean }[], minute: number) =>
+  items.some((i) => (i.blocks ?? i.live) && i.startMin <= minute && i.endMin > minute);
 
 /** Statuses that no longer hold their time in the calendar. */
 export const isLiveStatus = (status: string) => status !== "cancelled" && status !== "no_show" && status !== "deleted";

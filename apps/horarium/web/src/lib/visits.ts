@@ -22,3 +22,16 @@ export function statusActions(status: AppointmentStatus, hasPatient: boolean, da
   const others = STATUS_ACTIONS.filter((s) => s !== status);
   return hasPatient && dayStarted && (status === "booked" || status === "confirmed") ? ["arrived", ...others] : others;
 }
+
+/** "Notatka w grafiku": a note in a doctor's column, with no patient (so no SMS) and no slot held. */
+export const isNote = (a: Pick<Appointment, "kind">) => a.kind === "note";
+
+/** What a calendar tile, the visit panel and the move dialog call it: the patient, the note's text, or a block. */
+export function appointmentLabel(a: Pick<Appointment, "kind" | "notes" | "patientName" | "title">): string {
+  if (isNote(a)) return a.notes?.trim() || "Notatka";
+  return a.patientName ?? a.title ?? "Blokada";
+}
+
+/** A note looks like a yellow sticky note with a dashed edge, so nobody takes it for a patient's visit. */
+export const NOTE_CLASSES =
+  "border-dashed border-warning bg-[color-mix(in_srgb,var(--dp-warning)_18%,var(--dp-surface))] text-foreground";

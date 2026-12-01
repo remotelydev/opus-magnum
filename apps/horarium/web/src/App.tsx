@@ -228,7 +228,8 @@ function Workspace({ user, onLogout }: { user: User; onLogout: () => void }) {
     chooseMode("day");
   };
 
-  const liveVisits = day.appointments.filter((a) => a.status !== "cancelled");
+  // Notes in the calendar are not visits: they do not count.
+  const liveVisits = day.appointments.filter((a) => a.status !== "cancelled" && a.kind !== "note");
   const visitCount = liveVisits.filter((a) => selected.has(a.staffId)).length;
   const hiddenVisits = liveVisits.length - visitCount;
 
@@ -372,7 +373,7 @@ function Workspace({ user, onLogout }: { user: User; onLogout: () => void }) {
             </div>
             <div className="flex items-center gap-3 text-xs text-muted-foreground">
               {week ? (
-                <span>{weekData.appointments.filter((a) => a.status !== "cancelled").length} wizyt w tygodniu</span>
+                <span>{weekData.appointments.filter((a) => a.status !== "cancelled" && a.kind !== "note").length} wizyt w tygodniu</span>
               ) : (
               <span>
                 {visitCount} wizyt
@@ -476,6 +477,7 @@ function Workspace({ user, onLogout }: { user: User; onLogout: () => void }) {
                 error={weekData.error}
                 reload={weekData.reload}
                 canEdit={canBook(user.role)}
+                canWriteNotes={!isClinical(user.role)}
                 canSeeHistory={user.role === "admin"}
                 canDescribe={user.role === "admin" || isClinical(user.role)}
                 closesVisitsOf={closesVisitsOf(user)}
@@ -514,6 +516,7 @@ function Workspace({ user, onLogout }: { user: User; onLogout: () => void }) {
               reload={day.reload}
               services={services}
               canEdit={canBook(user.role)}
+              canWriteNotes={!isClinical(user.role)}
               canSeeHistory={user.role === "admin"}
               canDescribe={user.role === "admin" || isClinical(user.role)}
               closesVisitsOf={closesVisitsOf(user)}

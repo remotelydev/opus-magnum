@@ -22,7 +22,8 @@ import { PatientNote } from "./PatientNote.tsx";
 import { PatientHistory } from "./PatientHistory.tsx";
 import { VisitHistory } from "./VisitHistory.tsx";
 import { formatMinutes, fromClinicTime, parseHhmm, toClinicTime } from "../lib/time.ts";
-import { statusActions } from "../lib/visits.ts";
+import { isNote, statusActions } from "../lib/visits.ts";
+import { NotePanel } from "./NotePanel.tsx";
 
 interface Props {
   appointment: Appointment;
@@ -44,17 +45,40 @@ interface Props {
   onOpenVisit?: (siteId: string, date: string, appointmentId: number) => void;
   /** "Zmień termin": the doctor's week opens and the next slot tapped there becomes the new term. */
   onReschedule?: (appointment: Appointment) => void;
-  /** "Druga wizyta w tym czasie": book a double visit with the same person at the same time. */
+  /** "Druga wizyta w tym czasie": book a double visit with the same person at the same time (for a note: an
+   *  ordinary visit at the note's time, since a note holds no slot). */
   onBookAlongside?: (appointment: Appointment) => void;
   /** A cancelled or no-show visit: book someone else at the same time with the same person. */
   onBookInPlace?: (appointment: Appointment) => void;
+  /** Notes in the calendar are edited by reception and admins only (doctors see them). */
+  canWriteNotes?: boolean;
 }
 
 /** 1 zmiana, 2–4 zmiany, 5 zmian, 22 zmiany. */
 const changesWord = (n: number) =>
   n === 1 ? "zmiana" : n % 10 >= 2 && n % 10 <= 4 && (n % 100 < 12 || n % 100 > 14) ? "zmiany" : "zmian";
 
-export function AppointmentPanel({
+/** A visit's panel, or for a note in the calendar ("Notatka w grafiku") the note's own, simpler one. */
+export function AppointmentPanel(props: Props) {
+  const { appointment, staff, sites, canEdit, canWriteNotes = true, onClose, onChanged, onReschedule, onBookAlongside } = props;
+  if (isNote(appointment)) {
+    return (
+      <NotePanel
+        note={appointment}
+        staff={staff}
+        sites={sites}
+        canEdit={canEdit && canWriteNotes}
+        onClose={onClose}
+        onChanged={onChanged}
+        onReschedule={onReschedule}
+        onBookHere={onBookAlongside}
+      />
+    );
+  }
+  return <VisitPanel {...props} />;
+}
+
+function VisitPanel({
   appointment: a,
   staff,
   sites,
