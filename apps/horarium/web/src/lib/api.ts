@@ -285,6 +285,27 @@ export const MAX_ATTACHMENT_MB = 20;
 export const attachmentUrl = (patientId: number, attachmentId: number, download = false) =>
   `/api/patients/${patientId}/attachments/${attachmentId}${download ? "?download" : ""}`;
 /** What the patient search returns: no notes or medical flags. */
+/** How far ahead a person's working hours go: the last day with hours (null: none at all). */
+export interface ScheduleCoverage {
+  staffId: number;
+  lastDay: string | null;
+  hasPattern: boolean;
+}
+
+/** A hit of the calendar bar's search: the patient, their next visits and when they last came. */
+export interface PatientLookup extends PatientSummary {
+  lastVisit: string | null;
+  upcoming: {
+    id: number;
+    startsAt: string;
+    siteId: string;
+    staffId: number;
+    staffName: string;
+    serviceName: string | null;
+    status: AppointmentStatus;
+  }[];
+}
+
 export type PatientSummary = Pick<Patient, "id" | "firstName" | "lastName" | "phone" | "birthDate">;
 export interface PatientPage {
   items: PatientSummary[];
@@ -671,6 +692,7 @@ export const api = {
     request<{ ok: true }>("DELETE", `/api/opening-hours/${site}/exceptions/${date}`),
   workPattern: (staffId: number) => request<PatternDay[]>("GET", `/api/staff/${staffId}/pattern`),
   saveWorkPattern: (staffId: number, days: PatternDay[]) => request<{ ok: true }>("PUT", `/api/staff/${staffId}/pattern`, { days }),
+  scheduleCoverage: () => request<ScheduleCoverage[]>("GET", "/api/schedules/coverage"),
   generateSchedule: (staffId: number, from: string, to: string) =>
     request<{ created: number; removed: number; skippedClosed: number }>("POST", `/api/staff/${staffId}/schedule/generate`, { from, to }),
   staffSchedules: (staffId: number, from: string, to: string) =>
@@ -678,6 +700,7 @@ export const api = {
   createSchedule: (body: { staffId: number; siteId: string; startsAt: string; endsAt: string; kind: "work" | "absence" }) =>
     request<{ id: number }>("POST", "/api/schedules", body),
   deleteSchedule: (id: number) => request<{ ok: true }>("DELETE", `/api/schedules/${id}`),
+  lookupPatients: (q: string) => request<PatientLookup[]>("GET", `/api/patients/lookup?${qs({ q })}`),
   searchPatients: (q: string) => request<PatientSummary[]>("GET", `/api/patients?${qs({ q, limit: 15 })}`),
   listPatients: (q: string, page: number, pageSize: number) =>
     request<PatientPage>("GET", `/api/patients/list?${qs({ q, page, pageSize })}`),
@@ -755,6 +778,8 @@ export const api = {
       endsAt: string;
       status: AppointmentStatus;
       notes: string | null;
+      /** "Zamień pacjenta": the same slot for someone else (not for a closed visit). */
+      patientId: number;
       /** Ask the server to text the patient the new time (after a confirmed move). */
       notifyPatient: boolean;
       /** Move it onto another visit of the same person, as a double visit. */

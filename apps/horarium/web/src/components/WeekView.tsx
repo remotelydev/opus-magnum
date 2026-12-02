@@ -4,6 +4,7 @@ import { calendar } from "@opus-magnum/dentaplus-ui/tokens";
 import { useEffect, useMemo, useRef, useState, type CSSProperties, type DragEvent } from "react";
 import { api, isOverlap, SMS_REMINDER_LABEL, SMS_REMINDER_MARK, type Appointment, type ScheduleBlock, type Service, type Site, type Staff } from "../lib/api.ts";
 import { siteColor, siteName } from "../lib/sites.ts";
+import { staffColor } from "../lib/columns.ts";
 import {
   DAY_END_MIN,
   DAY_START_MIN,
@@ -292,6 +293,7 @@ export function WeekView({
                   // Hours entered this week: the rest of each day (days off too) is dark and hatched. None
                   // at all: plain columns, since nothing is known to be outside the hours.
                   className={`${COLUMN} relative mt-2 snap-start border-l border-border ${weekHasHours ? "calendar-off-hours" : "bg-calendar-on"}`}
+                  style={{ "--staff-color": staffColor(person) } as CSSProperties}
                   onClick={(e) => {
                     if (!canEdit || e.target !== e.currentTarget) return;
                     const startMin = minutesFromEvent(e);

@@ -26,3 +26,13 @@ export function weeklyHours(days: Pick<PatternDay, "starts" | "ends">[]): number
   const minutes = (t: string) => Number(t.slice(0, 2)) * 60 + Number(t.slice(3, 5));
   return days.reduce((sum, d) => sum + Math.max(0, minutes(d.ends) - minutes(d.starts)), 0) / 60;
 }
+
+/**
+ * "Przedłuż grafik": the days to lay out for a person so their hours reach `until`, starting the day
+ * after their last day with hours (never before today), so hours already entered are never replaced.
+ * Null when nothing is missing.
+ */
+export function extendRange(lastDay: string | null, today: string, until: string): { from: string; to: string } | null {
+  const from = lastDay && lastDay >= today ? addDays(lastDay, 1) : today;
+  return from <= until ? { from, to: until } : null;
+}

@@ -507,6 +507,67 @@ export function buildApp(db: Db, opts: AppOptions = {}): FastifyInstance {
     },
   );
 
+  // The search box in the calendar bar ("who is calling?"): a few patients by name or phone digits,
+  // each with their next visits (from today on, not cancelled) and the date of their last visit.
+  app.get<{ Querystring: { q: string } }>(
+    "/api/patients/lookup",
+    { config: { access: "staff" },
+      preHandler: guard(ALL),
+      schema: {
+        querystring: { type: "object", required: ["q"], properties: { q: { type: "string", maxLength: 100 } } },
+      },
+    },
+    async (req) => {
+      const q = req.query.q.trim();
+      if (q.length < 2) return [];
+      const { where, params } = patientFilter(q);
+      const found = await db.query(
+        `SELECT ${PATIENT_SUMMARY_COLUMNS} FROM patients ${where}
+          ORDER BY lower(last_name), lower(first_name), id LIMIT 8`,
+        params,
+      );
+      if (!found.rows.length) return [];
+      const ids = found.rows.map((r) => r.id as number);
+      const [upcoming, last] = await Promise.all([
+        db.query(
+          `SELECT * FROM (
+             SELECT a.id, a.patient_id, a.starts_at, a.site_id, a.staff_id, a.status,
+                    coalesce(s.name, a.title) AS service_name, st.name AS staff_name,
+                    row_number() OVER (PARTITION BY a.patient_id ORDER BY a.starts_at) AS n
+               FROM appointments a
+               LEFT JOIN services s ON s.id = a.service_id
+               JOIN staff st ON st.id = a.staff_id
+              WHERE a.patient_id = ANY($1::int[]) AND a.kind IS DISTINCT FROM 'note'
+                AND a.status IN ('booked', 'confirmed', 'arrived')
+                AND a.starts_at >= (date_trunc('day', now() AT TIME ZONE '${CLINIC_TZ}') AT TIME ZONE '${CLINIC_TZ}')
+           ) x WHERE n <= 3 ORDER BY starts_at`,
+          [ids],
+        ),
+        db.query<{ patient_id: number; at: Date }>(
+          `SELECT patient_id, max(starts_at) AS at FROM appointments
+            WHERE patient_id = ANY($1::int[]) AND status = 'done' GROUP BY patient_id`,
+          [ids],
+        ),
+      ]);
+      const lastAt = new Map(last.rows.map((r) => [r.patient_id, r.at.toISOString()]));
+      return found.rows.map((r) => ({
+        ...patientSummary(r),
+        lastVisit: lastAt.get(r.id as number) ?? null,
+        upcoming: upcoming.rows
+          .filter((u) => u.patient_id === r.id)
+          .map((u) => ({
+            id: u.id,
+            startsAt: (u.starts_at as Date).toISOString(),
+            siteId: u.site_id,
+            staffId: u.staff_id,
+            staffName: u.staff_name,
+            serviceName: u.service_name ?? null,
+            status: u.status,
+          })),
+      }));
+    },
+  );
+
   // The full card: details, visits with what was done, money for admins and doctors, Versum's diagram
   // and the list of attachments. The card view and its printout read the same thing; each logs its own action.
   const patientCard = (action: "patient.view" | "patient.print") =>
@@ -1251,7 +1312,7 @@ export function buildApp(db: Db, opts: AppOptions = {}): FastifyInstance {
 
   app.patch<{
     Params: { id: number };
-    Body: Partial<{ staffId: number; siteId: string; startsAt: string; endsAt: string; status: string; notes: string | null; serviceId: number | null; title: string | null; notifyPatient: boolean; allowOverlap: boolean }>;
+    Body: Partial<{ staffId: number; siteId: string; startsAt: string; endsAt: string; status: string; notes: string | null; serviceId: number | null; title: string | null; patientId: number; notifyPatient: boolean; allowOverlap: boolean }>;
   }>(
     "/api/appointments/:id",
     { config: { access: "staff", audited: true },
@@ -1270,6 +1331,7 @@ export function buildApp(db: Db, opts: AppOptions = {}): FastifyInstance {
             notes: { type: ["string", "null"] },
             serviceId: { type: ["integer", "null"] },
             title: { type: ["string", "null"] },
+            patientId: { type: "integer" },
             notifyPatient: { type: "boolean" },
             allowOverlap: { type: "boolean" },
           },
@@ -1285,6 +1347,18 @@ export function buildApp(db: Db, opts: AppOptions = {}): FastifyInstance {
       const note = current.kind === "note";
       if (note && !WRITE_ROLES.includes(req.user!.role)) return reply.code(403).send({ error: "Brak uprawnień." });
       if (note && (b.serviceId || b.title)) return reply.code(400).send({ error: "Notatka w grafiku nie ma usługi." });
+      // Another patient in the same slot ("zamień pacjenta"): only for a visit that has not been closed yet,
+      // since a closed one carries the services and the payment of the patient who came.
+      const newPatient = b.patientId !== undefined && b.patientId !== current.patient_id;
+      if (b.patientId !== undefined) {
+        if (note || !current.patient_id) return reply.code(400).send({ error: "Tu nie ma pacjenta do zamiany." });
+        if (newPatient && current.status === "done") {
+          return reply.code(400).send({ error: "Wizyta jest zakończona (usługi i płatność są zapisane na tego pacjenta). Pacjenta nie można już zamienić." });
+        }
+        if (newPatient && !(await db.query("SELECT 1 FROM patients WHERE id = $1", [b.patientId])).rowCount) {
+          return reply.code(400).send({ error: "Nie ma takiego pacjenta." });
+        }
+      }
       if (note && b.notes !== undefined && !b.notes?.trim()) return reply.code(400).send({ error: "Notatka nie może być pusta. Usuń ją, jeśli jest zbędna." });
       const next = {
         staffId: b.staffId ?? current.staff_id,
@@ -1295,6 +1369,7 @@ export function buildApp(db: Db, opts: AppOptions = {}): FastifyInstance {
         notes: b.notes === undefined ? current.notes : b.notes,
         serviceId: b.serviceId === undefined ? current.service_id : b.serviceId,
         title: b.title === undefined ? current.title : b.title,
+        patientId: (b.patientId ?? current.patient_id) as number | null,
       };
       // Moving keeps the visit length unless a new end is given.
       if (b.startsAt && !b.endsAt) {
@@ -1314,9 +1389,11 @@ export function buildApp(db: Db, opts: AppOptions = {}): FastifyInstance {
       }
       await db.query(
         `UPDATE appointments SET staff_id = $2, site_id = $3, starts_at = $4, ends_at = $5, status = $6, notes = $7,
-                service_id = $8, title = $9, overlap_allowed = $10, updated_at = now() WHERE id = $1`,
-        [req.params.id, next.staffId, next.siteId, next.startsAt, next.endsAt, next.status, next.notes, next.serviceId, next.title, overlapAllowed],
+                service_id = $8, title = $9, overlap_allowed = $10, patient_id = $11, updated_at = now() WHERE id = $1`,
+        [req.params.id, next.staffId, next.siteId, next.startsAt, next.endsAt, next.status, next.notes, next.serviceId, next.title, overlapAllowed, next.patientId],
       );
+      // The reminder and its answer belonged to the previous patient: the new one gets their own.
+      if (newPatient) await db.query("DELETE FROM sms_reminders WHERE appointment_id = $1", [req.params.id]);
       // Old and new value of what really changed, for the visit's history. Notes are only named, never copied.
       const was: typeof next = {
         staffId: current.staff_id,
@@ -1327,6 +1404,7 @@ export function buildApp(db: Db, opts: AppOptions = {}): FastifyInstance {
         notes: current.notes,
         serviceId: current.service_id,
         title: current.title,
+        patientId: current.patient_id,
       };
       const changed = (Object.keys(next) as (keyof typeof next)[]).filter(
         (k) => (k === "startsAt" || k === "endsAt" ? new Date(next[k]).getTime() !== new Date(was[k]).getTime() : next[k] !== was[k]),
@@ -1343,7 +1421,7 @@ export function buildApp(db: Db, opts: AppOptions = {}): FastifyInstance {
         ...(changed.includes("notes") ? { notesChanged: true } : {}),
         ...(allowOverlap && !current.overlap_allowed ? { allowOverlap: true } : {}),
       });
-      const sms = notifyPatient && !note ? await notifyMoved(req.user!.id, req.params.id, current.patient_id, next) : undefined;
+      const sms = notifyPatient && !note ? await notifyMoved(req.user!.id, req.params.id, next.patientId, next) : undefined;
       return { ok: true, endsAt: next.endsAt, warnings, ...(sms ? { sms } : {}) };
     },
   );

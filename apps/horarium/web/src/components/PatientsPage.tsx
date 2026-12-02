@@ -1,7 +1,7 @@
 import { Button } from "@opus-magnum/dentaplus-ui/components/button";
 import { StatusBadge } from "@opus-magnum/dentaplus-ui/components/status";
 import { Input, Label } from "@opus-magnum/dentaplus-ui/components/field";
-import { useCallback, useEffect, useState, type FormEvent, type ReactNode } from "react";
+import { useCallback, useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { api, type Appointment, type Patient, type PatientCardDetails, type PatientPage, type Service, type Site, type Staff } from "../lib/api.ts";
 import { ALL_SITES } from "../lib/sites.ts";
 import { formatMinutes, toClinicTime, todayInClinic } from "../lib/time.ts";
@@ -287,6 +287,7 @@ function PatientCardView({
   const [historyKey, setHistoryKey] = useState(0);
   const [historyOpen, setHistoryOpen] = useState(false);
   const [smsOpen, setSmsOpen] = useState(false);
+  const smsBox = useRef<HTMLDetailsElement>(null);
   const [booking, setBooking] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
   const [printing, setPrinting] = useState(false);
@@ -347,6 +348,22 @@ function PatientCardView({
           <p>
             Tel.: {card.phone ? <a href={`tel:${card.phone}`}>{card.phone}</a> : "brak"}
             {card.smsConsent ? " · zgoda na SMS" : " · bez zgody na SMS"}
+            {card.phone && (
+              <>
+                {" · "}
+                <button
+                  type="button"
+                  className="text-primary underline-offset-2 hover:underline"
+                  onClick={() => {
+                    setSmsOpen(true);
+                    requestAnimationFrame(() => smsBox.current?.scrollIntoView({ block: "start", behavior: "smooth" }));
+                  }}
+                  data-testid="open-sms"
+                >
+                  Wyślij SMS
+                </button>
+              </>
+            )}
           </p>
           {card.email && <p>E-mail: {card.email}</p>}
           {card.birthDate && <p>Data urodzenia: {formatDate(card.birthDate)}</p>}
@@ -488,7 +505,7 @@ function PatientCardView({
           </section>
 
           {/* Everyone texts a patient (reception, hygienists, doctors), as the clinic asked. */}
-          <details className="border-t border-border pt-3" onToggle={(e) => setSmsOpen(e.currentTarget.open)}>
+          <details ref={smsBox} open={smsOpen} className="border-t border-border pt-3" onToggle={(e) => setSmsOpen(e.currentTarget.open)}>
             <summary className="cursor-pointer text-sm font-medium">Łączność (SMS-y)</summary>
             <div className="mt-2">{smsOpen && <SmsLog patientId={card.id} canSend />}</div>
           </details>

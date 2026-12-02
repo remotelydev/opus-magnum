@@ -406,16 +406,19 @@ export function BookingDialog({
   );
 }
 
-function PatientPicker({
+/** Finds a patient by name or phone; also "Zamień pacjenta" in a visit's panel (without "+ Nowy pacjent"). */
+export function PatientPicker({
   patient,
   onPick,
-  creating,
+  creating = false,
   onCreate,
+  label = "Pacjent",
 }: {
   patient: Patient | null;
   onPick: (p: Patient | null) => void;
-  creating: boolean;
-  onCreate: () => void;
+  creating?: boolean;
+  onCreate?: () => void;
+  label?: string;
 }) {
   const [q, setQ] = useState("");
   const [results, setResults] = useState<PatientSummary[]>([]);
@@ -461,7 +464,7 @@ function PatientPicker({
 
   return (
     <div className="space-y-1">
-      <Label htmlFor="b-patient">Pacjent</Label>
+      <Label htmlFor="b-patient">{label}</Label>
       <Input
         id="b-patient"
         placeholder="Nazwisko albo telefon"
@@ -491,7 +494,7 @@ function PatientPicker({
           ))}
         </ul>
       )}
-      {!creating && (
+      {!creating && onCreate && (
         <Button type="button" variant="link" size="sm" className="px-0" onClick={onCreate}>
           + Nowy pacjent
         </Button>
