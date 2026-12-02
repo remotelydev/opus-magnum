@@ -1,7 +1,7 @@
 import { Button } from "@opus-magnum/dentaplus-ui/components/button";
 import { StatusBadge } from "@opus-magnum/dentaplus-ui/components/status";
 import { Input, Label } from "@opus-magnum/dentaplus-ui/components/field";
-import { useCallback, useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { api, type Appointment, type Patient, type PatientCardDetails, type PatientPage, type Service, type Site, type Staff } from "../lib/api.ts";
 import { ALL_SITES } from "../lib/sites.ts";
 import { formatMinutes, toClinicTime, todayInClinic } from "../lib/time.ts";
@@ -18,6 +18,7 @@ import { splitVisits } from "../lib/visits.ts";
 import { SmsLog } from "./SmsLog.tsx";
 import { TreatmentPlansTab } from "./TreatmentPlans.tsx";
 import { formatAddress } from "../lib/patient-print.ts";
+import { backLabel as backLabelFor } from "../lib/view-memory.ts";
 
 type PatientCard = Patient & PatientCardDetails & { appointments: Appointment[] };
 
@@ -51,6 +52,9 @@ interface Props {
   canPlan?: boolean;
   /** The logged-in doctor's staff card: a new plan is led by them. */
   myStaffId?: number | null;
+  /** The card was opened from another view (calendar, treatment plans…): "Powróć" goes back there. */
+  onBack?: () => void;
+  backLabel?: string;
 }
 
 type CardTab = "card" | "plan";
@@ -78,6 +82,8 @@ export function PatientsPage({
   initialTab = "card",
   canPlan = false,
   myStaffId = null,
+  onBack,
+  backLabel,
 }: Props) {
   const [q, setQ] = useState("");
   const [query, setQuery] = useState("");
@@ -119,12 +125,24 @@ export function PatientsPage({
     setReloadKey((k) => k + 1);
   };
 
+  // The list and the card share one scroll area: a card opens at its top, and the list comes back where it was.
+  const scroller = useRef<HTMLDivElement>(null);
+  const listScroll = useRef(0);
+  const openCard = (id: number | "new") => {
+    listScroll.current = scroller.current?.scrollTop ?? 0;
+    setSelected(id);
+  };
+  useLayoutEffect(() => {
+    if (scroller.current) scroller.current.scrollTop = selected === null ? listScroll.current : 0;
+  }, [selected]);
+
   if (selected !== null) {
     return (
-      <div className="min-h-0 flex-1 overflow-auto p-3 sm:p-4">
+      <div ref={scroller} className="min-h-0 flex-1 overflow-auto p-3 sm:p-4">
         <div className="mx-auto mb-4 max-w-6xl">
-          <Button size="sm" variant="outline" onClick={backToList}>
-            ← Lista pacjentów
+          {/* "Powróć": back where the card was opened from (calendar, treatment plans…), else the patient list. */}
+          <Button size="sm" variant="outline" onClick={onBack && selected !== "new" ? onBack : backToList} data-testid="card-back">
+            ← {onBack && selected !== "new" ? backLabel ?? "Powróć" : backLabelFor("patients")}
           </Button>
         </div>
         {selected === "new" ? (
@@ -162,7 +180,7 @@ export function PatientsPage({
   const to = Math.min(page * PAGE_SIZE, total);
 
   return (
-    <div className="min-h-0 flex-1 overflow-auto p-3 sm:p-4">
+    <div ref={scroller} className="min-h-0 flex-1 overflow-auto p-3 sm:p-4">
       <div className="mx-auto max-w-5xl space-y-4">
         <div className="flex flex-wrap items-end gap-3">
           <div className="min-w-0 flex-1 basis-64 space-y-1">
@@ -178,7 +196,7 @@ export function PatientsPage({
             />
           </div>
           {canEdit && (
-            <Button variant="outline" onClick={() => setSelected("new")}>
+            <Button variant="outline" onClick={() => openCard("new")}>
               + Nowy pacjent
             </Button>
           )}
@@ -201,11 +219,11 @@ export function PatientsPage({
                   key={p.id}
                   tabIndex={0}
                   className="cursor-pointer hover:bg-muted focus:bg-muted focus:outline-none"
-                  onClick={() => setSelected(p.id)}
+                  onClick={() => openCard(p.id)}
                   onKeyDown={(e) => {
                     if (e.key === "Enter" || e.key === " ") {
                       e.preventDefault();
-                      setSelected(p.id);
+                      openCard(p.id);
                     }
                   }}
                 >

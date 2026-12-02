@@ -1,20 +1,24 @@
 // "Plany leczenia": every active plan by where it stands, so reception can find patients who stopped
 // coming in the middle of treatment, call them or send a reminder, and record the contact.
 import { Button } from "@opus-magnum/dentaplus-ui/components/button";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { api, type PlanListState, type TreatmentPlan, type TreatmentPlanRow } from "../lib/api.ts";
 import { todayInClinic } from "../lib/time.ts";
 import { CHANNEL_LABEL, formatPlanDay, OUTCOME_LABEL, PLAN_LIST_TABS, stateLine } from "../lib/treatment-plans.ts";
+import { useRemembered, useRestoredScroll } from "../lib/view-memory.ts";
 import { Contacts, Progress, StateBadge } from "./TreatmentPlans.tsx";
 
 const GAPS = [30, 60, 90, 180];
 
 export function TreatmentPlansPage({ onOpenPatient }: { onOpenPatient: (patientId: number) => void }) {
-  const [state, setState] = useState<PlanListState>("stalled");
-  const [days, setDays] = useState(60);
+  // The tab, the gap and the open contact form are there again after "Powróć" from a patient's card.
+  const [state, setState] = useRemembered<PlanListState>("plans.state", "stalled");
+  const [days, setDays] = useRemembered("plans.days", 60);
   const [rows, setRows] = useState<TreatmentPlanRow[] | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [open, setOpen] = useState<number | null>(null);
+  const [open, setOpen] = useRemembered<number | null>("plans.open", null);
+  const scroller = useRef<HTMLDivElement>(null);
+  useRestoredScroll(scroller, "plans", rows !== null);
 
   const load = useCallback(() => {
     api
@@ -32,6 +36,7 @@ export function TreatmentPlansPage({ onOpenPatient }: { onOpenPatient: (patientI
 
   const today = todayInClinic();
   return (
+    <div ref={scroller} data-scroll-key="plans" className="min-h-0 flex-1 overflow-auto">
     <div className="mx-auto max-w-5xl space-y-4 p-4">
       <header className="space-y-1">
         <h1 className="text-lg font-semibold">Plany leczenia</h1>
@@ -123,6 +128,7 @@ export function TreatmentPlansPage({ onOpenPatient }: { onOpenPatient: (patientI
           ))}
         </ul>
       )}
+    </div>
     </div>
   );
 }

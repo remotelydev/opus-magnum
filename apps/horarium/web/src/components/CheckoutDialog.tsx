@@ -38,7 +38,8 @@ export function CheckoutDialog({ appointment: a, services, onDone, onCancel, tre
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [description, setDescription] = useState(treatment?.text ?? "");
-  const active = useMemo(() => services.filter((s) => s.active), [services]);
+  // Only the price list: a treatment stage (e.g. a denture try-in) is part of a larger treatment, not a charge.
+  const active = useMemo(() => services.filter((s) => s.active && s.priced !== false), [services]);
 
   const line = (s: Pick<Service, "id" | "name">, price: number): Line => ({ key: nextKey.current++, serviceId: s.id, name: s.name, price });
 
@@ -55,7 +56,7 @@ export function CheckoutDialog({ appointment: a, services, onDone, onCancel, tre
           return;
         }
         // Closed before with nothing from the price list: keep it that way.
-        const booked = a.status === "done" ? undefined : services.find((s) => s.id === a.serviceId);
+        const booked = a.status === "done" ? undefined : services.find((s) => s.id === a.serviceId && s.priced !== false);
         setLines(booked ? [line(booked, suggestedPrice(booked))] : []);
       })
       .catch((e: Error) => {

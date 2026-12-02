@@ -14,6 +14,8 @@ export interface Service {
   showOnline: boolean;
   sortOrder: number;
   active: boolean;
+  /** false: a treatment stage ("Etapy leczenia"), booked in the calendar but not on the price list. */
+  priced: boolean;
 }
 
 const COLUMNS: Record<keyof Omit<Service, "id">, string> = {
@@ -27,6 +29,7 @@ const COLUMNS: Record<keyof Omit<Service, "id">, string> = {
   showOnline: "show_online",
   sortOrder: "sort_order",
   active: "active",
+  priced: "priced",
 };
 
 const PROPS = {
@@ -40,9 +43,25 @@ const PROPS = {
   showOnline: { type: "boolean" },
   sortOrder: { type: "integer" },
   active: { type: "boolean" },
+  priced: { type: "boolean" },
 } as const;
 
 const PUBLIC_CACHE_SECONDS = 300;
+
+/** The treatment stages migration 028 adds: [name, minutes]. The demo data adds the same ones. */
+export const TREATMENT_STAGES: ReadonlyArray<readonly [string, number]> = [
+  ["Wzorniki zwarciowe", 30],
+  ["Przymiarka protezy próbnej", 30],
+  ["Oddanie protezy", 30],
+  ["Przymiarka podbudowy protetycznej", 30],
+  ["Usunięcie szwów", 15],
+  ["Odsłonięcie implantu", 30],
+  ["Kontrola pozabiegowa", 15],
+];
+export const STAGE_CATEGORY = "Etapy leczenia";
+
+/** A treatment stage has no price and is never on the website. */
+const STAGE_FIELDS = { priceMin: null, priceMax: null, priceNote: null, showOnline: false } as const;
 
 function toService(r: Record<string, unknown>): Service {
   const num = (v: unknown) => (v === null ? null : Number(v));
@@ -58,6 +77,7 @@ function toService(r: Record<string, unknown>): Service {
     showOnline: r.show_online as boolean,
     sortOrder: r.sort_order as number,
     active: r.active as boolean,
+    priced: r.priced as boolean,
   };
 }
 
@@ -101,6 +121,7 @@ export function registerServices(
     },
     async (req, reply) => {
       const b = { ...req.body };
+      if (b.priced === false) Object.assign(b, STAGE_FIELDS);
       if (b.priceMax === undefined) b.priceMax = b.priceMin ?? null;
       checkPrices(b.priceMin, b.priceMax);
       const keys = (Object.keys(b) as (keyof typeof COLUMNS)[]).filter((k) => k in COLUMNS);
@@ -126,8 +147,12 @@ export function registerServices(
     async (req, reply) => {
       const current = (await db.query("SELECT * FROM services WHERE id = $1", [req.params.id])).rows[0];
       if (!current) return reply.code(404).send({ error: "Nie ma takiej usługi." });
-      const b = req.body;
+      const b = req.body.priced === false ? { ...req.body, ...STAGE_FIELDS } : req.body;
       const before = toService(current);
+      // A stage stays without a price and off the website until it is put back on the price list.
+      if (before.priced === false && b.priced !== true && (b.priceMin != null || b.priceMax != null || b.showOnline === true)) {
+        throw badRequest("Etap leczenia nie ma ceny i nie jest na stronie. Najpierw zaznacz, że jest w cenniku.");
+      }
       checkPrices(b.priceMin === undefined ? before.priceMin : b.priceMin, b.priceMax === undefined ? before.priceMax : b.priceMax);
       const keys = (Object.keys(b) as (keyof typeof COLUMNS)[]).filter((k) => k in COLUMNS);
       if (!keys.length) throw badRequest("Brak pól do zmiany.");
@@ -152,7 +177,7 @@ export function registerServices(
     reply.header("cache-control", `public, max-age=${PUBLIC_CACHE_SECONDS}`);
     const { rows } = await db.query(
       `SELECT category, name, description, duration_minutes, price_min, price_max, price_note, updated_at
-         FROM services WHERE active AND show_online ORDER BY category, sort_order, name`,
+         FROM services WHERE active AND show_online AND priced ORDER BY category, sort_order, name`,
     );
     const categories: { name: string; services: unknown[] }[] = [];
     let updatedAt = new Date(0);

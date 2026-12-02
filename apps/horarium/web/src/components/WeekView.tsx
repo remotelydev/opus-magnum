@@ -2,6 +2,7 @@ import { Button } from "@opus-magnum/dentaplus-ui/components/button";
 import { statusClasses } from "@opus-magnum/dentaplus-ui/components/status";
 import { calendar } from "@opus-magnum/dentaplus-ui/tokens";
 import { useEffect, useMemo, useRef, useState, type CSSProperties, type DragEvent } from "react";
+import { useRestoredScroll } from "../lib/view-memory.ts";
 import { api, isOverlap, SMS_REMINDER_LABEL, SMS_REMINDER_MARK, type Appointment, type ScheduleBlock, type Service, type Site, type Staff } from "../lib/api.ts";
 import { siteColor, siteName } from "../lib/sites.ts";
 import { staffColor } from "../lib/columns.ts";
@@ -64,8 +65,11 @@ interface Props {
   onReschedule: (appointment: Appointment) => void;
   /** A day's header: open that day in the day view. */
   onOpenDay: (date: string) => void;
-  onOpenPatient?: (patientId: number) => void;
+  /** "Karta pacjenta" in a visit's panel; the visit goes along so "Powróć" opens it again. */
+  onOpenPatient?: (patientId: number, visitId?: number | null) => void;
   onOpenVisit?: (siteId: string, date: string, appointmentId: number) => void;
+  /** Back from the patient card: the visit whose panel was open. */
+  initialSelected?: number | null;
 }
 
 type Move = { appt: Appointment; date: string; startMin: number; siteId: string };
@@ -98,8 +102,9 @@ export function WeekView({
   onOpenDay,
   onOpenPatient,
   onOpenVisit,
+  initialSelected = null,
 }: Props) {
-  const [selected, setSelected] = useState<number | null>(null);
+  const [selected, setSelected] = useState<number | null>(initialSelected);
   const [notice, setNotice] = useState<string | null>(null);
   const [booking, setBooking] = useState<{ date: string; startMin: number; siteId: string | null; double?: boolean } | null>(null);
   const [move, setMove] = useState<Move | null>(null);
@@ -110,6 +115,8 @@ export function WeekView({
   const dragOffsetMin = useRef(0);
   const { peek, bind: peekAt, hide: hidePeek } = useVisitPeek();
   const scroller = useRef<HTMLDivElement>(null);
+  // Back from the patient card ("Powróć"): the calendar scrolled where it was.
+  const restored = useRestoredScroll(scroller, "calendar-week");
   const today = todayInClinic();
 
   const days = useMemo(() => weekDays(monday, schedules, appointments), [monday, schedules, appointments]);
@@ -126,7 +133,7 @@ export function WeekView({
   // Choosing a new term: bring the visit being moved into view.
   const scrolled = useRef(false);
   useEffect(() => {
-    if (scrolled.current || !scroller.current) return;
+    if (scrolled.current || !scroller.current || restored) return;
     const target = moving ? scroller.current.querySelector(`[data-appt="${moving.id}"]`) : null;
     if (target) {
       scrolled.current = true;
@@ -237,6 +244,7 @@ export function WeekView({
         )}
         <div
           ref={scroller}
+          data-scroll-key="calendar-week"
           className="min-h-0 flex-1 overflow-auto overscroll-contain max-sm:snap-x max-sm:snap-mandatory max-sm:scroll-pl-12"
           style={{ "--cols": days.length } as CSSProperties}
           data-testid="week-view"
@@ -439,7 +447,7 @@ export function WeekView({
           staff={staff.some((s) => s.id === person.id) ? staff : [...staff, person]}
           sites={sites}
           services={services}
-          onOpenPatient={onOpenPatient}
+          onOpenPatient={onOpenPatient && ((id) => onOpenPatient(id, selected))}
           onOpenVisit={onOpenVisit}
           onReschedule={(a) => {
             setSelected(null);

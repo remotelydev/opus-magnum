@@ -15,9 +15,11 @@ const EMPTY: ServiceInput = {
   showOnline: true,
   sortOrder: 0,
   active: true,
+  priced: true,
 };
 
-export function formatPrice(s: Pick<Service, "priceMin" | "priceMax" | "priceNote">): string {
+export function formatPrice(s: Pick<Service, "priceMin" | "priceMax" | "priceNote"> & { priced?: boolean }): string {
+  if (s.priced === false) return "etap leczenia, bez ceny";
   const zl = (n: number) => `${n.toLocaleString("pl-PL")} zł`;
   let text = "";
   if (s.priceMin != null && s.priceMax != null && s.priceMax !== s.priceMin) text = `${zl(s.priceMin)}–${zl(s.priceMax)}`;
@@ -78,7 +80,8 @@ export function ServicesPage() {
           </Button>
         </div>
         <p className="text-xs text-muted-foreground">
-          Ta lista zasila terminarz, bota i cennik na stronie kliniki. Usługi bez „Na stronie” widzi tylko recepcja.
+          Ta lista zasila terminarz, bota i cennik na stronie kliniki. Usługi bez „Na stronie” widzi tylko recepcja. Etapy leczenia
+          (np. przymiarka protezy, usunięcie szwów) można umawiać w terminarzu, ale nie mają ceny i nie trafiają do cennika.
         </p>
         {error && <p className="text-sm text-destructive">{error}</p>}
 
@@ -107,13 +110,13 @@ export function ServicesPage() {
                       <div className="text-xs text-muted-foreground sm:hidden">
                         {s.durationMinutes} min · <span className="text-foreground">{formatPrice(s)}</span>
                         {" · "}
-                        {!s.active ? "wyłączona" : s.showOnline ? "na stronie" : "tylko recepcja"}
+                        {!s.active ? "wyłączona" : !s.priced ? "tylko terminarz" : s.showOnline ? "na stronie" : "tylko recepcja"}
                       </div>
                     </td>
                     <td className="hidden w-20 px-3 py-2 text-muted-foreground sm:table-cell">{s.durationMinutes} min</td>
                     <td className="hidden w-48 px-3 py-2 sm:table-cell">{formatPrice(s)}</td>
                     <td className="hidden w-36 px-3 py-2 text-xs text-muted-foreground md:table-cell">
-                      {!s.active ? "wyłączona" : s.showOnline ? "na stronie" : "tylko recepcja"}
+                      {!s.active ? "wyłączona" : !s.priced ? "tylko terminarz" : s.showOnline ? "na stronie" : "tylko recepcja"}
                     </td>
                     <td className="w-20 px-2 py-2 text-right sm:px-3">
                       <Button variant="ghost" size="sm" onClick={() => setEditing(s)}>
@@ -184,10 +187,11 @@ function ServiceForm({
       name: form.name.trim(),
       description: form.description.trim() || null,
       durationMinutes: form.durationMinutes,
-      priceMin,
-      priceMax: priceMax ?? priceMin,
-      priceNote: form.priceNote.trim() || null,
-      showOnline: form.showOnline,
+      priceMin: form.priced ? priceMin : null,
+      priceMax: form.priced ? (priceMax ?? priceMin) : null,
+      priceNote: form.priced ? form.priceNote.trim() || null : null,
+      showOnline: form.priced && form.showOnline,
+      priced: form.priced,
       sortOrder: form.sortOrder,
       active: form.active,
     };
@@ -238,6 +242,17 @@ function ServiceForm({
           <Label htmlFor="s-desc">Opis na stronę (opcjonalnie)</Label>
           <Input id="s-desc" value={form.description} onChange={(e) => set("description", e.target.value)} />
         </div>
+        <label className="flex items-start gap-2 rounded-md border border-border p-2 text-sm">
+          <input type="checkbox" className="mt-0.5" checked={!form.priced} onChange={(e) => set("priced", !e.target.checked)} />
+          <span>
+            Etap leczenia, poza cennikiem
+            <span className="block text-xs text-muted-foreground">
+              Np. wzorniki zwarciowe, przymiarka protezy, usunięcie szwów. Umawia się go w terminarzu jak usługę, ale nie ma ceny,
+              nie ma go na stronie kliniki i nie dolicza się go przy zamykaniu wizyty.
+            </span>
+          </span>
+        </label>
+        {form.priced && (
         <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
           <div className="space-y-1">
             <Label htmlFor="s-pmin">Cena od (zł)</Label>
@@ -258,11 +273,14 @@ function ServiceForm({
             <Input id="s-pnote" placeholder="np. za ząb" value={form.priceNote} onChange={(e) => set("priceNote", e.target.value)} />
           </div>
         </div>
+        )}
         <div className="flex flex-wrap items-center gap-4 text-sm">
-          <label className="flex items-center gap-2">
-            <input type="checkbox" checked={form.showOnline} onChange={(e) => set("showOnline", e.target.checked)} />
-            Na stronie kliniki
-          </label>
+          {form.priced && (
+            <label className="flex items-center gap-2">
+              <input type="checkbox" checked={form.showOnline} onChange={(e) => set("showOnline", e.target.checked)} />
+              Na stronie kliniki
+            </label>
+          )}
           <label className="flex items-center gap-2">
             <input type="checkbox" checked={form.active} onChange={(e) => set("active", e.target.checked)} />
             Aktywna

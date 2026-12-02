@@ -176,6 +176,8 @@ export interface Service {
   showOnline: boolean;
   sortOrder: number;
   active: boolean;
+  /** false: a treatment stage ("Etapy leczenia"): booked in the calendar, not on the price list, never charged. */
+  priced: boolean;
 }
 export type ServiceInput = Omit<Service, "id">;
 export interface Patient {

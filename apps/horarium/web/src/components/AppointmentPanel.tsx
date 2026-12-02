@@ -231,6 +231,81 @@ function VisitPanel({
     }
   };
 
+  const actions = statusActions(a.status, !!a.patientId, start.date <= toClinicTime(new Date()).date);
+  // "Zakończ wizytę": a visit that is booked, confirmed or under way. A cancelled or no-show one is brought back
+  // ("Przywróć") first, so it is not closed by mistake.
+  const canFinish =
+    !!a.patientId && canClose && a.status !== "done" && a.status !== "cancelled" && a.status !== "no_show" &&
+    (!canEdit || actions.includes("done"));
+  // A closed visit: its services and payment can be looked at and corrected.
+  const canCorrect = !!a.patientId && canClose && a.status === "done";
+  const showTreatment = !!a.patientId && (canDescribe || !!a.treatmentNotes);
+
+  // The treatment description and, right under it, "Zakończ wizytę": the doctor writes what was done and closes
+  // the visit in one place, away from "Nie przyszedł" and "Odwołana" so a wrong status is not picked by mistake.
+  const finishSection = (showTreatment || canFinish || canCorrect || error) && (
+    <>
+      {(showTreatment || canFinish || canCorrect) && (
+        <section
+          className={`space-y-2 ${canFinish ? "rounded-lg border border-green-600/40 bg-green-50/70 p-3 dark:border-green-400/30 dark:bg-green-950/30" : ""}`}
+          data-testid="finish-visit"
+        >
+          {showTreatment && (
+            <div className="space-y-1">
+              <Label htmlFor="p-treatment">Opis leczenia</Label>
+              {canDescribe ? (
+                <>
+                  <textarea
+                    id="p-treatment"
+                    rows={4}
+                    value={treatment}
+                    onChange={(e) => setTreatment(e.target.value)}
+                    className="w-full rounded-md border border-input bg-surface px-3 py-2 text-sm"
+                    placeholder="Co zostało zrobione, zalecenia, plan na następną wizytę"
+                  />
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    disabled={busy || treatment.trim() === (a.treatmentNotes ?? "")}
+                    onClick={saveTreatment}
+                  >
+                    Zapisz opis
+                  </Button>
+                </>
+              ) : (
+                <p id="p-treatment" className="whitespace-pre-line">
+                  {a.treatmentNotes}
+                </p>
+              )}
+            </div>
+          )}
+          {canFinish && (
+            // Its own colour, not the teal of the other buttons (a Button variant would paint over it).
+            <button
+              type="button"
+              className="inline-flex h-11 w-full items-center justify-center gap-1.5 rounded-md bg-green-600 text-base font-semibold text-white shadow-sm transition-colors hover:bg-green-700 disabled:pointer-events-none disabled:opacity-50 dark:bg-green-500 dark:text-green-950 dark:hover:bg-green-400 pointer-coarse:h-12"
+              disabled={busy}
+              onClick={() => setCheckout(true)}
+              data-testid="finish-visit-button"
+            >
+              ✓ Zakończ wizytę
+            </button>
+          )}
+          {canCorrect && (
+            <Button size="sm" variant="outline" disabled={busy} onClick={() => setCheckout(true)}>
+              Usługi i płatność
+            </Button>
+          )}
+        </section>
+      )}
+      {error && (
+        <p role="alert" className="text-destructive">
+          {error}
+        </p>
+      )}
+    </>
+  );
+
   return (
     // Wide screens: a panel beside the calendar. Phones and tablets: slides over it, full width on a phone.
     // From a tablet up its left edge can be dragged to widen it for reading the history (remembered per computer).
@@ -331,23 +406,19 @@ function VisitPanel({
         {canEdit && (
           <>
             <section className="flex flex-wrap gap-1.5">
-              {statusActions(a.status, !!a.patientId, start.date <= toClinicTime(new Date()).date)
-                .filter((s) => !(s === "done" && a.patientId && !canClose))
+              {actions
+                // A patient's visit is finished with "Zakończ wizytę" under the treatment description, apart from these.
+                .filter((s) => !(s === "done" && a.patientId))
                 .map((s) => (
                 <Button
                   key={s}
                   size="sm"
                   variant={s === "cancelled" ? "destructive" : s === "arrived" ? "primary" : "outline"}
                   disabled={busy}
-                  // A patient's visit is finished by closing it: what was done and how it was paid.
-                  onClick={() =>
-                    s === "done" && a.patientId
-                      ? setCheckout(true)
-                      : run({ status: s }, s === "arrived" ? "Pacjent przyszedł: status Obecny." : `Status: ${STATUS_LABEL[s]}.`)
-                  }
+                  onClick={() => run({ status: s }, s === "arrived" ? "Pacjent przyszedł: status Obecny." : `Status: ${STATUS_LABEL[s]}.`)}
                   data-status-action={s}
                 >
-                  {s === "arrived" ? "Pacjent przyszedł" : s === "booked" ? "Przywróć" : s === "done" && a.patientId ? "Zakończ wizytę" : STATUS_LABEL[s]}
+                  {s === "arrived" ? "Pacjent przyszedł" : s === "booked" ? "Przywróć" : STATUS_LABEL[s]}
                 </Button>
               ))}
               {a.status === "arrived" && (
@@ -355,12 +426,14 @@ function VisitPanel({
                   Cofnij „Obecny”
                 </Button>
               )}
-              {a.status === "done" && a.patientId && canClose && (
-                <Button size="sm" variant="outline" disabled={busy} onClick={() => setCheckout(true)}>
-                  Usługi i płatność
-                </Button>
-              )}
             </section>
+          </>
+        )}
+
+        {finishSection}
+
+        {canEdit && (
+          <>
 
             {a.patientId && a.status !== "done" && (
               <section data-testid="swap-patient">
@@ -491,51 +564,6 @@ function VisitPanel({
               )}
             </section>
           </>
-        )}
-
-        {!canEdit && canClose && a.patientId && a.status !== "cancelled" && (
-          // A doctor closes their own visit without the rest of reception's controls.
-          <section>
-            <Button size="sm" variant="outline" disabled={busy} onClick={() => setCheckout(true)}>
-              {a.status === "done" ? "Usługi i płatność" : "Zakończ wizytę"}
-            </Button>
-          </section>
-        )}
-
-        {error && (
-          <p role="alert" className="text-destructive">
-            {error}
-          </p>
-        )}
-
-        {a.patientId && (canDescribe || a.treatmentNotes) && (
-          <section className="space-y-1">
-            <Label htmlFor="p-treatment">Opis leczenia</Label>
-            {canDescribe ? (
-              <>
-                <textarea
-                  id="p-treatment"
-                  rows={4}
-                  value={treatment}
-                  onChange={(e) => setTreatment(e.target.value)}
-                  className="w-full rounded-md border border-input bg-surface px-3 py-2 text-sm"
-                  placeholder="Co zostało zrobione, zalecenia, plan na następną wizytę"
-                />
-                <Button
-                  size="sm"
-                  variant="outline"
-                  disabled={busy || treatment.trim() === (a.treatmentNotes ?? "")}
-                  onClick={saveTreatment}
-                >
-                  Zapisz opis
-                </Button>
-              </>
-            ) : (
-              <p id="p-treatment" className="whitespace-pre-line">
-                {a.treatmentNotes}
-              </p>
-            )}
-          </section>
         )}
 
         {patient && (

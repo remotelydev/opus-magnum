@@ -1,6 +1,7 @@
 import { Button } from "@opus-magnum/dentaplus-ui/components/button";
 import { Input, Label, Select } from "@opus-magnum/dentaplus-ui/components/field";
 import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
+import { useRemembered, useRestoredScroll } from "../lib/view-memory.ts";
 import { renderSmsText, smsLength, type SmsTextKey } from "../../../src/sms-texts.ts";
 import { api, SMS_REMINDER_LABEL, type Site, type SmsReminderSettings, type SmsRemindersOverview, type SmsTextEntry } from "../lib/api.ts";
 import { toClinicTime } from "../lib/time.ts";
@@ -39,8 +40,10 @@ export function SmsRemindersPage({
   onOpenVisit: (siteId: string, day: string, appointmentId: number) => void;
   onOpenPatient: (patientId: number) => void;
 }) {
-  const [logOpen, setLogOpen] = useState(false);
+  const [logOpen, setLogOpen] = useRemembered("sms.logOpen", false);
   const [data, setData] = useState<SmsRemindersOverview | null>(null);
+  const scroller = useRef<HTMLDivElement>(null);
+  useRestoredScroll(scroller, "sms", data !== null);
   const [error, setError] = useState<string | null>(null);
 
   const load = useCallback(() => {
@@ -67,7 +70,7 @@ export function SmsRemindersPage({
   const rest = inbox.filter((m) => !toRead.includes(m));
 
   return (
-    <div className="min-h-0 flex-1 overflow-auto p-3 sm:p-4">
+    <div ref={scroller} data-scroll-key="sms" className="min-h-0 flex-1 overflow-auto p-3 sm:p-4">
       <div className="mx-auto max-w-5xl space-y-4">
         <h1 className="text-lg font-semibold">Przypomnienia SMS</h1>
         {error && <p className="text-sm text-destructive">{error}</p>}
@@ -138,7 +141,7 @@ export function SmsRemindersPage({
               )}
             </section>
 
-            <details className="rounded-lg border border-border bg-surface" onToggle={(e) => setLogOpen(e.currentTarget.open)}>
+            <details className="rounded-lg border border-border bg-surface" open={logOpen} onToggle={(e) => setLogOpen(e.currentTarget.open)}>
               <summary className="cursor-pointer px-4 py-2.5 text-sm font-semibold">Łączność: wszystkie SMS-y z 30 dni</summary>
               <div className="p-3 pt-0 sm:p-4 sm:pt-0">{logOpen && <SmsLog onOpenPatient={onOpenPatient} />}</div>
             </details>

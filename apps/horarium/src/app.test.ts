@@ -127,6 +127,30 @@ describe("horarium API", { skip: TEST_DATABASE_URL ? false : "TEST_DATABASE_URL 
     assert.ok((await call("GET", "/api/services?all=true", "admin")).body.some((s: { id: number }) => s.id === hidden.body.id));
   });
 
+  test("services: a treatment stage is bookable but has no price and stays off the website", async () => {
+    const stage = await call("POST", "/api/services", "admin", {
+      category: "Etapy leczenia",
+      name: "Przymiarka protezy próbnej",
+      durationMinutes: 30,
+      priced: false,
+      priceMin: 100,
+      showOnline: true,
+    });
+    assert.equal(stage.status, 201);
+    const listed = (await call("GET", "/api/services", "recepcja.turek")).body.find((s: { id: number }) => s.id === stage.body.id);
+    assert.equal(listed.priced, false);
+    assert.equal(listed.priceMin, null);
+    assert.equal(listed.showOnline, false);
+    assert.equal((await call("PATCH", `/api/services/${stage.body.id}`, "admin", { priceMin: 50 })).status, 400);
+    assert.equal((await call("PATCH", `/api/services/${stage.body.id}`, "admin", { durationMinutes: 45 })).status, 200);
+    const site = await app.inject({ method: "GET", url: "/api/public/services" });
+    const names = site.json().categories.flatMap((c: { services: { name: string }[] }) => c.services.map((s) => s.name));
+    assert.ok(!names.includes("Przymiarka protezy próbnej"));
+    // Back on the price list: it may have a price again.
+    assert.equal((await call("PATCH", `/api/services/${stage.body.id}`, "admin", { priced: true, priceMin: 50 })).status, 200);
+    await call("PATCH", `/api/services/${stage.body.id}`, "admin", { active: false });
+  });
+
   test("patients: phone normalised, search by name and phone, doctor cannot edit the card", async () => {
     const created = await call("POST", "/api/patients", "recepcja.turek", {
       firstName: "Jan",
