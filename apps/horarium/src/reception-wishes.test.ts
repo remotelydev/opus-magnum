@@ -124,4 +124,11 @@ describe("reception wishes", { skip: TEST_DATABASE_URL ? false : "TEST_DATABASE_
     // A clinic chosen on purpose wins.
     assert.equal((await call("PATCH", `/api/appointments/${visit.body.id}`, "recepcja", { startsAt: "2027-02-03T11:00:00Z", siteId: "turek" })).body.siteId, "turek");
   });
+
+  test("the calendar's visits carry the patient's phone for the hover card", async () => {
+    const day = await call("GET", "/api/appointments?site=all&from=2027-02-01T00:00:00Z&to=2027-02-06T00:00:00Z", "recepcja");
+    assert.equal(day.status, 200);
+    const visit = day.body.find((a: { patientId: number }) => a.patientId === anna);
+    assert.match(visit.patientPhone, /111/);
+  });
 });

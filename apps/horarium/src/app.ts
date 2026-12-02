@@ -217,6 +217,8 @@ function appointmentRow(r: Record<string, unknown>) {
     staffId: r.staff_id,
     patientId: r.patient_id,
     patientName: r.patient_name ?? null,
+    // For the hover card: reception sees at once whom to call.
+    patientPhone: r.patient_phone ?? null,
     serviceId: r.service_id,
     serviceName: r.service_name ?? null,
     title: r.title,
@@ -246,7 +248,7 @@ function appointmentRow(r: Record<string, unknown>) {
 const APPOINTMENT_SELECT = `
   SELECT a.*, s.name AS service_name,
          CASE WHEN p.id IS NULL THEN NULL ELSE p.first_name || ' ' || p.last_name END AS patient_name,
-         p.description AS patient_note, p.no_reminders AS patient_no_reminders,
+         p.phone AS patient_phone, p.description AS patient_note, p.no_reminders AS patient_no_reminders,
          p.attention AS patient_attention, p.attention_note AS patient_attention_note,
          (SELECT r.status FROM sms_reminders r WHERE r.appointment_id = a.id AND r.starts_at = a.starts_at) AS sms_reminder,
          -- First-time patient: no earlier visit that took place (closed, or "Obecny"), the Versum history included,

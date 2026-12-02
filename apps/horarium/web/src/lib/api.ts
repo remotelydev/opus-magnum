@@ -380,6 +380,8 @@ export interface Appointment {
   patientNote?: string | null;
   /** The patient has "brak przypomnienia": no SMS reminders. */
   patientNoReminders?: boolean;
+  /** The patient's phone number, for the hover card over a visit. */
+  patientPhone?: string | null;
   /** The patient's discreet mark (codes) and its note, for the small symbol by the name. */
   patientAttention?: string[];
   patientAttentionNote?: string | null;
