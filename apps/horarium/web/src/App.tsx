@@ -7,6 +7,7 @@ import { DayView } from "./components/DayView.tsx";
 import { WeekView } from "./components/WeekView.tsx";
 import { IntakePage } from "./components/IntakePage.tsx";
 import { PatientsPage } from "./components/PatientsPage.tsx";
+import { TreatmentPlansPage } from "./components/TreatmentPlansPage.tsx";
 import { OpeningHoursPage } from "./components/OpeningHoursPage.tsx";
 import { SchedulePage } from "./components/SchedulePage.tsx";
 import { ServicesPage } from "./components/ServicesPage.tsx";
@@ -84,6 +85,8 @@ function Workspace({ user, onLogout }: { user: User; onLogout: () => void }) {
   const [collapsed, setCollapsed] = useState(readCollapsed);
   const [scheduleStaff, setScheduleStaff] = useState<number | null>(null);
   const [openPatient, setOpenPatient] = useState<number | null>(null);
+  // "Plan" on the "Plany leczenia" list opens the card on its "Plan leczenia" tab.
+  const [openPlanTab, setOpenPlanTab] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
   // Which people get a column: whoever works that day, or the user's own ticks (remembered per site).
   const [choice, setChoice] = useState<ColumnChoice>(() => readChoice(readSite() ?? "turek"));
@@ -171,14 +174,18 @@ function Workspace({ user, onLogout }: { user: User; onLogout: () => void }) {
     setView("calendar");
   };
 
-  const openPatientCard = (patientId: number) => {
+  const openPatientCard = (patientId: number, planTab = false) => {
     setOpenPatient(patientId);
+    setOpenPlanTab(planTab);
     setView("patients");
   };
 
   const openView = (next: View) => {
     if (next === "schedule") setScheduleStaff(null);
-    if (next === "patients") setOpenPatient(null);
+    if (next === "patients") {
+      setOpenPatient(null);
+      setOpenPlanTab(false);
+    }
     setView(next);
     setMenuOpen(false);
   };
@@ -444,10 +451,15 @@ function Workspace({ user, onLogout }: { user: User; onLogout: () => void }) {
               setView("patients");
             }}
           />
+        ) : view === "plans" ? (
+          <TreatmentPlansPage onOpenPatient={(id) => openPatientCard(id, true)} />
         ) : view === "patients" ? (
           <PatientsPage
-            key={openPatient ?? "list"}
+            key={`${openPatient ?? "list"}-${openPlanTab}`}
             initialPatientId={openPatient}
+            initialTab={openPlanTab ? "plan" : "card"}
+            canPlan={user.role !== "reception"}
+            myStaffId={user.staffId}
             sites={sites}
             services={services}
             site={site}
