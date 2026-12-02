@@ -1,7 +1,7 @@
 import { Button } from "@opus-magnum/dentaplus-ui/components/button";
 import { Input, Label } from "@opus-magnum/dentaplus-ui/components/field";
 import { StatusBadge } from "@opus-magnum/dentaplus-ui/components/status";
-import { useEffect, useState, type CSSProperties } from "react";
+import { useEffect, useRef, useState, type CSSProperties } from "react";
 import {
   api,
   isOverlap,
@@ -20,6 +20,7 @@ import { AttentionSymbol } from "./AttentionMark.tsx";
 import { MedicalPanel } from "./MedicalPanel.tsx";
 import { siteName } from "../lib/sites.ts";
 import { CheckoutDialog } from "./CheckoutDialog.tsx";
+import { PatientPicker } from "./BookingDialog.tsx";
 import { MoveDialog, OVERLAP_MOVE } from "./MoveDialog.tsx";
 import { PatientNote } from "./PatientNote.tsx";
 import { PatientHistory } from "./PatientHistory.tsx";
@@ -117,6 +118,10 @@ function VisitPanel({
   // "Usuń wizytę" asks once before the visit goes to "Kosz".
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [smsOpen, setSmsOpen] = useState(false);
+  const smsBox = useRef<HTMLDetailsElement>(null);
+  // "Zamień pacjenta": searching for the other patient, then the one picked, waiting for confirmation.
+  const [swapping, setSwapping] = useState(false);
+  const [swapTo, setSwapTo] = useState<Patient | null>(null);
   // A new time waits for confirmation, as a drag does.
   const [pendingTime, setPendingTime] = useState<{ startsAt: Date; endsAt: Date; minutes: number } | null>(null);
 
@@ -142,7 +147,7 @@ function VisitPanel({
     return () => {
       live = false;
     };
-  }, [a.id, a.startsAt, a.endsAt, a.staffId, a.siteId, a.status, a.notes, a.serviceId]);
+  }, [a.id, a.startsAt, a.endsAt, a.staffId, a.siteId, a.status, a.notes, a.serviceId, a.patientId]);
   const changeCount = visitHistory?.events.filter((e) => e.kind === "changed" || e.kind === "closed").length ?? 0;
 
   const run = async (body: Parameters<typeof api.updateAppointment>[1], done: string): Promise<boolean> => {
@@ -216,6 +221,15 @@ function VisitPanel({
 
   const doctor = staff.find((s) => s.id === a.staffId)?.name ?? "";
 
+  const swapPatient = async () => {
+    if (!swapTo) return;
+    const ok = await run({ patientId: swapTo.id }, `Zamieniono pacjenta: teraz ${swapTo.firstName} ${swapTo.lastName}.`);
+    if (ok) {
+      setSwapping(false);
+      setSwapTo(null);
+    }
+  };
+
   return (
     // Wide screens: a panel beside the calendar. Phones and tablets: slides over it, full width on a phone.
     // From a tablet up its left edge can be dragged to widen it for reading the history (remembered per computer).
@@ -276,6 +290,21 @@ function VisitPanel({
             <p>
               Tel.: {patient.phone ? <a href={`tel:${patient.phone}`}>{patient.phone}</a> : "brak"}
               {!patient.smsConsent && <span className="ml-2 text-xs text-muted-foreground">(bez zgody SMS)</span>}
+              {patient.phone && (
+                <Button
+                  size="sm"
+                  variant="link"
+                  className="ml-2 h-auto px-0"
+                  onClick={() => {
+                    setSmsOpen(true);
+                    // The box sits further down the panel: bring it into view.
+                    requestAnimationFrame(() => smsBox.current?.scrollIntoView({ block: "nearest", behavior: "smooth" }));
+                  }}
+                  data-testid="open-sms"
+                >
+                  Wyślij SMS
+                </Button>
+              )}
             </p>
             <PatientNote note={patient.description} noReminders={patient.noReminders} />
             {patient.notes && <p className="whitespace-pre-line text-muted-foreground">{patient.notes}</p>}
@@ -331,6 +360,46 @@ function VisitPanel({
                 </Button>
               )}
             </section>
+
+            {a.patientId && a.status !== "done" && (
+              <section data-testid="swap-patient">
+                {!swapping ? (
+                  <Button size="sm" variant="outline" disabled={busy} onClick={() => setSwapping(true)}>
+                    Zamień pacjenta…
+                  </Button>
+                ) : (
+                  <div className="space-y-2 rounded-md border border-border p-2">
+                    <PatientPicker
+                      label="Zamień na pacjenta"
+                      patient={swapTo}
+                      onPick={(p) => setSwapTo(p && p.id === a.patientId ? null : p)}
+                    />
+                    {swapTo && (
+                      <p>
+                        Ten sam termin, lekarz i usługa, ale dla: <strong>{swapTo.firstName} {swapTo.lastName}</strong> zamiast{" "}
+                        {a.patientName}.
+                      </p>
+                    )}
+                    <div className="flex gap-2">
+                      <Button size="sm" disabled={busy || !swapTo} onClick={swapPatient}>
+                        Zamień
+                      </Button>
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        disabled={busy}
+                        onClick={() => {
+                          setSwapping(false);
+                          setSwapTo(null);
+                        }}
+                      >
+                        Anuluj
+                      </Button>
+                    </div>
+                  </div>
+                )}
+              </section>
+            )}
 
             {onBookAlongside && a.status !== "cancelled" && a.status !== "no_show" && (
               <section>
@@ -469,7 +538,7 @@ function VisitPanel({
         )}
 
         {patient && (
-          <details className="border-t border-border pt-3" onToggle={(e) => setSmsOpen(e.currentTarget.open)}>
+          <details ref={smsBox} open={smsOpen} className="border-t border-border pt-3" onToggle={(e) => setSmsOpen(e.currentTarget.open)}>
             <summary className="cursor-pointer text-xs font-medium text-muted-foreground">SMS do pacjenta</summary>
             <div className="mt-2">{smsOpen && <SmsLog patientId={patient.id} canSend />}</div>
           </details>

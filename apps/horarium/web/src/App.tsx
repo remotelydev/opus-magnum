@@ -8,6 +8,7 @@ import { WeekView } from "./components/WeekView.tsx";
 import { TrashPage } from "./components/TrashPage.tsx";
 import { IntakePage } from "./components/IntakePage.tsx";
 import { PatientsPage } from "./components/PatientsPage.tsx";
+import { PatientSearch } from "./components/PatientSearch.tsx";
 import { TreatmentPlansPage } from "./components/TreatmentPlansPage.tsx";
 import { OpeningHoursPage } from "./components/OpeningHoursPage.tsx";
 import { SchedulePage } from "./components/SchedulePage.tsx";
@@ -422,6 +423,7 @@ function Workspace({ user, onLogout }: { user: User; onLogout: () => void }) {
                 );
               })}
             </div>
+            <PatientSearch sites={sites} onOpenVisit={openVisit} onOpenPatient={(id) => openPatientCard(id)} />
           </header>
         )}
         {error && <p className="px-4 py-2 text-sm text-destructive">{error}</p>}
@@ -541,6 +543,7 @@ function Workspace({ user, onLogout }: { user: User; onLogout: () => void }) {
               onOnly={showOnly}
               onShowAll={backFromOnly ? () => changeChoice(backFromOnly) : undefined}
               onOpenWeek={openWeekOf}
+              onShowEveryone={siteStaff.length ? () => changeChoice({ mode: "manual", ids: siteStaff.map((s) => s.id) }) : undefined}
             />
           </div>
           )

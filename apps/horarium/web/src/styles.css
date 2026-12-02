@@ -156,12 +156,13 @@ html.kiosk textarea {
 /* The calendar's background (DayView, WeekView). Doctors could not tell their hours from the rest of
    the day (white on a barely grey column), so outside the hours is now a clearly darker grey with a
    fine hatch, the hours stay plain, and an absence has bold stripes. Tokens, so dark mode follows. */
+/* Outside the working hours: hatched in the doctor's colour (the column sets --staff-color), grey without one. */
 .calendar-off-hours {
-  background-color: color-mix(in oklab, var(--dp-muted-foreground) 13%, var(--dp-calendar-off));
+  background-color: color-mix(in oklab, var(--staff-color, var(--dp-muted-foreground)) 22%, var(--dp-calendar-off));
   background-image: repeating-linear-gradient(
     135deg,
     transparent 0 7px,
-    color-mix(in oklab, var(--dp-muted-foreground) 16%, transparent) 7px 8px
+    color-mix(in oklab, var(--staff-color, var(--dp-muted-foreground)) 30%, transparent) 7px 8px
   );
 }
 .calendar-absence {

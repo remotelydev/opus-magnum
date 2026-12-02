@@ -228,6 +228,8 @@ interface Names {
   staff: Map<number, string>;
   sites: Map<string, string>;
   services: Map<number, string>;
+  /** Patients named in "zamień pacjenta" entries (the log keeps their ids only). */
+  patients?: Map<number, string>;
 }
 
 type Logged = { at: Date; action: string; changes: Record<string, unknown> | null; user_name: string | null };
@@ -255,6 +257,9 @@ function updateChanges(c: Record<string, unknown>, names: Names): Change[] {
   if (isStatus(status)) changes.push({ field: "status", from: isStatus(before.status) ? before.status : null, to: status });
   if ("serviceId" in after) changes.push({ field: "service", from: name(names.services, before.serviceId), to: name(names.services, after.serviceId) });
   else if ("title" in after) changes.push({ field: "service", from: (before.title as string) ?? null, to: (after.title as string) ?? null });
+  if ("patientId" in after) {
+    changes.push({ field: "patient", from: name(names.patients ?? new Map(), before.patientId), to: name(names.patients ?? new Map(), after.patientId) });
+  }
   if (c.notesChanged || has("notes")) changes.push({ field: "notes" });
   if (has("treatmentNotes")) changes.push({ field: "treatment" });
   if (!c.after) {
@@ -329,10 +334,22 @@ export async function visitHistory(db: Queryable, appointmentId: number): Promis
       [appointmentId],
     ),
   ]);
+  // Patients swapped in or out of this visit, by the ids its log entries keep.
+  const patientIds = new Set<number>();
+  for (const row of log.rows) {
+    for (const side of ["before", "after"] as const) {
+      const id = (row.changes?.[side] as Record<string, unknown> | undefined)?.patientId;
+      if (typeof id === "number") patientIds.add(id);
+    }
+  }
+  const patients = patientIds.size
+    ? await db.query("SELECT id, first_name || ' ' || last_name AS name FROM patients WHERE id = ANY($1::int[])", [[...patientIds]])
+    : { rows: [] as { id: number; name: string }[] };
   const names: Names = {
     staff: new Map(staff.rows.map((r) => [r.id, r.name])),
     sites: new Map(sites.rows.map((r) => [r.id, r.name])),
     services: new Map(services.rows.map((r) => [r.id, r.name])),
+    patients: new Map(patients.rows.map((r) => [r.id, r.name])),
   };
 
   const events: HistoryEvent[] = [];

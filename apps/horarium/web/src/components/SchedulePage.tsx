@@ -2,8 +2,8 @@ import { Button } from "@opus-magnum/dentaplus-ui/components/button";
 import { Input, Label, Select } from "@opus-magnum/dentaplus-ui/components/field";
 import { ChevronLeftIcon, ChevronRightIcon } from "@heroicons/react/20/solid";
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { api, type PatternDay, type ScheduleBlock, type Site, type Staff } from "../lib/api.ts";
-import { endOfMonthAfter, mondayOf, WEEKDAY_NAMES, weeklyHours } from "../lib/schedule.ts";
+import { api, type PatternDay, type ScheduleBlock, type ScheduleCoverage, type Site, type Staff } from "../lib/api.ts";
+import { endOfMonthAfter, extendRange, mondayOf, WEEKDAY_NAMES, weeklyHours } from "../lib/schedule.ts";
 import { addDays, formatMinutes, fromClinicTime, toClinicTime, todayInClinic } from "../lib/time.ts";
 import { DateInput, TimeInput } from "./SizedInput.tsx";
 
@@ -32,6 +32,8 @@ export function SchedulePage({ initialStaffId }: { initialStaffId?: number | nul
   }, []);
 
   const member = staff.find((s) => s.id === staffId) ?? null;
+  // Bumped after any layout, so the "do kiedy" list and the person's weeks read again.
+  const [generated, setGenerated] = useState(0);
 
   return (
     <div className="min-h-0 flex-1 overflow-auto p-3 sm:p-4">
@@ -54,20 +56,143 @@ export function SchedulePage({ initialStaffId }: { initialStaffId?: number | nul
           </div>
         </div>
         {error && <p className="text-sm text-destructive">{error}</p>}
-        {member && <StaffSchedule key={member.id} member={member} sites={sites} />}
+        {staff.length > 0 && (
+          <Coverage staff={staff} reloadKey={generated} onPick={setStaffId} onGenerated={() => setGenerated((k) => k + 1)} />
+        )}
+        {member && <StaffSchedule key={member.id} member={member} sites={sites} outerKey={generated} onGenerated={() => setGenerated((k) => k + 1)} />}
         {!member && !error && <p className="text-sm text-muted-foreground">Brak aktywnych pracowników.</p>}
       </div>
     </div>
   );
 }
 
-function StaffSchedule({ member, sites }: { member: Staff; sites: Site[] }) {
+const longDate = new Intl.DateTimeFormat("pl-PL", { timeZone: "UTC", day: "numeric", month: "short", year: "numeric" });
+const fmtLong = (date: string) => longDate.format(new Date(`${date}T12:00:00Z`));
+
+/**
+ * "Do kiedy jest grafik": each person's last day with working hours. A day without hours gives nobody a
+ * column in the calendar, so a schedule that ran out (e.g. at the new year) reads as "nie da się zapisać".
+ * "Przedłuż grafik" lays everyone's weekly pattern out from the day after their last day, so hours entered
+ * by hand are never replaced.
+ */
+function Coverage({
+  staff,
+  reloadKey,
+  onPick,
+  onGenerated,
+}: {
+  staff: Staff[];
+  reloadKey: number;
+  onPick: (id: number) => void;
+  onGenerated: () => void;
+}) {
+  const today = todayInClinic();
+  const [rows, setRows] = useState<ScheduleCoverage[] | null>(null);
+  const [until, setUntil] = useState(`${Number(today.slice(0, 4)) + 1}-12-31`);
+  const [busy, setBusy] = useState(false);
+  const [message, setMessage] = useState<{ ok: boolean; text: string } | null>(null);
+
+  useEffect(() => {
+    api
+      .scheduleCoverage()
+      .then(setRows)
+      .catch((e: Error) => setMessage({ ok: false, text: e.message }));
+  }, [reloadKey]);
+
+  if (!rows) return message ? <p className="text-sm text-destructive">{message.text}</p> : null;
+  const byId = new Map(rows.map((r) => [r.staffId, r]));
+  const soon = addDays(today, 31);
+  const plan = staff
+    .map((s) => ({ s, c: byId.get(s.id) }))
+    .filter((x) => x.c?.hasPattern)
+    .map(({ s, c }) => ({ s, range: extendRange(c!.lastDay, today, until) }))
+    .filter((x): x is { s: Staff; range: { from: string; to: string } } => x.range !== null);
+  const noPattern = staff.filter((s) => !byId.get(s.id)?.hasPattern);
+
+  const extend = async () => {
+    if (!plan.length) return;
+    if (!window.confirm(`Przedłużyć grafik do ${fmtLong(until)}?\n\n${plan.map((p) => `${p.s.name}: od ${fmtLong(p.range.from)}`).join("\n")}\n\nGodziny już wpisane zostają bez zmian.`)) return;
+    setBusy(true);
+    setMessage(null);
+    let created = 0;
+    const failed: string[] = [];
+    for (const p of plan) {
+      try {
+        created += (await api.generateSchedule(p.s.id, p.range.from, p.range.to)).created;
+      } catch (err) {
+        failed.push(`${p.s.name} (${(err as Error).message})`);
+      }
+    }
+    setBusy(false);
+    setMessage(
+      failed.length
+        ? { ok: false, text: `Nie udało się: ${failed.join(", ")}. Pozostałym dopisano ${created} bloków pracy.` }
+        : { ok: true, text: `Gotowe: dopisano ${created} bloków pracy, grafik sięga do ${fmtLong(until)}.` },
+    );
+    onGenerated();
+  };
+
+  return (
+    <section className="rounded-lg border border-border bg-surface" data-testid="schedule-coverage">
+      <div className="flex flex-wrap items-center gap-2 border-b border-border px-4 py-2.5">
+        <h2 className="text-sm font-semibold">Do kiedy jest grafik</h2>
+        <span className="text-xs text-muted-foreground">Bez grafiku na dany dzień lekarz nie ma kolumny w terminarzu.</span>
+      </div>
+      <ul className="divide-y divide-border text-sm">
+        {staff.map((s) => {
+          const c = byId.get(s.id);
+          const last = c?.lastDay ?? null;
+          const out = !last || last < today;
+          const ending = !out && last! < soon;
+          return (
+            <li key={s.id} className="flex flex-wrap items-center gap-x-3 gap-y-0.5 px-3 py-1.5 sm:px-4">
+              <button type="button" className="min-w-0 text-left hover:underline sm:w-56" onClick={() => onPick(s.id)}>
+                {s.name}
+              </button>
+              <span className={out ? "font-medium text-destructive" : ending ? "font-medium text-warning" : "text-muted-foreground"}>
+                {last ? `${out ? "skończył się" : "do"} ${fmtLong(last)}` : "brak grafiku"}
+              </span>
+              {!c?.hasPattern && <span className="text-xs text-muted-foreground">bez tygodniowego grafiku: ustaw go niżej</span>}
+            </li>
+          );
+        })}
+      </ul>
+      <div className="flex flex-wrap items-end gap-2 border-t border-border px-3 py-3 sm:px-4">
+        <div className="space-y-1">
+          <Label htmlFor="extend-until">Przedłuż grafik wszystkim do</Label>
+          <DateInput id="extend-until" min={today} value={until} onChange={(e) => setUntil(e.target.value)} />
+        </div>
+        <Button size="sm" className="h-8" onClick={extend} disabled={busy || !until || !plan.length} data-testid="extend-schedules">
+          {busy ? "Układanie…" : plan.length ? `Przedłuż (${plan.length} ${plan.length === 1 ? "osoba" : plan.length < 5 ? "osoby" : "osób"})` : "Wszyscy mają grafik"}
+        </Button>
+      </div>
+      <p className="px-4 pb-3 text-xs text-muted-foreground">
+        Każdemu, kto ma tygodniowy grafik, dopisuje go od dnia po ostatnim dniu z godzinami. Wpisane już godziny i nieobecności zostają, dni zamknięte (święta) są pomijane.
+        {noPattern.length > 0 && ` Bez tygodniowego grafiku (pominięci): ${noPattern.map((s) => s.name).join(", ")}.`}
+      </p>
+      {message && (
+        <p role="status" className={`px-4 pb-3 text-sm ${message.ok ? "text-foreground" : "text-destructive"}`}>
+          {message.text}
+        </p>
+      )}
+    </section>
+  );
+}
+
+function StaffSchedule({ member, sites, outerKey, onGenerated }: { member: Staff; sites: Site[]; outerKey: number; onGenerated: () => void }) {
   const [reloadKey, setReloadKey] = useState(0);
   const memberSites = sites.filter((s) => member.sites.includes(s.id));
   return (
     <>
-      <PatternEditor member={member} sites={memberSites} onGenerated={() => setReloadKey((k) => k + 1)} />
-      <WeekView member={member} sites={sites} reloadKey={reloadKey} onChanged={() => setReloadKey((k) => k + 1)} />
+      <PatternEditor
+        member={member}
+        sites={memberSites}
+        onGenerated={() => {
+          setReloadKey((k) => k + 1);
+          onGenerated();
+        }}
+      />
+      <WeekView member={member} sites={sites} reloadKey={reloadKey + outerKey} onChanged={() => setReloadKey((k) => k + 1)} />
     </>
   );
 }

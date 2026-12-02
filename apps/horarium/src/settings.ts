@@ -468,6 +468,27 @@ export function registerSettings(app: FastifyInstance, db: Db, guards: Guards, p
     },
   );
 
+  // How far ahead each active person's working hours go (the last day with hours, clinic time), and
+  // whether they have a weekly pattern to lay out. Without hours on a day nobody gets a column in the
+  // calendar, so a schedule that runs out (e.g. at the new year) looks like "nobody can book".
+  app.get(
+    "/api/schedules/coverage",
+    { config: { access: "staff" }, preHandler: guards.read },
+    async () => {
+      const { rows } = await db.query<{ id: number; last_day: string | null; has_pattern: boolean }>(
+        `SELECT st.id,
+                to_char(max(sc.ends_at - interval '1 second') AT TIME ZONE '${CLINIC_TZ}', 'YYYY-MM-DD') AS last_day,
+                EXISTS (SELECT 1 FROM work_patterns p WHERE p.staff_id = st.id) AS has_pattern
+           FROM staff st
+           LEFT JOIN schedules sc ON sc.staff_id = st.id AND sc.kind = 'work'
+          WHERE st.active
+          GROUP BY st.id
+          ORDER BY st.id`,
+      );
+      return rows.map((r) => ({ staffId: r.id, lastDay: r.last_day, hasPattern: r.has_pattern }));
+    },
+  );
+
   app.get<{ Params: { id: number }; Querystring: { from: string; to: string } }>(
     "/api/staff/:id/schedules",
     { config: { access: "staff" },

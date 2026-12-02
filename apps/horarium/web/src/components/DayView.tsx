@@ -1,3 +1,4 @@
+import { Button } from "@opus-magnum/dentaplus-ui/components/button";
 import { statusClasses } from "@opus-magnum/dentaplus-ui/components/status";
 import { calendar } from "@opus-magnum/dentaplus-ui/tokens";
 import { useEffect, useMemo, useRef, useState, type CSSProperties, type DragEvent } from "react";
@@ -67,6 +68,8 @@ interface Props {
   onOpenVisit?: (siteId: string, date: string, appointmentId: number) => void;
   /** "Zmień termin" in the visit panel: pick the new term in the doctor's week. */
   onReschedule?: (appointment: Appointment) => void;
+  /** The empty day: give every doctor of the site a column, to book although nobody has hours entered. */
+  onShowEveryone?: () => void;
   /** A tap on a doctor's name: only that doctor, as "tylko" in the staff panel. */
   onOnly?: (staffId: number) => void;
   /** One doctor shown alone: back to what was shown before. Absent when there is nowhere to go. */
@@ -101,6 +104,7 @@ export function DayView({
   onOpenPatient,
   onOpenVisit,
   onReschedule,
+  onShowEveryone,
   onOnly,
   onShowAll,
   onOpenWeek,
@@ -223,10 +227,20 @@ export function DayView({
           </div>
         )}
         {!columns.length && (
-          <p className="p-6 text-sm text-muted-foreground">
-            Nikt nie jest zaznaczony: tego dnia nikt nie ma grafiku albo odznaczono wszystkich. Zaznacz osoby
-            w panelu „Pracownicy”, żeby zobaczyć ich kolumny.
-          </p>
+          <div className="space-y-3 p-6 text-sm text-muted-foreground" data-testid="no-columns">
+            <p>
+              Nikt nie jest zaznaczony: tego dnia nikt nie ma grafiku albo odznaczono wszystkich. Zaznacz osoby
+              w panelu „Pracownicy”, żeby zobaczyć ich kolumny.
+            </p>
+            {onShowEveryone && (
+              <Button size="sm" variant="outline" onClick={onShowEveryone} data-testid="show-everyone">
+                Pokaż wszystkich lekarzy i umów mimo to
+              </Button>
+            )}
+            <p className="text-xs">
+              Jeśli grafik się skończył (np. od nowego roku), przedłuż go w menu „Grafik pracy” → „Przedłuż grafik wszystkim”.
+            </p>
+          </div>
         )}
         {/* Scrolls both ways: doctors' names stay on top and the hours stay on the left. On phones a
             column snaps into place after a swipe, about two doctors per screen. */}
@@ -333,6 +347,8 @@ export function DayView({
                 <div
                   key={c.key}
                   className={`${COLUMN} relative mt-2 snap-start border-l border-border ${hasHours ? "calendar-off-hours" : "bg-calendar-on"}`}
+                  // The hatching outside the hours in the doctor's colour, as the clinic asked (not grey).
+                  style={{ "--staff-color": color } as CSSProperties}
                   onClick={(e) => {
                     if (!canEdit || e.target !== e.currentTarget) return;
                     const startMin = minutesFromEvent(e);
