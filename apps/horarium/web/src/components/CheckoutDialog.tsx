@@ -22,7 +22,8 @@ interface Props {
 }
 
 /**
- * Closing a visit: what was done (from the price list) and how the patient paid. A price reads as plain
+ * Closing a visit: what was done (from the price list) and how the patient paid. With nothing from the price list
+ * (e.g. a free check-up) the visit closes without a payment: the treatment description is kept all the same. A price reads as plain
  * text, as on a receipt; clicking it lets reception change it. Nothing on screen says it can be changed,
  * so a patient looking at the monitor does not see room to haggle.
  */
@@ -53,7 +54,8 @@ export function CheckoutDialog({ appointment: a, services, onDone, onCancel, tre
           else if (first?.method === "cash" || first?.method === "card") setMethod(first.method);
           return;
         }
-        const booked = services.find((s) => s.id === a.serviceId);
+        // Closed before with nothing from the price list: keep it that way.
+        const booked = a.status === "done" ? undefined : services.find((s) => s.id === a.serviceId);
         setLines(booked ? [line(booked, suggestedPrice(booked))] : []);
       })
       .catch((e: Error) => {
@@ -77,10 +79,14 @@ export function CheckoutDialog({ appointment: a, services, onDone, onCancel, tre
   const cash = cashPart === null ? null : Number(cashPart.replace(/\s/g, "").replace(",", "."));
   const cashValid = cash !== null && Number.isFinite(cash) && cash >= 0 && cash <= total;
 
+  const free = lines !== null && lines.length === 0;
+
   const save = async () => {
-    if (!lines?.length) return setError("Dodaj co najmniej jedną usługę z cennika.");
+    if (!lines) return;
     let payments: CheckoutPayment[];
-    if (cashPart !== null) {
+    if (free) {
+      payments = [];
+    } else if (cashPart !== null) {
       if (!cashValid) return setError("Część gotówkowa musi być między 0 a kwotą razem.");
       const c = Math.round(cash! * 100) / 100;
       payments = [
@@ -99,8 +105,8 @@ export function CheckoutDialog({ appointment: a, services, onDone, onCancel, tre
         lines.map((l) => ({ serviceId: l.serviceId, price: l.price })),
         payments,
       );
-      const how = payments.length > 1 ? "gotówka i karta" : PAYMENT_METHOD_LABEL[payments[0].method].toLowerCase();
-      const closed = `Wizyta zakończona: ${formatMoney(res.total)}, ${how}.`;
+      const how = payments.length > 1 ? "gotówka i karta" : payments.length ? PAYMENT_METHOD_LABEL[payments[0].method].toLowerCase() : "";
+      const closed = payments.length ? `Wizyta zakończona: ${formatMoney(res.total)}, ${how}.` : "Wizyta zakończona bez pozycji z cennika.";
       const text = description.trim();
       if (treatment && text !== (a.treatmentNotes ?? "")) {
         try {
@@ -129,7 +135,11 @@ export function CheckoutDialog({ appointment: a, services, onDone, onCancel, tre
           <p className="text-muted-foreground">Ładowanie…</p>
         ) : (
           <ul className="divide-y divide-border rounded-md border border-border" aria-label="Wykonane usługi">
-            {lines.length === 0 && <li className="px-3 py-2 text-muted-foreground">Nie dodano usług.</li>}
+            {lines.length === 0 && (
+              <li className="px-3 py-2 text-muted-foreground">
+                Bez pozycji z cennika: wizyta zamknie się bez opłaty (np. bezpłatna kontrola).
+              </li>
+            )}
             {lines.map((l) => (
               <li key={l.key} className="flex items-center gap-2 px-3 py-2">
                 <span className="min-w-0 flex-1">{l.name}</span>
@@ -192,33 +202,35 @@ export function CheckoutDialog({ appointment: a, services, onDone, onCancel, tre
           )}
         </div>
 
-        <fieldset className="space-y-1">
-          <legend className="text-xs font-medium text-muted-foreground">Forma płatności</legend>
-          {cashPart === null ? (
-            <div className="flex flex-wrap items-center gap-2">
-              {(Object.keys(PAYMENT_METHOD_LABEL) as PaymentMethod[]).map((m) => (
-                <Button key={m} type="button" variant={method === m ? "primary" : "outline"} aria-pressed={method === m} onClick={() => setMethod(m)}>
-                  {PAYMENT_METHOD_LABEL[m]}
+        {!free && (
+          <fieldset className="space-y-1">
+            <legend className="text-xs font-medium text-muted-foreground">Forma płatności</legend>
+            {cashPart === null ? (
+              <div className="flex flex-wrap items-center gap-2">
+                {(Object.keys(PAYMENT_METHOD_LABEL) as PaymentMethod[]).map((m) => (
+                  <Button key={m} type="button" variant={method === m ? "primary" : "outline"} aria-pressed={method === m} onClick={() => setMethod(m)}>
+                    {PAYMENT_METHOD_LABEL[m]}
+                  </Button>
+                ))}
+                <Button type="button" variant="link" size="sm" onClick={() => setCashPart("")}>
+                  Podziel płatność
                 </Button>
-              ))}
-              <Button type="button" variant="link" size="sm" onClick={() => setCashPart("")}>
-                Podziel płatność
-              </Button>
-            </div>
-          ) : (
-            <div className="space-y-2">
-              <div className="grid grid-cols-[auto_8rem] items-center gap-x-3 gap-y-2">
-                <label htmlFor="pay-cash">Gotówka</label>
-                <Input id="pay-cash" inputMode="decimal" autoFocus value={cashPart} onChange={(e) => setCashPart(e.target.value)} className="text-right" />
-                <span>Karta</span>
-                <span className="pr-3 text-right tabular-nums">{cashValid ? formatMoney(total - cash!) : "—"}</span>
               </div>
-              <Button type="button" variant="link" size="sm" className="px-0" onClick={() => setCashPart(null)}>
-                Jedna forma płatności
-              </Button>
-            </div>
-          )}
-        </fieldset>
+            ) : (
+              <div className="space-y-2">
+                <div className="grid grid-cols-[auto_8rem] items-center gap-x-3 gap-y-2">
+                  <label htmlFor="pay-cash">Gotówka</label>
+                  <Input id="pay-cash" inputMode="decimal" autoFocus value={cashPart} onChange={(e) => setCashPart(e.target.value)} className="text-right" />
+                  <span>Karta</span>
+                  <span className="pr-3 text-right tabular-nums">{cashValid ? formatMoney(total - cash!) : "—"}</span>
+                </div>
+                <Button type="button" variant="link" size="sm" className="px-0" onClick={() => setCashPart(null)}>
+                  Jedna forma płatności
+                </Button>
+              </div>
+            )}
+          </fieldset>
+        )}
 
         {treatment && (
           <div className="space-y-1">
@@ -243,7 +255,7 @@ export function CheckoutDialog({ appointment: a, services, onDone, onCancel, tre
         )}
         <div className="flex gap-2">
           <Button disabled={busy || lines === null} onClick={save}>
-            Zakończ wizytę
+            {free ? "Zakończ bez opłaty" : "Zakończ wizytę"}
           </Button>
           <Button variant="outline" disabled={busy} onClick={onCancel}>
             Anuluj

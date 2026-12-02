@@ -1,7 +1,7 @@
 import { Button } from "@opus-magnum/dentaplus-ui/components/button";
 import { Input, Label } from "@opus-magnum/dentaplus-ui/components/field";
 import { StatusBadge } from "@opus-magnum/dentaplus-ui/components/status";
-import { useEffect, useState } from "react";
+import { useEffect, useState, type CSSProperties } from "react";
 import {
   api,
   isOverlap,
@@ -9,12 +9,15 @@ import {
   STATUS_LABEL,
   type Appointment,
   type Patient,
+  type PatientCardDetails,
   type Service,
   type Site,
   type Staff,
   type VisitHistoryData,
 } from "../lib/api.ts";
 import { AppointmentHistory, createdLine } from "./AppointmentHistory.tsx";
+import { AttentionSymbol } from "./AttentionMark.tsx";
+import { MedicalPanel } from "./MedicalPanel.tsx";
 import { siteName } from "../lib/sites.ts";
 import { CheckoutDialog } from "./CheckoutDialog.tsx";
 import { MoveDialog, OVERLAP_MOVE } from "./MoveDialog.tsx";
@@ -23,6 +26,7 @@ import { PatientHistory } from "./PatientHistory.tsx";
 import { VisitHistory } from "./VisitHistory.tsx";
 import { formatMinutes, fromClinicTime, parseHhmm, toClinicTime } from "../lib/time.ts";
 import { isNote, statusActions } from "../lib/visits.ts";
+import { useResizableWidth } from "../lib/useResizableWidth.ts";
 import { NotePanel } from "./NotePanel.tsx";
 
 interface Props {
@@ -97,7 +101,8 @@ function VisitPanel({
 }: Props) {
   const start = toClinicTime(a.startsAt);
   const end = toClinicTime(a.endsAt);
-  const [patient, setPatient] = useState<(Patient & { appointments: Appointment[] }) | null>(null);
+  const [patient, setPatient] = useState<(Patient & PatientCardDetails & { appointments: Appointment[] }) | null>(null);
+  const panel = useResizableWidth("horarium.visitPanelWidth");
   const [time, setTime] = useState(formatMinutes(start.minutes));
   const [length, setLength] = useState(end.minutes - start.minutes);
   const [notes, setNotes] = useState(a.notes ?? "");
@@ -196,275 +201,299 @@ function VisitPanel({
 
   return (
     // Wide screens: a panel beside the calendar. Phones and tablets: slides over it, full width on a phone.
+    // From a tablet up its left edge can be dragged to widen it for reading the history (remembered per computer).
     <aside
-      className="fixed inset-0 z-40 flex flex-col gap-4 overflow-auto bg-surface p-4 pb-[max(1rem,env(safe-area-inset-bottom))] text-sm shadow-xl sm:left-auto sm:w-96 sm:border-l sm:border-border xl:static xl:z-auto xl:w-80 xl:shrink-0 xl:shadow-none"
+      className="fixed inset-0 z-40 flex bg-surface text-sm shadow-xl sm:left-auto sm:w-[var(--panel-w,24rem)] sm:border-l sm:border-border xl:relative xl:z-auto xl:w-[var(--panel-w,20rem)] xl:shrink-0 xl:shadow-none"
+      style={panel.width ? ({ "--panel-w": `${panel.width}px` } as CSSProperties) : undefined}
       aria-label="Szczegóły wizyty"
     >
-      <div className="flex items-start justify-between">
-        <div>
-          <h2 className="text-base font-medium">{a.patientName ?? a.title ?? "Blokada"}</h2>
-          <p className="text-muted-foreground">
-            {formatMinutes(start.minutes)}–{formatMinutes(end.minutes)} · {doctor} · {siteName(sites, a.siteId)}
-          </p>
-          <p className="text-muted-foreground">
-            {a.serviceName ?? a.title ?? "Usługa spoza cennika"} ·{" "}
-            <StatusBadge status={a.status} className="align-middle" />
-            {a.source === "bot" ? " · umówione przez bota" : ""}
-            {a.smsReminder ? ` · ${SMS_REMINDER_LABEL[a.smsReminder]}` : ""}
-          </p>
-          {a.firstVisit && (
-            <p className="mt-1">
-              <span className="rounded-sm bg-warning px-1 text-[10px] font-semibold uppercase leading-4 tracking-wide text-white">nowy</span>{" "}
-              <span className="font-medium">Pacjent pierwszorazowy</span>
-              <span className="text-muted-foreground"> · pierwsza wizyta w klinice</span>
+      <div
+        role="separator"
+        aria-orientation="vertical"
+        aria-label="Zmień szerokość panelu"
+        title="Przeciągnij, aby zmienić szerokość · dwuklik: domyślna"
+        onPointerDown={panel.onPointerDown}
+        onDoubleClick={panel.reset}
+        className="absolute inset-y-0 -left-1 z-10 hidden w-2 cursor-col-resize touch-none sm:block hover:bg-primary/30 active:bg-primary/40"
+        data-testid="panel-resize"
+      />
+      <div className="flex min-w-0 flex-1 flex-col gap-4 overflow-auto p-4 pb-[max(1rem,env(safe-area-inset-bottom))]">
+        <div className="flex items-start justify-between">
+          <div>
+            <h2 className="text-base font-medium">
+              {a.patientName ?? a.title ?? "Blokada"}
+              <AttentionSymbol codes={a.patientAttention} note={a.patientAttentionNote} className="ml-1" />
+            </h2>
+            <p className="text-muted-foreground">
+              {formatMinutes(start.minutes)}–{formatMinutes(end.minutes)} · {doctor} · {siteName(sites, a.siteId)}
             </p>
-          )}
-          {a.overlapAllowed && <p className="text-muted-foreground">Podwójna wizyta: obok innej wizyty w tym samym czasie.</p>}
-          {visitHistory && createdLine(visitHistory) && (
-            <p className="text-xs text-muted-foreground">{createdLine(visitHistory)}</p>
-          )}
+            <p className="text-muted-foreground">
+              {a.serviceName ?? a.title ?? "Usługa spoza cennika"} ·{" "}
+              <StatusBadge status={a.status} className="align-middle" />
+              {a.source === "bot" ? " · umówione przez bota" : ""}
+              {a.smsReminder ? ` · ${SMS_REMINDER_LABEL[a.smsReminder]}` : ""}
+            </p>
+            {a.firstVisit && (
+              <p className="mt-1">
+                <span className="rounded-sm bg-warning px-1 text-[10px] font-semibold uppercase leading-4 tracking-wide text-white">nowy</span>{" "}
+                <span className="font-medium">Pacjent pierwszorazowy</span>
+                <span className="text-muted-foreground"> · pierwsza wizyta w klinice</span>
+              </p>
+            )}
+            {a.overlapAllowed && <p className="text-muted-foreground">Podwójna wizyta: obok innej wizyty w tym samym czasie.</p>}
+            {visitHistory && createdLine(visitHistory) && (
+              <p className="text-xs text-muted-foreground">{createdLine(visitHistory)}</p>
+            )}
+          </div>
+          <button
+            onClick={onClose}
+            aria-label="Zamknij"
+            className="-mt-1 -mr-2 flex size-9 shrink-0 items-center justify-center rounded-md text-muted-foreground hover:bg-muted hover:text-foreground"
+          >
+            ✕
+          </button>
         </div>
-        <button
-          onClick={onClose}
-          aria-label="Zamknij"
-          className="-mt-1 -mr-2 flex size-9 shrink-0 items-center justify-center rounded-md text-muted-foreground hover:bg-muted hover:text-foreground"
-        >
-          ✕
-        </button>
-      </div>
 
-      {patient && (
-        <section className="space-y-1">
-          <p>
-            Tel.: {patient.phone ? <a href={`tel:${patient.phone}`}>{patient.phone}</a> : "brak"}
-            {!patient.smsConsent && <span className="ml-2 text-xs text-muted-foreground">(bez zgody SMS)</span>}
-          </p>
-          {patient.medicalFlags.length > 0 && (
-            <p className="text-destructive">Uwaga: {patient.medicalFlags.join(", ")}</p>
-          )}
-          <PatientNote note={patient.description} noReminders={patient.noReminders} />
-          {patient.notes && <p className="whitespace-pre-line text-muted-foreground">{patient.notes}</p>}
-          {onOpenPatient && (
-            <Button size="sm" variant="link" className="px-0" onClick={() => onOpenPatient(patient.id)}>
-              Karta pacjenta i historia wizyt →
-            </Button>
-          )}
-        </section>
-      )}
-
-      {canEdit && (
-        <>
-          <section className="flex flex-wrap gap-1.5">
-            {statusActions(a.status, !!a.patientId, start.date <= toClinicTime(new Date()).date)
-              // A doctor edits any visit but closes (services and payment) only their own.
-              .filter((s) => !(s === "done" && a.patientId && !canClose))
-              .map((s) => (
-              <Button
-                key={s}
-                size="sm"
-                variant={s === "cancelled" ? "destructive" : s === "arrived" ? "primary" : "outline"}
-                disabled={busy}
-                // A patient's visit is finished by closing it: what was done and how it was paid.
-                onClick={() =>
-                  s === "done" && a.patientId
-                    ? setCheckout(true)
-                    : run({ status: s }, s === "arrived" ? "Pacjent przyszedł: status Obecny." : `Status: ${STATUS_LABEL[s]}.`)
-                }
-                data-status-action={s}
-              >
-                {s === "arrived" ? "Pacjent przyszedł" : s === "booked" ? "Przywróć" : s === "done" && a.patientId ? "Zakończ wizytę" : STATUS_LABEL[s]}
-              </Button>
-            ))}
-            {a.status === "arrived" && (
-              <Button size="sm" variant="outline" disabled={busy} onClick={() => run({ status: "confirmed" }, "Cofnięto status Obecny.")}>
-                Cofnij „Obecny”
-              </Button>
-            )}
-            {a.status === "done" && a.patientId && canClose && (
-              <Button size="sm" variant="outline" disabled={busy} onClick={() => setCheckout(true)}>
-                Usługi i płatność
-              </Button>
-            )}
-          </section>
-
-          {onBookAlongside && a.status !== "cancelled" && a.status !== "no_show" && (
-            <section>
-              <Button size="sm" variant="outline" disabled={busy} onClick={() => onBookAlongside(a)} data-testid="book-alongside">
-                + Druga wizyta w tym czasie
-              </Button>
-              <p className="mt-1 text-xs text-muted-foreground">
-                Podwójna wizyta u {doctor || "tego lekarza"}, obok tej (np. drugi fotel, asystentka).
-              </p>
-            </section>
-          )}
-
-          {onBookInPlace && (a.status === "cancelled" || a.status === "no_show") && (
-            <section>
-              <Button size="sm" disabled={busy} onClick={() => onBookInPlace(a)} data-testid="book-in-place">
-                + Umów nową wizytę w tym terminie
-              </Button>
-              <p className="mt-1 text-xs text-muted-foreground">
-                Ten termin jest wolny: wizyta {a.status === "cancelled" ? "odwołana" : "nieodbyta"} go nie blokuje.
-              </p>
-            </section>
-          )}
-
-          {onReschedule && a.status !== "done" && a.status !== "cancelled" && (
-            <section>
-              <Button size="sm" disabled={busy} onClick={() => onReschedule(a)}>
-                Zmień termin
-              </Button>
-              <p className="mt-1 text-xs text-muted-foreground">
-                Otwiera tydzień {doctor ? `(${doctor})` : "lekarza"}: wybierz nowy dzień i godzinę.
-              </p>
-            </section>
-          )}
-
-          <section className="space-y-2">
-            <div className="grid grid-cols-2 gap-2">
-              <div className="space-y-1">
-                <Label htmlFor="p-time">Godzina</Label>
-                <Input id="p-time" value={time} onChange={(e) => setTime(e.target.value)} />
-              </div>
-              <div className="space-y-1">
-                <Label htmlFor="p-len">Czas (min)</Label>
-                <Input
-                  id="p-len"
-                  type="number"
-                  min={5}
-                  step={5}
-                  value={length}
-                  onChange={(e) => setLength(Number(e.target.value))}
-                />
-              </div>
-            </div>
-            <Button size="sm" variant="outline" disabled={busy} onClick={saveTime}>
-              Zapisz godzinę
-            </Button>
-          </section>
-
+        {patient && (
           <section className="space-y-1">
-            <Label htmlFor="p-notes">Notatka</Label>
-            <Input id="p-notes" value={notes} onChange={(e) => setNotes(e.target.value)} />
-            <Button
-              size="sm"
-              variant="outline"
-              disabled={busy || notes === (a.notes ?? "")}
-              onClick={() => run({ notes: notes.trim() || null }, "Zapisano notatkę.")}
-            >
-              Zapisz notatkę
-            </Button>
+            <p>
+              Tel.: {patient.phone ? <a href={`tel:${patient.phone}`}>{patient.phone}</a> : "brak"}
+              {!patient.smsConsent && <span className="ml-2 text-xs text-muted-foreground">(bez zgody SMS)</span>}
+            </p>
+            <PatientNote note={patient.description} noReminders={patient.noReminders} />
+            {patient.notes && <p className="whitespace-pre-line text-muted-foreground">{patient.notes}</p>}
+            {onOpenPatient && (
+              <Button size="sm" variant="link" className="px-0" onClick={() => onOpenPatient(patient.id)}>
+                Karta pacjenta i historia wizyt →
+              </Button>
+            )}
           </section>
-        </>
-      )}
+        )}
 
-      {!canEdit && canClose && a.patientId && a.status !== "cancelled" && (
-        // A doctor closes their own visit without the rest of reception's controls.
-        <section>
-          <Button size="sm" variant="outline" disabled={busy} onClick={() => setCheckout(true)}>
-            {a.status === "done" ? "Usługi i płatność" : "Zakończ wizytę"}
-          </Button>
-        </section>
-      )}
+        {patient?.medical && (
+          <MedicalPanel
+            patientId={patient.id}
+            medical={patient.medical}
+            flags={patient.medicalFlags}
+            canEdit
+            compact
+            onSaved={(medical) => setPatient({ ...patient, medical })}
+          />
+        )}
 
-      {error && (
-        <p role="alert" className="text-destructive">
-          {error}
-        </p>
-      )}
+        {canEdit && (
+          <>
+            <section className="flex flex-wrap gap-1.5">
+              {statusActions(a.status, !!a.patientId, start.date <= toClinicTime(new Date()).date)
+                // A doctor edits any visit but closes (services and payment) only their own.
+                .filter((s) => !(s === "done" && a.patientId && !canClose))
+                .map((s) => (
+                <Button
+                  key={s}
+                  size="sm"
+                  variant={s === "cancelled" ? "destructive" : s === "arrived" ? "primary" : "outline"}
+                  disabled={busy}
+                  // A patient's visit is finished by closing it: what was done and how it was paid.
+                  onClick={() =>
+                    s === "done" && a.patientId
+                      ? setCheckout(true)
+                      : run({ status: s }, s === "arrived" ? "Pacjent przyszedł: status Obecny." : `Status: ${STATUS_LABEL[s]}.`)
+                  }
+                  data-status-action={s}
+                >
+                  {s === "arrived" ? "Pacjent przyszedł" : s === "booked" ? "Przywróć" : s === "done" && a.patientId ? "Zakończ wizytę" : STATUS_LABEL[s]}
+                </Button>
+              ))}
+              {a.status === "arrived" && (
+                <Button size="sm" variant="outline" disabled={busy} onClick={() => run({ status: "confirmed" }, "Cofnięto status Obecny.")}>
+                  Cofnij „Obecny”
+                </Button>
+              )}
+              {a.status === "done" && a.patientId && canClose && (
+                <Button size="sm" variant="outline" disabled={busy} onClick={() => setCheckout(true)}>
+                  Usługi i płatność
+                </Button>
+              )}
+            </section>
 
-      {a.patientId && (canDescribe || a.treatmentNotes) && (
-        <section className="space-y-1">
-          <Label htmlFor="p-treatment">Opis leczenia</Label>
-          {canDescribe ? (
-            <>
-              <textarea
-                id="p-treatment"
-                rows={4}
-                value={treatment}
-                onChange={(e) => setTreatment(e.target.value)}
-                className="w-full rounded-md border border-input bg-surface px-3 py-2 text-sm"
-                placeholder="Co zostało zrobione, zalecenia, plan na następną wizytę"
-              />
+            {onBookAlongside && a.status !== "cancelled" && a.status !== "no_show" && (
+              <section>
+                <Button size="sm" variant="outline" disabled={busy} onClick={() => onBookAlongside(a)} data-testid="book-alongside">
+                  + Druga wizyta w tym czasie
+                </Button>
+                <p className="mt-1 text-xs text-muted-foreground">
+                  Podwójna wizyta u {doctor || "tego lekarza"}, obok tej (np. drugi fotel, asystentka).
+                </p>
+              </section>
+            )}
+
+            {onBookInPlace && (a.status === "cancelled" || a.status === "no_show") && (
+              <section>
+                <Button size="sm" disabled={busy} onClick={() => onBookInPlace(a)} data-testid="book-in-place">
+                  + Umów nową wizytę w tym terminie
+                </Button>
+                <p className="mt-1 text-xs text-muted-foreground">
+                  Ten termin jest wolny: wizyta {a.status === "cancelled" ? "odwołana" : "nieodbyta"} go nie blokuje.
+                </p>
+              </section>
+            )}
+
+            {onReschedule && a.status !== "done" && a.status !== "cancelled" && (
+              <section>
+                <Button size="sm" disabled={busy} onClick={() => onReschedule(a)}>
+                  Zmień termin
+                </Button>
+                <p className="mt-1 text-xs text-muted-foreground">
+                  Otwiera tydzień {doctor ? `(${doctor})` : "lekarza"}: wybierz nowy dzień i godzinę.
+                </p>
+              </section>
+            )}
+
+            <section className="space-y-2">
+              <div className="grid grid-cols-2 gap-2">
+                <div className="space-y-1">
+                  <Label htmlFor="p-time">Godzina</Label>
+                  <Input id="p-time" value={time} onChange={(e) => setTime(e.target.value)} />
+                </div>
+                <div className="space-y-1">
+                  <Label htmlFor="p-len">Czas (min)</Label>
+                  <Input
+                    id="p-len"
+                    type="number"
+                    min={5}
+                    step={5}
+                    value={length}
+                    onChange={(e) => setLength(Number(e.target.value))}
+                  />
+                </div>
+              </div>
+              <Button size="sm" variant="outline" disabled={busy} onClick={saveTime}>
+                Zapisz godzinę
+              </Button>
+            </section>
+
+            <section className="space-y-1">
+              <Label htmlFor="p-notes">Notatka</Label>
+              <Input id="p-notes" value={notes} onChange={(e) => setNotes(e.target.value)} />
               <Button
                 size="sm"
                 variant="outline"
-                disabled={busy || treatment.trim() === (a.treatmentNotes ?? "")}
-                onClick={saveTreatment}
+                disabled={busy || notes === (a.notes ?? "")}
+                onClick={() => run({ notes: notes.trim() || null }, "Zapisano notatkę.")}
               >
-                Zapisz opis
+                Zapisz notatkę
               </Button>
-            </>
-          ) : (
-            <p id="p-treatment" className="whitespace-pre-line">
-              {a.treatmentNotes}
-            </p>
-          )}
-        </section>
-      )}
+            </section>
+          </>
+        )}
 
-      {patient && (
-        <section>
-          <h3 className="mb-1 text-xs font-medium text-muted-foreground">Poprzednie wizyty pacjenta</h3>
-          <VisitHistory
-            visits={patient.appointments.filter((x) => x.id !== a.id && x.startsAt < a.startsAt)}
-            staff={staff}
-            sites={sites}
-            limit={10}
-            compact
-            onOpenVisit={onOpenVisit}
-          />
-          {onOpenPatient && (
-            <Button size="sm" variant="link" className="px-0" onClick={() => onOpenPatient(patient.id)}>
-              Wszystkie wizyty w karcie pacjenta →
+        {!canEdit && canClose && a.patientId && a.status !== "cancelled" && (
+          // A doctor closes their own visit without the rest of reception's controls.
+          <section>
+            <Button size="sm" variant="outline" disabled={busy} onClick={() => setCheckout(true)}>
+              {a.status === "done" ? "Usługi i płatność" : "Zakończ wizytę"}
             </Button>
-          )}
-        </section>
-      )}
+          </section>
+        )}
 
-      {visitHistory && (
-        <details className="border-t border-border pt-3" open={changeCount > 0 && changeCount <= 3}>
-          <summary className="cursor-pointer text-xs font-medium text-muted-foreground">
-            Historia wizyty
-            {changeCount ? ` · ${changeCount} ${changesWord(changeCount)}` : " · bez zmian"}
-          </summary>
-          <div className="mt-2">
-            <AppointmentHistory history={visitHistory} />
-          </div>
-        </details>
-      )}
+        {error && (
+          <p role="alert" className="text-destructive">
+            {error}
+          </p>
+        )}
 
-      {canSeeHistory && a.patientId && (
-        <details className="border-t border-border pt-3" onToggle={(e) => setHistoryOpen(e.currentTarget.open)}>
-          <summary className="cursor-pointer text-xs font-medium text-muted-foreground">Historia zmian pacjenta</summary>
-          <div className="mt-2">{historyOpen && <PatientHistory patientId={a.patientId} />}</div>
-        </details>
-      )}
-      {checkout && (
-        <CheckoutDialog
-          appointment={a}
-          services={services}
-          onCancel={() => setCheckout(false)}
-          treatment={canDescribe && a.patientId ? { text: treatment, onSaved: setTreatment } : undefined}
-          onDone={(message) => {
-            setCheckout(false);
-            onChanged(message);
-          }}
-        />
-      )}
-      {pendingTime && (
-        <MoveDialog
-          appointment={a}
-          from={{ startMin: start.minutes, staffName: doctor, siteName: siteName(sites, a.siteId) }}
-          to={{ startMin: pendingTime.minutes, staffName: doctor, siteName: siteName(sites, a.siteId) }}
-          length={length}
-          busy={busy}
-          error={error}
-          conflict={conflict}
-          onConfirm={confirmTime}
-          onCancel={() => setPendingTime(null)}
-        />
-      )}
+        {a.patientId && (canDescribe || a.treatmentNotes) && (
+          <section className="space-y-1">
+            <Label htmlFor="p-treatment">Opis leczenia</Label>
+            {canDescribe ? (
+              <>
+                <textarea
+                  id="p-treatment"
+                  rows={4}
+                  value={treatment}
+                  onChange={(e) => setTreatment(e.target.value)}
+                  className="w-full rounded-md border border-input bg-surface px-3 py-2 text-sm"
+                  placeholder="Co zostało zrobione, zalecenia, plan na następną wizytę"
+                />
+                <Button
+                  size="sm"
+                  variant="outline"
+                  disabled={busy || treatment.trim() === (a.treatmentNotes ?? "")}
+                  onClick={saveTreatment}
+                >
+                  Zapisz opis
+                </Button>
+              </>
+            ) : (
+              <p id="p-treatment" className="whitespace-pre-line">
+                {a.treatmentNotes}
+              </p>
+            )}
+          </section>
+        )}
+
+        {patient && (
+          <section>
+            <h3 className="mb-1 text-xs font-medium text-muted-foreground">Poprzednie wizyty pacjenta</h3>
+            <VisitHistory
+              visits={patient.appointments.filter((x) => x.id !== a.id && x.startsAt < a.startsAt)}
+              staff={staff}
+              sites={sites}
+              compact
+              onOpenVisit={onOpenVisit}
+            />
+            {onOpenPatient && (
+              <Button size="sm" variant="link" className="px-0" onClick={() => onOpenPatient(patient.id)}>
+                Wszystkie wizyty w karcie pacjenta →
+              </Button>
+            )}
+          </section>
+        )}
+
+        {visitHistory && (
+          <details className="border-t border-border pt-3" open={changeCount > 0 && changeCount <= 3}>
+            <summary className="cursor-pointer text-xs font-medium text-muted-foreground">
+              Historia wizyty
+              {changeCount ? ` · ${changeCount} ${changesWord(changeCount)}` : " · bez zmian"}
+            </summary>
+            <div className="mt-2">
+              <AppointmentHistory history={visitHistory} />
+            </div>
+          </details>
+        )}
+
+        {canSeeHistory && a.patientId && (
+          <details className="border-t border-border pt-3" onToggle={(e) => setHistoryOpen(e.currentTarget.open)}>
+            <summary className="cursor-pointer text-xs font-medium text-muted-foreground">Historia zmian pacjenta</summary>
+            <div className="mt-2">{historyOpen && <PatientHistory patientId={a.patientId} />}</div>
+          </details>
+        )}
+        {checkout && (
+          <CheckoutDialog
+            appointment={a}
+            services={services}
+            onCancel={() => setCheckout(false)}
+            treatment={canDescribe && a.patientId ? { text: treatment, onSaved: setTreatment } : undefined}
+            onDone={(message) => {
+              setCheckout(false);
+              onChanged(message);
+            }}
+          />
+        )}
+        {pendingTime && (
+          <MoveDialog
+            appointment={a}
+            from={{ startMin: start.minutes, staffName: doctor, siteName: siteName(sites, a.siteId) }}
+            to={{ startMin: pendingTime.minutes, staffName: doctor, siteName: siteName(sites, a.siteId) }}
+            length={length}
+            busy={busy}
+            error={error}
+            conflict={conflict}
+            onConfirm={confirmTime}
+            onCancel={() => setPendingTime(null)}
+          />
+        )}
+      </div>
     </aside>
   );
 }
