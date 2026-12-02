@@ -18,6 +18,7 @@
 // - Payments → appointment_payments (admins only).
 import type pg from "pg";
 import type { Db } from "./db.js";
+import { STAFF_PALETTE } from "./settings.js";
 
 export const SOURCE = "versum";
 
@@ -210,8 +211,11 @@ async function staffFor(
     if (!id) {
       id = (
         await db.query(
-          "INSERT INTO staff (name, kind, active, sort_order) VALUES ($1, $2, true, (SELECT coalesce(max(sort_order), 0) + 1 FROM staff)) RETURNING id",
-          [display, kind],
+          // A palette colour as when a person is added in Settings, so the calendar tells doctors apart.
+          `INSERT INTO staff (name, kind, active, sort_order, color)
+           VALUES ($1, $2, true, (SELECT coalesce(max(sort_order), 0) + 1 FROM staff),
+                   ($3::text[])[(SELECT count(*) FROM staff) % ${STAFF_PALETTE.length} + 1]) RETURNING id`,
+          [display, kind, STAFF_PALETTE],
         )
       ).rows[0].id;
       report.staffCreated.push(display);

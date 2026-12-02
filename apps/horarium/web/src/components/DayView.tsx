@@ -21,6 +21,7 @@ import { AppointmentPanel } from "./AppointmentPanel.tsx";
 import { ArrivedMark } from "./ArrivedMark.tsx";
 import { FirstVisitMark } from "./FirstVisitMark.tsx";
 import { NowLabel, NowLine } from "./NowLine.tsx";
+import { useVisitPeek, VisitPeekCard } from "./VisitPeek.tsx";
 import { BookingDialog } from "./BookingDialog.tsx";
 import { MoveDialog, OVERLAP_MOVE } from "./MoveDialog.tsx";
 import { appointmentLabel, isNote, NOTE_CLASSES } from "../lib/visits.ts";
@@ -116,6 +117,7 @@ export function DayView({
    *  Mouse only: touch screens have no hover and keep the plain tap-to-book. */
   const [hover, setHover] = useState<Hover | null>(null);
   const dragOffsetMin = useRef(0);
+  const { peek, bind: peekAt, hide: hidePeek } = useVisitPeek();
   const scroller = useRef<HTMLDivElement>(null);
 
   // A visit opened from the patient card: bring it into view once its column is drawn.
@@ -242,11 +244,21 @@ export function DayView({
                 const alone = columns.length === 1;
                 const action = alone ? onShowAll : onOnly && (() => onOnly(c.staff.id));
                 const label = alone ? "Pokaż wszystkich" : `Pokaż tylko: ${c.staff.name}`;
+                const color = staffColor(c.staff);
+                // No hours entered for the day: said under the name, so a plain column is not taken for free time.
+                const noHours = !byColumn.get(c.key)!.blocks.some((b) => b.kind === "work");
+                const name = (
+                  <>
+                    <span className="line-clamp-2">{c.staff.name}</span>
+                    {noHours && <span className="block text-[10px] font-normal text-muted-foreground">bez grafiku</span>}
+                  </>
+                );
                 return (
                   <div
                     key={c.key}
                     className={`${COLUMN} flex items-stretch border-t-4 border-l border-l-border text-xs font-medium`}
-                    style={{ borderTopColor: staffColor(c.staff) }}
+                    // The doctor's colour over the column, the same as the stripe on each of their visits.
+                    style={{ borderTopColor: color, backgroundColor: `color-mix(in srgb, ${color} 14%, transparent)` }}
                   >
                     {action ? (
                       <button
@@ -257,10 +269,10 @@ export function DayView({
                         className="min-w-0 flex-1 px-2 py-1 text-left hover:bg-muted pointer-coarse:min-h-11 pointer-coarse:py-2"
                         data-testid={`column-head-${c.key}`}
                       >
-                        <span className="line-clamp-2">{c.staff.name}</span>
+                        {name}
                       </button>
                     ) : (
-                      <span className="line-clamp-2 min-w-0 flex-1 px-2 py-1">{c.staff.name}</span>
+                      <span className="min-w-0 flex-1 px-2 py-1">{name}</span>
                     )}
                     {alone && (onOpenWeek || onShowAll) && (
                       <div className="flex shrink-0 items-center gap-1 pr-1.5">
@@ -313,10 +325,14 @@ export function DayView({
               const placed = layoutVisits(items);
               // With editing, an empty strip on the right: a click there beside a visit books a double visit.
               const gutter = canEdit ? DOUBLE_GUTTER_PX : 0;
+              const color = staffColor(s);
+              // With hours entered, the rest of the day is dark and hatched; without any, the column stays
+              // plain (the header says "bez grafiku"), since nothing is known to be outside the hours.
+              const hasHours = col.blocks.some((b) => b.kind === "work");
               return (
                 <div
                   key={c.key}
-                  className={`${COLUMN} relative mt-2 snap-start border-l border-border bg-calendar-off`}
+                  className={`${COLUMN} relative mt-2 snap-start border-l border-border ${hasHours ? "calendar-off-hours" : "bg-calendar-on"}`}
                   onClick={(e) => {
                     if (!canEdit || e.target !== e.currentTarget) return;
                     const startMin = minutesFromEvent(e);
@@ -342,24 +358,26 @@ export function DayView({
                     const top = Math.max(start.date === date ? start.minutes : 0, DAY_START_MIN) - DAY_START_MIN;
                     const bottom = Math.min(end.date === date ? end.minutes : DAY_END_MIN, DAY_END_MIN) - DAY_START_MIN;
                     if (bottom <= top) return null;
+                    // Working hours: plain, lightly tinted (the doctor's colour, or the clinic's when both
+                    // clinics are on screen), with the doctor's colour down the left edge.
+                    const tint = `color-mix(in srgb, ${all ? siteColor(b.siteId) : color} ${all ? 12 : 7}%, transparent)`;
                     return (
                       <div
                         key={b.id}
                         style={{
                           top: top * PX_PER_MIN,
                           height: (bottom - top) * PX_PER_MIN,
-                          // Both clinics: the working hours lightly tinted with the clinic's colour.
-                          ...(all && b.kind === "work"
-                            ? { backgroundImage: `linear-gradient(color-mix(in srgb, ${siteColor(b.siteId)} 12%, transparent), color-mix(in srgb, ${siteColor(b.siteId)} 12%, transparent))` }
+                          ...(b.kind === "work"
+                            ? { backgroundImage: `linear-gradient(${tint}, ${tint})`, boxShadow: `inset 3px 0 0 ${color}` }
                             : {}),
                         }}
-                        className={`pointer-events-none absolute inset-x-0 ${
-                          b.kind === "work"
-                            ? "bg-calendar-on"
-                            : "bg-[repeating-linear-gradient(45deg,transparent,transparent_6px,var(--dp-muted)_6px,var(--dp-muted)_12px)]"
-                        }`}
-                        title={b.kind === "absence" ? "Nieobecność" : undefined}
-                      />
+                        className={`pointer-events-none absolute inset-x-0 ${b.kind === "work" ? "bg-calendar-on" : "calendar-absence"}`}
+                        data-block={b.kind}
+                      >
+                        {b.kind === "absence" && (
+                          <span className="m-1 inline-block rounded-sm bg-surface/90 px-1 text-[10px] font-medium text-muted-foreground">Nieobecność</span>
+                        )}
+                      </div>
                     );
                   })}
                   {HOURS.map((h) => (
@@ -390,13 +408,18 @@ export function DayView({
                     <button
                       key={a.id}
                       draggable={canEdit && live}
+                      {...peekAt(a)}
                       onDragStart={(e) => {
+                        hidePeek();
                         const rect = e.currentTarget.getBoundingClientRect();
                         dragOffsetMin.current = (e.clientY - rect.top) / PX_PER_MIN;
                         e.dataTransfer.setData("text/appointment", String(a.id));
                         e.dataTransfer.effectAllowed = "move";
                       }}
-                      onClick={() => setSelected(a.id)}
+                      onClick={() => {
+                        hidePeek();
+                        setSelected(a.id);
+                      }}
                       className={`absolute z-10 overflow-hidden rounded-sm border-l-4 px-1.5 py-0.5 text-left text-[11px] leading-tight shadow-sm ${
                         isNote(a) ? NOTE_CLASSES : statusClasses(a.status)
                       } ${selected === a.id ? "ring-2 ring-ring" : ""} ${live ? "" : "whitespace-nowrap"}`}
@@ -406,16 +429,10 @@ export function DayView({
                         left: `calc((100% - ${gutter}px) * ${left} + 2px)`,
                         width: `calc((100% - ${gutter}px) * ${width} - 4px)`,
                         ...(live ? {} : { zIndex: 5 }),
-                        // Both clinics: the stripe on the left edge in the clinic's colour.
-                        ...(all ? { borderLeftColor: siteColor(a.siteId) } : {}),
+                        // The stripe on the left edge in the doctor's colour, so in the combined calendar each
+                        // visit says whose it is (the status shows in the tile's fill).
+                        ...(isNote(a) ? {} : { borderLeftColor: color }),
                       }}
-                      title={
-                        isNote(a)
-                          ? `Notatka: ${appointmentLabel(a)}`
-                          : !live
-                            ? `${appointmentLabel(a)} (${a.status === "cancelled" ? "odwołana" : "nie przyszedł"}): termin wolny`
-                            : all ? siteName(sites, a.siteId) : undefined
-                      }
                       data-site={a.siteId}
                       data-appt={a.id}
                       data-kind={a.kind ?? "visit"}
@@ -436,12 +453,20 @@ export function DayView({
                         {appointmentLabel(a)}
                       </span>
                       )}
+                      {all && !isNote(a) && (
+                        // Both clinics: a dot in the clinic's colour (the stripe is the doctor's now).
+                        <span
+                          className="absolute top-1 right-1 size-2 rounded-full ring-1 ring-surface"
+                          style={{ background: siteColor(a.siteId) }}
+                          aria-label={siteName(sites, a.siteId)}
+                          data-site-dot
+                        />
+                      )}
                       {a.status === "arrived" && <ArrivedMark />}
                       {a.firstVisit && a.status !== "cancelled" && a.status !== "no_show" && <FirstVisitMark />}
                       {a.patientNote && (
                         <span
                           className="ml-1 font-semibold"
-                          title={`Notatka o pacjencie: ${a.patientNote}`}
                           aria-label={`Notatka o pacjencie: ${a.patientNote}`}
                           data-note
                         >
@@ -449,7 +474,7 @@ export function DayView({
                         </span>
                       )}
                       {a.smsReminder && (
-                        <span className="ml-1 font-semibold" title={SMS_REMINDER_LABEL[a.smsReminder]} aria-label={SMS_REMINDER_LABEL[a.smsReminder]} data-sms={a.smsReminder}>
+                        <span className="ml-1 font-semibold" aria-label={SMS_REMINDER_LABEL[a.smsReminder]} data-sms={a.smsReminder}>
                           {SMS_REMINDER_MARK[a.smsReminder]}
                         </span>
                       )}
@@ -467,6 +492,11 @@ export function DayView({
           </div>
         </div>
       </div>
+      <VisitPeekCard
+        peek={peek}
+        staffName={columns.length > 1 ? staffName : undefined}
+        siteName={all ? (id) => siteName(sites, id) : undefined}
+      />
       {selectedAppt && (
         <AppointmentPanel
           key={selectedAppt.id}
