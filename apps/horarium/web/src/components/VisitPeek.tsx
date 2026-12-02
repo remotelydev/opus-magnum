@@ -104,6 +104,12 @@ export function VisitPeekCard({ peek, staffName, siteName }: CardProps) {
         {!note && !isLiveStatus(a.status) && " (termin wolny)"}
       </p>
       {!note && <p className="mt-1 text-sm font-semibold">{appointmentLabel(a)}</p>}
+      {!note && a.patientPhone && (
+        <p className="text-sm tabular-nums" data-testid="peek-phone">
+          <span className="text-muted-foreground">tel. </span>
+          {a.patientPhone}
+        </p>
+      )}
       {service && <p>{service}</p>}
       {who && <p className="text-muted-foreground">{who}</p>}
       {note ? (
