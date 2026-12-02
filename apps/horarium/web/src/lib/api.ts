@@ -39,19 +39,18 @@ export interface Account {
 export type RequestableRole = "reception" | "doctor" | "hygienist";
 /** Doctors and hygienists: they treat, they do not book. */
 export const isClinical = (role: User["role"]) => role === "doctor" || role === "hygienist";
-/** Who books and edits visits in the calendar: reception, admins and doctors (not hygienists). */
-export const canBook = (role: User["role"]) => role !== "hygienist";
+/** Who books, edits and deletes visits in the calendar: everyone (as the clinic asked), hygienists too. */
+export const canBook = (_role: User["role"]) => true;
 
-export type PaymentMethod = "cash" | "card";
-export const PAYMENT_METHOD_LABEL: Record<PaymentMethod, string> = { cash: "Gotówka", card: "Karta" };
+export type PaymentMethod = "cash" | "card" | "transfer";
+export const PAYMENT_METHOD_LABEL: Record<PaymentMethod, string> = { cash: "Gotówka", card: "Karta", transfer: "Przelew" };
 export interface CheckoutPayment {
   method: PaymentMethod;
   amount: number;
 }
-/** Whose visits this login closes: anyone's (reception, admins), one person's (a doctor), or none. */
-export function closesVisitsOf(user: User): "all" | number | null {
-  if (user.role === "admin" || user.role === "reception") return "all";
-  return isClinical(user.role) ? user.staffId : null;
+/** Whose visits this login closes (services, amount, payment): anyone's, for every role, as the clinic asked. */
+export function closesVisitsOf(_user: User): "all" | number | null {
+  return "all";
 }
 export interface CheckoutItem {
   serviceId: number | null;
@@ -327,7 +326,7 @@ export interface VisitHistoryData {
   createdVia: "versum" | "bot" | null;
   events: VisitEvent[];
 }
-/** "deleted" only comes from the Versum import: a visit removed there, kept for the history. */
+/** "deleted": in "Kosz" (deleted in Horarium), or removed in Versum before the move (history only). */
 export type AppointmentStatus = "booked" | "confirmed" | "arrived" | "cancelled" | "no_show" | "done" | "deleted";
 export interface Payment {
   method: string;
@@ -367,10 +366,16 @@ export interface Appointment {
   overlapAllowed?: boolean;
   /** "note": a note in the calendar ("Notatka w grafiku"), its text in `notes`; no patient, so no SMS. */
   kind?: "visit" | "note";
-  /** Money taken for the visit; present for admins and doctors, in the patient card. */
+  /** Money taken for a closed visit (amount and how it was paid): in the calendar and the patient card. */
   payments?: Payment[];
   /** Services entered when the visit was closed, by name; present in the patient card. */
   services?: string[];
+}
+/** A visit in "Kosz": who deleted it, when, and what it was before (it comes back as that). */
+export interface TrashedAppointment extends Appointment {
+  deletedAt: string;
+  deletedBy: string | null;
+  deletedFromStatus: AppointmentStatus;
 }
 export type SmsReminderStatus =
   | "sending"
@@ -736,6 +741,11 @@ export const api = {
   }) => request<{ id: number; endsAt: string; warnings: string[] }>("POST", "/api/appointments", body),
   /** "Usuń notatkę": only notes in the calendar can be deleted; patient visits are cancelled. */
   deleteNote: (id: number) => request<{ ok: true }>("DELETE", `/api/appointments/${id}`),
+  /** "Usuń wizytę": to "Kosz", from where anyone can bring it back. */
+  deleteAppointment: (id: number) => request<{ ok: true }>("DELETE", `/api/appointments/${id}`),
+  trash: (site: string) => request<TrashedAppointment[]>("GET", `/api/appointments/trash?site=${encodeURIComponent(site)}`),
+  restoreAppointment: (id: number, allowOverlap = false) =>
+    request<{ ok: true; status: AppointmentStatus }>("POST", `/api/appointments/${id}/restore`, allowOverlap ? { allowOverlap: true } : {}),
   updateAppointment: (
     id: number,
     body: Partial<{

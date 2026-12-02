@@ -5,6 +5,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { DayStaffPanel } from "./components/DayStaffPanel.tsx";
 import { DayView } from "./components/DayView.tsx";
 import { WeekView } from "./components/WeekView.tsx";
+import { TrashPage } from "./components/TrashPage.tsx";
 import { IntakePage } from "./components/IntakePage.tsx";
 import { PatientsPage } from "./components/PatientsPage.tsx";
 import { TreatmentPlansPage } from "./components/TreatmentPlansPage.tsx";
@@ -441,6 +442,8 @@ function Workspace({ user, onLogout }: { user: User; onLogout: () => void }) {
           <SchedulePage initialStaffId={scheduleStaff} />
         ) : view === "opening" ? (
           <OpeningHoursPage />
+        ) : view === "trash" ? (
+          <TrashPage site={site} sites={sites} staff={staff} onOpenVisit={openVisit} />
         ) : view === "sms" ? (
           <SmsRemindersPage canChangeSettings={user.role === "admin"} sites={sites} onOpenVisit={openVisit} onOpenPatient={openPatientCard} />
         ) : view === "intake" ? (
@@ -492,7 +495,7 @@ function Workspace({ user, onLogout }: { user: User; onLogout: () => void }) {
                 canEdit={canBook(user.role)}
                 canWriteNotes={!isClinical(user.role)}
                 canSeeHistory={user.role === "admin"}
-                canDescribe={user.role === "admin" || isClinical(user.role)}
+                canDescribe
                 closesVisitsOf={closesVisitsOf(user)}
                 showCancelled={showCancelled}
                 moving={moving}
@@ -531,7 +534,7 @@ function Workspace({ user, onLogout }: { user: User; onLogout: () => void }) {
               canEdit={canBook(user.role)}
               canWriteNotes={!isClinical(user.role)}
               canSeeHistory={user.role === "admin"}
-              canDescribe={user.role === "admin" || isClinical(user.role)}
+              canDescribe
               closesVisitsOf={closesVisitsOf(user)}
               showCancelled={showCancelled}
               onReschedule={startReschedule}

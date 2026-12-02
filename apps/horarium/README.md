@@ -42,7 +42,7 @@ Use the person's e-mail as the login (any address they already have; Horarium se
 pnpm --filter horarium user:reset-2fa anna@example.com
 ```
 
-Roles: `admin`, `reception`, `doctor` (books and edits visits in the calendar like reception, and adds a new patient while booking; tie the login to the person's staff card so their statistics show and they can close their own visits), `hygienist` (calendar, patient cards, treatment description, closing their own visits; no statistics). A login can also get features of its own: `--features=hidden_reports` shows the reports the clinic does not use yet: client origins (with the origin editable on the patient card) and commissions (with a rate per person). Tips and stock are left out for now.
+Roles: `admin`, `reception`, `doctor` (tie the login to the person's staff card so their statistics show), `hygienist` (no statistics). As the clinic asked, every role books, edits and deletes visits, adds a patient while booking, texts a patient, closes any visit with services, amount and payment method, writes the visit's description and adds files to the card. A deleted visit goes to "Kosz" (in the menu, last 90 days), where anyone brings it back as it was; if its time has been booked meanwhile, it comes back as a double visit. Notes in the calendar, the work schedule and patient details stay with reception and admins. A login can also get features of its own: `--features=hidden_reports` shows the reports the clinic does not use yet: client origins (with the origin editable on the patient card) and commissions (with a rate per person). Tips and stock are left out for now.
 
 ```bash
 pnpm --filter horarium build
@@ -95,7 +95,7 @@ apps/horarium/preview/share.sh stop
 
 "Statystyki", as in Versum: financial report (visits, time, money, payment methods, per person), staff activity, service popularity, returning clients, work time and the cash register of each clinic, each for Turek, Poddębice or both and any date range, with a CSV download that opens in Excel. Admins see everything; a doctor sees only their own rows and no cash register; reception and hygienists do not see statistics. Logins with `hidden_reports` also get "Pochodzenie klientów" (patients with a done visit per origin, money and average) and "Prowizje" (each person's current rate times what was paid for their visits).
 
-Money comes from closing a visit: reception, an admin or the visit's own doctor or hygienist picks the services done from the price list (the suggested price, the lower end of a range, can be changed by clicking it) and cash or card, or both split. Dental care is VAT-exempt, so there is one amount. The Versum history only has amounts, so it counts as "Usługa spoza cennika".
+Money comes from closing a visit: anyone (reception, hygienists, doctors, admins) picks the services done from the price list (the suggested price, the lower end of a range, can be changed by clicking it) and cash, card or bank transfer, or cash and card split. Resting the mouse on a closed visit in the calendar shows the amount and how it was paid. Dental care is VAT-exempt, so there is one amount. The Versum history only has amounts, so it counts as "Usługa spoza cennika".
 
 ## Patients from Versum
 

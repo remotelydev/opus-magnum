@@ -97,14 +97,13 @@ describe("statistics, closing visits and the cash register", { skip: TEST_DATABA
     });
     const row = (await db.query("SELECT status, service_id FROM appointments WHERE id = $1", [id])).rows[0];
     assert.deepEqual(row, { status: "done", service_id: filling });
-    // The patient card lists what was done, for everyone; amounts only for admins and doctors.
+    // The patient card lists what was done and how it was paid, for everyone.
     const shownTo = async (login: string) =>
       (await call("GET", `/api/patients/${anna}`, login)).body.appointments.find((a: { id: number }) => a.id === id);
     const shown = await shownTo("recepcja");
     assert.deepEqual(shown.services, ["Wypełnienie", "Przegląd"]);
-    assert.equal(shown.payments, undefined);
-    assert.equal((await shownTo("higienistka")).payments, undefined);
-    for (const login of ["admin", "dr.a"]) {
+    // Everyone enters amounts when closing a visit, so everyone sees them.
+    for (const login of ["admin", "dr.a", "recepcja", "higienistka"]) {
       assert.deepEqual(
         (await shownTo(login)).payments.map((p: { method: string; amount: number }) => [p.method, p.amount]),
         [["cash", 400]],
@@ -136,19 +135,19 @@ describe("statistics, closing visits and the cash register", { skip: TEST_DATABA
     assert.equal(twice.status, 400);
   });
 
-  test("closing needs services from the price list and cash or card; a doctor closes only their own visits", async () => {
+  test("closing needs services from the price list and a payment method; anyone closes any visit", async () => {
     const id = await visit(drA, jan, "2026-11-03T09:00:00Z");
     assert.equal((await close(id, "recepcja", [], "cash")).status, 400);
     assert.equal((await close(id, "recepcja", [{ serviceId: filling, price: 1 }], "blik")).status, 400);
     assert.equal((await close(id, "recepcja", [{ serviceId: 9999, price: 1 }], "cash")).status, 400);
+    // As the clinic asked: a doctor or hygienist closes anyone's visit, not only their own.
     const other = await visit(drB, jan, "2027-01-04T09:00:00Z");
-    assert.equal((await close(other, "dr.a", [{ serviceId: filling, price: 1 }], "cash")).status, 403);
+    assert.equal((await call("GET", `/api/appointments/${other}/checkout`, "dr.a")).status, 200);
     const own = await visit(drA, jan, "2027-01-04T09:00:00Z");
-    // The hygienist's login is tied to Dr B's card here: Dr B's visits are hers, Dr A's are not.
-    assert.equal((await close(own, "higienistka", [{ serviceId: filling, price: 1 }], "cash")).status, 403);
     const hers = await visit(drB, anna, "2027-01-05T09:00:00Z", "poddebice");
     assert.equal((await close(hers, "higienistka", [{ serviceId: checkup, price: 100 }], "card")).status, 200);
-    assert.equal((await close(own, "dr.a", [{ serviceId: filling, price: 250 }], "cash")).status, 200);
+    // The hygienist's login is tied to Dr B's card here; Dr A's visit closes all the same.
+    assert.equal((await close(own, "higienistka", [{ serviceId: filling, price: 250 }], "cash")).status, 200);
     const block = await visit(drB, null, "2026-11-03T12:00:00Z");
     assert.equal((await close(block, "recepcja", [{ serviceId: filling, price: 1 }], "cash")).status, 400);
   });
@@ -255,9 +254,18 @@ describe("statistics, closing visits and the cash register", { skip: TEST_DATABA
     assert.equal((await call("GET", `/api/cash?site=poddebice&from=${today}&to=${today}`, "admin")).body.balance, 0);
   });
 
-  test("hygienists write the treatment description but do not book", async () => {
+  test("everyone writes the visit's description and edits visits, hygienists and reception too", async () => {
     const id = await visit(drB, jan, "2026-11-20T09:00:00Z");
     assert.equal((await call("PUT", `/api/appointments/${id}/treatment`, "higienistka", { text: "Skaling" })).status, 200);
-    assert.equal((await call("PATCH", `/api/appointments/${id}`, "higienistka", { notes: "x" })).status, 403);
+    assert.equal((await call("PUT", `/api/appointments/${id}/treatment`, "recepcja", { text: "Skaling, piaskowanie" })).status, 200);
+    assert.equal((await call("PATCH", `/api/appointments/${id}`, "higienistka", { notes: "x" })).status, 200);
+  });
+
+  test("a bank transfer is a payment method of its own, shown in the calendar's visit", async () => {
+    const id = await visit(drA, jan, "2026-11-23T09:00:00Z");
+    assert.equal((await close(id, "dr.a", [{ serviceId: filling, price: 300 }], "transfer")).status, 200);
+    const day = await call("GET", "/api/appointments?site=turek&from=2026-11-23T00:00:00Z&to=2026-11-24T00:00:00Z", "recepcja");
+    const shown = day.body.find((a: { id: number }) => a.id === id);
+    assert.deepEqual(shown.payments, [{ method: "transfer", methodLabel: "przelew", amount: 300 }]);
   });
 });

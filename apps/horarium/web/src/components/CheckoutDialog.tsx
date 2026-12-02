@@ -51,7 +51,7 @@ export function CheckoutDialog({ appointment: a, services, onDone, onCancel, tre
           setLines(saved.items.filter((i) => i.serviceId !== null).map((i) => line({ id: i.serviceId!, name: i.name }, i.price)));
           const [first, second] = saved.payments;
           if (second) setCashPart(String(saved.payments.find((p) => p.method === "cash")?.amount ?? 0).replace(".", ","));
-          else if (first?.method === "cash" || first?.method === "card") setMethod(first.method);
+          else if (first && first.method in PAYMENT_METHOD_LABEL) setMethod(first.method as PaymentMethod);
           return;
         }
         // Closed before with nothing from the price list: keep it that way.
