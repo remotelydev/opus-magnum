@@ -12,7 +12,7 @@ import { audit, type Db } from "./db.js";
 
 const TZ = "Europe/Warsaw";
 const ALL_SITES = "all";
-export const PAYMENT_METHODS = { cash: "gotówka", card: "karta" } as const;
+export const PAYMENT_METHODS = { cash: "gotówka", card: "karta", transfer: "przelew" } as const;
 export type PaymentMethod = keyof typeof PAYMENT_METHODS;
 /** Longest range a report covers in one go (Versum allows any; a year of the clinic is ~26k visits). */
 const MAX_RANGE_DAYS = 3 * 366;
@@ -54,10 +54,6 @@ function scope(user: User, reply: FastifyReply): { staffId: number | null } | nu
 }
 
 /** Reception and admins close any visit; a doctor or hygienist only their own. */
-function mayClose(user: User, staffId: number): boolean {
-  if (user.role === "admin" || user.role === "reception") return true;
-  return (user.role === "doctor" || user.role === "hygienist") && user.staffId !== null && user.staffId === staffId;
-}
 
 function checkRange(q: Range, reply: FastifyReply): boolean {
   const days = (Date.parse(q.to) - Date.parse(q.from)) / 86_400_000;
@@ -388,8 +384,9 @@ export function registerStatistics(
   );
 
   // --- Closing a visit ------------------------------------------------------------------------
-  // Reception, admins or the visit's own doctor or hygienist pick the services done (from the price list; the price
-  // can be changed) and how the patient paid: one way, or split between cash and card. Closing again
+  // Anyone (reception, hygienists, doctors, admins; any visit, as the clinic asked) picks the services done (from
+  // the price list; the price can be changed) and how the patient paid: cash, card or transfer, or split between
+  // cash and card. Closing again
   // replaces both. The visit becomes "done". A visit can also be closed with nothing from the price list and no
   // payment (e.g. a free check-up): the medical record is kept and the visit ends without a billing line.
   app.get<{ Params: { id: number } }>(
@@ -398,7 +395,6 @@ export function registerStatistics(
     async (req, reply) => {
       const visit = (await db.query("SELECT id, staff_id FROM appointments WHERE id = $1", [req.params.id])).rows[0];
       if (!visit) return reply.code(404).send({ error: "Nie ma takiej wizyty." });
-      if (!mayClose(req.user!, visit.staff_id)) return reply.code(403).send({ error: "Wizytę zamyka recepcja albo jej lekarz." });
       const [items, paid] = await Promise.all([
         db.query(
           "SELECT service_id, name, price::float AS price FROM appointment_services WHERE appointment_id = $1 ORDER BY position, id",
@@ -466,10 +462,6 @@ export function registerStatistics(
         if (!visit) {
           await client.query("ROLLBACK");
           return reply.code(404).send({ error: "Nie ma takiej wizyty." });
-        }
-        if (!mayClose(req.user!, visit.staff_id)) {
-          await client.query("ROLLBACK");
-          return reply.code(403).send({ error: "Wizytę zamyka recepcja albo jej lekarz." });
         }
         if (!visit.patient_id) {
           await client.query("ROLLBACK");

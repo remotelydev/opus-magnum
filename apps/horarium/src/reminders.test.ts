@@ -341,7 +341,9 @@ describe("SMS reminders", { skip: TEST_DATABASE_URL ? false : "TEST_DATABASE_URL
     await handleIncomingSms(db, send, { from: "+48600100200", text: "Tak, dziękuję" }, hours(0.5));
     await handleIncomingSms(db, send, { from: "+48600100200", text: "Do zobaczenia" }, hours(0.6));
 
-    assert.equal((await call("GET", `/api/sms-log?patient=${patientId}`, "lekarz")).status, 403);
+    // One patient's texts: anyone with the card open. Everyone's: reception and admins only.
+    assert.equal((await call("GET", `/api/sms-log?patient=${patientId}`, "lekarz")).status, 200);
+    assert.equal((await call("GET", "/api/sms-log", "lekarz")).status, 403);
     const mine = await call("GET", `/api/sms-log?patient=${patientId}`, "recepcja");
     assert.equal(mine.status, 200);
     assert.deepEqual(
@@ -374,7 +376,6 @@ describe("SMS reminders", { skip: TEST_DATABASE_URL ? false : "TEST_DATABASE_URL
     const id = await visit(hours(30), "600 100 200");
     const patientId = (await db.query("SELECT patient_id FROM appointments WHERE id = $1", [id])).rows[0].patient_id;
     const text = "DentaPlus+: z powodu choroby lekarza prosimy o kontakt w sprawie nowego terminu.";
-    assert.equal((await call("POST", `/api/patients/${patientId}/sms`, "lekarz", { text })).status, 403);
     assert.equal((await call("POST", `/api/patients/${patientId}/sms`, "recepcja", { text: "   " })).status, 400);
     const sent = await call("POST", `/api/patients/${patientId}/sms`, "recepcja", { text });
     assert.equal(sent.status, 200);
@@ -395,6 +396,10 @@ describe("SMS reminders", { skip: TEST_DATABASE_URL ? false : "TEST_DATABASE_URL
     );
     const audit = (await db.query("SELECT changes FROM audit_log WHERE action = 'patient.sms' ORDER BY id DESC LIMIT 1")).rows[0].changes;
     assert.doesNotMatch(JSON.stringify(audit), /Druga/, "no message text in the change log");
+
+    // A doctor (or hygienist) texts a patient too, as the clinic asked.
+    gatewayUp = true;
+    assert.equal((await call("POST", `/api/patients/${patientId}/sms`, "lekarz", { text: "Proszę o kontakt." })).status, 200);
 
     const nophone = await visit(hours(31), null);
     const nophonePatient = (await db.query("SELECT patient_id FROM appointments WHERE id = $1", [nophone])).rows[0].patient_id;

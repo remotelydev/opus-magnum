@@ -33,7 +33,8 @@ describe("horarium API", { skip: TEST_DATABASE_URL ? false : "TEST_DATABASE_URL 
     await createUser(db, { login: "admin", name: "Admin", role: "admin", password: PASSWORD });
     await createUser(db, { login: "recepcja.turek", name: "Recepcja", role: "reception", password: PASSWORD });
     await createUser(db, { login: "dr.kowalska", name: "Dr Kowalska", role: "doctor", password: PASSWORD });
-    for (const login of ["admin", "recepcja.turek", "dr.kowalska"]) {
+    await createUser(db, { login: "higienistka", name: "Higienistka", role: "hygienist", password: PASSWORD });
+    for (const login of ["admin", "recepcja.turek", "dr.kowalska", "higienistka"]) {
       const res = await call("POST", "/api/auth/login", null, { login, password: PASSWORD });
       assert.equal(res.status, 200);
       tokens[login] = res.body.token;
@@ -315,15 +316,11 @@ describe("horarium API", { skip: TEST_DATABASE_URL ? false : "TEST_DATABASE_URL 
     const quiet = await call("PATCH", `/api/appointments/${reuse.body.id}`, "recepcja.turek", { startsAt: "2026-12-01T10:00:00Z" });
     assert.equal(quiet.body.sms, undefined);
 
-    // The doctor's treatment description: doctors write it, reception cannot, the log keeps no text.
+    // The visit's description: doctors write it, reception too (as the clinic asked); the log keeps no text.
     const described = await call("PUT", `/api/appointments/${reuse.body.id}/treatment`, "dr.kowalska", {
       text: "Wypełnienie 36, zalecona kontrola za pół roku.",
     });
     assert.equal(described.status, 200);
-    assert.equal(
-      (await call("PUT", `/api/appointments/${reuse.body.id}/treatment`, "recepcja.turek", { text: "x" })).status,
-      403,
-    );
     const logged = await db.query(
       "SELECT changes FROM audit_log WHERE entity = 'appointment' AND entity_id = $1 ORDER BY id DESC LIMIT 1",
       [String(reuse.body.id)],
@@ -446,8 +443,7 @@ describe("horarium API", { skip: TEST_DATABASE_URL ? false : "TEST_DATABASE_URL 
     assert.equal((await call("PATCH", `/api/appointments/${note.body.id}`, "recepcja.turek", { notes: "" })).status, 400);
     assert.equal((await call("PATCH", `/api/appointments/${note.body.id}`, "recepcja.turek", { title: "Usługa" })).status, 400);
 
-    // Deleted notes vanish from the calendar; a patient's visit cannot be deleted, only cancelled.
-    assert.equal((await call("DELETE", `/api/appointments/${visit.body.id}`, "recepcja.turek")).status, 400);
+    // Deleted notes vanish from the calendar; only reception and admins delete notes.
     assert.equal((await call("DELETE", `/api/appointments/${note.body.id}`, "dr.kowalska")).status, 403);
     assert.equal((await call("DELETE", `/api/appointments/${note.body.id}`, "recepcja.turek")).status, 200);
     assert.equal((await call("DELETE", `/api/appointments/${note.body.id}`, "recepcja.turek")).status, 404);
@@ -456,6 +452,44 @@ describe("horarium API", { skip: TEST_DATABASE_URL ? false : "TEST_DATABASE_URL 
     const log = await db.query("SELECT changes::text AS c FROM audit_log WHERE entity = 'appointment' AND entity_id = $1", [String(note.body.id)]);
     assert.ok(log.rows.length >= 3);
     for (const r of log.rows) assert.doesNotMatch(r.c, /Oddzwonić/);
+  });
+
+  test("kosz: anyone books and deletes a visit; it leaves the calendar and comes back as it was", async () => {
+    const staffId = (await call("GET", "/api/staff", "admin")).body[0].id;
+    const patientId = (await call("GET", "/api/patients?q=testowy", "admin")).body[0].id;
+    const slot = { siteId: "turek", staffId, startsAt: "2026-12-08T08:00:00Z", endsAt: "2026-12-08T08:30:00Z" };
+    const day = "/api/appointments?site=turek&from=2026-12-08T00:00:00Z&to=2026-12-09T00:00:00Z";
+    // A hygienist books and edits a visit, as everyone does now.
+    const visit = await call("POST", "/api/appointments", "higienistka", { ...slot, patientId });
+    assert.equal(visit.status, 201);
+    const id = visit.body.id;
+    assert.equal((await call("PATCH", `/api/appointments/${id}`, "higienistka", { status: "confirmed" })).status, 200);
+
+    assert.equal((await call("DELETE", `/api/appointments/${id}`, "higienistka")).status, 200);
+    assert.equal((await call("DELETE", `/api/appointments/${id}`, "higienistka")).status, 404);
+    assert.equal((await call("GET", day, "recepcja.turek")).body.some((a: { id: number }) => a.id === id), false);
+    assert.equal((await call("PATCH", `/api/appointments/${id}`, "recepcja.turek", { notes: "x" })).status, 400);
+
+    const trash = await call("GET", "/api/appointments/trash?site=turek", "dr.kowalska");
+    assert.equal(trash.status, 200);
+    const binned = trash.body.find((a: { id: number }) => a.id === id);
+    assert.deepEqual([binned.deletedBy, binned.deletedFromStatus, binned.patientName], ["Higienistka", "confirmed", "Jan Testowy"]);
+    assert.equal((await call("GET", "/api/appointments/trash?site=poddebice", "admin")).body.some((a: { id: number }) => a.id === id), false);
+
+    // Its slot is free while it is in the bin; restoring onto a new visit asks first, then comes back as a double.
+    const instead = await call("POST", "/api/appointments", "recepcja.turek", { ...slot, patientId });
+    assert.equal(instead.status, 201);
+    const clash = await call("POST", `/api/appointments/${id}/restore`, "dr.kowalska", {});
+    assert.deepEqual([clash.status, clash.body.code], [409, "overlap"]);
+    const back = await call("POST", `/api/appointments/${id}/restore`, "dr.kowalska", { allowOverlap: true });
+    assert.deepEqual([back.status, back.body.status], [200, "confirmed"]);
+    const shown = (await call("GET", day, "recepcja.turek")).body.find((a: { id: number }) => a.id === id);
+    assert.deepEqual([shown.status, shown.overlapAllowed], ["confirmed", true]);
+    assert.equal((await call("GET", "/api/appointments/trash", "admin")).body.some((a: { id: number }) => a.id === id), false);
+    assert.equal((await call("POST", `/api/appointments/${id}/restore`, "admin", {})).status, 404);
+
+    const log = await db.query("SELECT changes->>'status' AS s FROM audit_log WHERE entity = 'appointment' AND entity_id = $1 ORDER BY id", [String(id)]);
+    assert.deepEqual(log.rows.map((r) => r.s), [null, "confirmed", "deleted", "confirmed"]);
   });
 
   test("first-time patient: marked until a visit of theirs has taken place, Versum history included", async () => {
@@ -516,7 +550,7 @@ describe("horarium API", { skip: TEST_DATABASE_URL ? false : "TEST_DATABASE_URL 
     assert.equal(view.userName, "Dr Kowalska");
   });
 
-  test("printing a card: logged as a printout, amounts only for admins and doctors, never without a login", async () => {
+  test("printing a card: logged as a printout, with amounts, never without a login", async () => {
     const patientId = (await call("GET", "/api/patients?q=testowy", "admin")).body[0].id;
     const visit = (await db.query("SELECT id FROM appointments WHERE patient_id = $1 ORDER BY id LIMIT 1", [patientId])).rows[0];
     await db.query("INSERT INTO appointment_payments (appointment_id, method, amount) VALUES ($1, 'cash', 250)", [visit.id]);
@@ -525,7 +559,7 @@ describe("horarium API", { skip: TEST_DATABASE_URL ? false : "TEST_DATABASE_URL 
     const byReception = await call("GET", `/api/patients/${patientId}/print`, "recepcja.turek");
     assert.equal(byReception.status, 200);
     assert.ok(byReception.body.appointments.length > 0);
-    assert.ok(byReception.body.appointments.every((a: { payments?: unknown }) => a.payments === undefined));
+    assert.deepEqual(byReception.body.appointments.find((a: { id: number }) => a.id === visit.id).payments, [{ method: "cash", methodLabel: null, amount: 250 }]);
     const byDoctor = await call("GET", `/api/patients/${patientId}/print`, "dr.kowalska");
     const paid = byDoctor.body.appointments.find((a: { id: number }) => a.id === visit.id);
     assert.deepEqual(paid.payments, [{ method: "cash", methodLabel: null, amount: 250 }]);

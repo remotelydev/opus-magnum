@@ -28,6 +28,7 @@ import { formatMinutes, fromClinicTime, parseHhmm, toClinicTime } from "../lib/t
 import { isNote, statusActions } from "../lib/visits.ts";
 import { useResizableWidth } from "../lib/useResizableWidth.ts";
 import { NotePanel } from "./NotePanel.tsx";
+import { SmsLog } from "./SmsLog.tsx";
 
 interface Props {
   appointment: Appointment;
@@ -37,9 +38,9 @@ interface Props {
   services: Service[];
   canEdit: boolean;
   canSeeHistory?: boolean;
-  /** Doctors and admins write the treatment description. */
+  /** Writes the visit's description (everyone, as the clinic asked). */
   canDescribe?: boolean;
-  /** Closing the visit with services and payment (reception, admins, the visit's own doctor). */
+  /** Closing the visit with services and payment (everyone, any visit). */
   canClose?: boolean;
   onClose: () => void;
   onChanged: (message: string) => void;
@@ -113,6 +114,9 @@ function VisitPanel({
   const [historyOpen, setHistoryOpen] = useState(false);
   const [checkout, setCheckout] = useState(false);
   const [treatment, setTreatment] = useState(a.treatmentNotes ?? "");
+  // "Usuń wizytę" asks once before the visit goes to "Kosz".
+  const [confirmDelete, setConfirmDelete] = useState(false);
+  const [smsOpen, setSmsOpen] = useState(false);
   // A new time waits for confirmation, as a drag does.
   const [pendingTime, setPendingTime] = useState<{ startsAt: Date; endsAt: Date; minutes: number } | null>(null);
 
@@ -170,6 +174,19 @@ function VisitPanel({
     } catch (err) {
       setError((err as Error).message);
     } finally {
+      setBusy(false);
+    }
+  };
+
+  const deleteVisit = async () => {
+    setBusy(true);
+    setError(null);
+    try {
+      await api.deleteAppointment(a.id);
+      onChanged("Wizyta usunięta. Można ją przywrócić z kosza (Kosz w menu).");
+      onClose();
+    } catch (err) {
+      setError((err as Error).message);
       setBusy(false);
     }
   };
@@ -285,7 +302,6 @@ function VisitPanel({
           <>
             <section className="flex flex-wrap gap-1.5">
               {statusActions(a.status, !!a.patientId, start.date <= toClinicTime(new Date()).date)
-                // A doctor edits any visit but closes (services and payment) only their own.
                 .filter((s) => !(s === "done" && a.patientId && !canClose))
                 .map((s) => (
                 <Button
@@ -384,6 +400,26 @@ function VisitPanel({
                 Zapisz notatkę
               </Button>
             </section>
+
+            <section className="border-t border-border pt-3" data-testid="delete-visit">
+              {confirmDelete ? (
+                <div className="space-y-2 rounded-md border border-destructive/40 bg-destructive/5 p-2">
+                  <p>Usunąć tę wizytę? Zniknie z terminarza, ale zostanie w koszu i można ją stamtąd przywrócić.</p>
+                  <div className="flex gap-2">
+                    <Button size="sm" variant="destructive" disabled={busy} onClick={deleteVisit}>
+                      Usuń wizytę
+                    </Button>
+                    <Button size="sm" variant="outline" disabled={busy} onClick={() => setConfirmDelete(false)}>
+                      Nie usuwaj
+                    </Button>
+                  </div>
+                </div>
+              ) : (
+                <Button size="sm" variant="outline" disabled={busy} onClick={() => setConfirmDelete(true)} className="text-destructive">
+                  Usuń wizytę…
+                </Button>
+              )}
+            </section>
           </>
         )}
 
@@ -430,6 +466,13 @@ function VisitPanel({
               </p>
             )}
           </section>
+        )}
+
+        {patient && (
+          <details className="border-t border-border pt-3" onToggle={(e) => setSmsOpen(e.currentTarget.open)}>
+            <summary className="cursor-pointer text-xs font-medium text-muted-foreground">SMS do pacjenta</summary>
+            <div className="mt-2">{smsOpen && <SmsLog patientId={patient.id} canSend />}</div>
+          </details>
         )}
 
         {patient && (

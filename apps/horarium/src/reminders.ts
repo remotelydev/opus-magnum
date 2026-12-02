@@ -394,7 +394,8 @@ export interface SmsGatewayStatus {
 export function registerReminders(
   app: FastifyInstance,
   db: Db,
-  guards: { desk: Guard; admin: Guard },
+  /** all: anyone (one patient's "Łączność" on their card); desk: reception and admins (everyone's texts). */
+  guards: { desk: Guard; admin: Guard; all: Guard },
   gateway: () => SmsGatewayStatus,
 ) {
   app.get("/api/sms-reminders", { config: { access: "staff" }, preHandler: guards.desk }, async () => {
@@ -468,11 +469,15 @@ export function registerReminders(
     "/api/sms-log",
     {
       config: { access: "staff" },
-      preHandler: guards.desk,
+      preHandler: guards.all,
       schema: { querystring: { type: "object", properties: { patient: { type: "integer" } } } },
     },
-    async (req) => {
+    async (req, reply) => {
       const patient = req.query.patient ?? null;
+      // One patient's texts: anyone who has the card open. Everyone's: the reminders page, reception and admins.
+      if (patient === null && req.user!.role !== "admin" && req.user!.role !== "reception") {
+        return reply.code(403).send({ error: "Brak uprawnień." });
+      }
       const { rows } = await db.query(
         `WITH me AS (SELECT nullif(right(regexp_replace(coalesce(phone, ''), '\\D', '', 'g'), 9), '') AS tail FROM patients WHERE id = $1)
          SELECT * FROM (

@@ -487,12 +487,11 @@ function PatientCardView({
             {past.length ? visitList(past) : <p className="text-sm text-muted-foreground">Brak.</p>}
           </section>
 
-          {canEdit && (
-            <details className="border-t border-border pt-3" onToggle={(e) => setSmsOpen(e.currentTarget.open)}>
-              <summary className="cursor-pointer text-sm font-medium">Łączność (SMS-y)</summary>
-              <div className="mt-2">{smsOpen && <SmsLog patientId={card.id} canSend />}</div>
-            </details>
-          )}
+          {/* Everyone texts a patient (reception, hygienists, doctors), as the clinic asked. */}
+          <details className="border-t border-border pt-3" onToggle={(e) => setSmsOpen(e.currentTarget.open)}>
+            <summary className="cursor-pointer text-sm font-medium">Łączność (SMS-y)</summary>
+            <div className="mt-2">{smsOpen && <SmsLog patientId={card.id} canSend />}</div>
+          </details>
 
           {canSeeHistory && (
             <details className="border-t border-border pt-3" onToggle={(e) => setHistoryOpen(e.currentTarget.open)}>

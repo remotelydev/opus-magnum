@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type PointerEvent } from "react";
 import { createPortal } from "react-dom";
-import { SMS_REMINDER_LABEL, STATUS_LABEL, type Appointment } from "../lib/api.ts";
+import { PAYMENT_METHOD_LABEL, SMS_REMINDER_LABEL, STATUS_LABEL, type Appointment, type Payment, type PaymentMethod } from "../lib/api.ts";
+import { formatMoney } from "../lib/money.ts";
 import { formatMinutes, isLiveStatus, toClinicTime } from "../lib/time.ts";
 import { appointmentLabel, isNote } from "../lib/visits.ts";
 
@@ -118,6 +119,14 @@ export function VisitPeekCard({ peek, staffName, siteName }: CardProps) {
           )}
         </>
       )}
+      {!note && a.payments && a.payments.length > 0 && (
+        <p className="mt-1.5 border-t border-border pt-1.5" data-testid="peek-payment">
+          <span className="font-medium text-muted-foreground">Zapłacono: </span>
+          <span className="font-semibold tabular-nums">{formatMoney(a.payments.reduce((sum, p) => sum + p.amount, 0))}</span>
+          {" · "}
+          {paidHow(a.payments)}
+        </p>
+      )}
       {!note && (a.firstVisit || a.smsReminder || a.patientNoReminders || a.source === "bot") && (
         <ul className="mt-2 space-y-0.5 border-t border-border pt-1.5 text-muted-foreground">
           {a.firstVisit && a.status !== "cancelled" && a.status !== "no_show" && <li>Pacjent pierwszorazowy</li>}
@@ -129,6 +138,13 @@ export function VisitPeekCard({ peek, staffName, siteName }: CardProps) {
     </div>,
     document.body,
   );
+}
+
+/** "gotówka", or for a split payment "gotówka 100,00 zł + karta 150,00 zł". */
+function paidHow(payments: Payment[]): string {
+  const label = (p: Payment) => (PAYMENT_METHOD_LABEL[p.method as PaymentMethod] ?? p.methodLabel ?? p.method).toLowerCase();
+  if (payments.length === 1) return label(payments[0]!);
+  return payments.map((p) => `${label(p)} ${formatMoney(p.amount)}`).join(" + ");
 }
 
 function Field({ label, className = "", children }: { label: string; className?: string; children: string }) {

@@ -40,8 +40,11 @@ declare module "fastify" {
 }
 
 const WRITE_ROLES: Role[] = ["admin", "reception"];
-/** Who books and edits visits (and adds a new patient while booking): reception, admins and doctors. */
-const BOOKING_ROLES: Role[] = ["admin", "reception", "doctor"];
+/**
+ * Who books, edits, deletes (to the bin) and restores visits, and adds a new patient while booking:
+ * everyone, as the clinic asked (reception, hygienists, doctors, admins).
+ */
+const BOOKING_ROLES: Role[] = [...ROLES];
 const ADMIN: Role[] = ["admin"];
 const ALL: Role[] = [...ROLES];
 
@@ -50,6 +53,8 @@ const PG_EXCLUSION_VIOLATION = "23P01";
 const PG_UNIQUE_VIOLATION = "23505";
 const PG_FK_VIOLATION = "23503";
 const MAX_RANGE_DAYS = 42;
+/** "Kosz" shows visits deleted in the last this many days (they stay in the database for good). */
+const TRASH_DAYS = 90;
 /** Statuses that hold a slot in the calendar (the no-overlap rule's exceptions are the others). */
 const LIVE_STATUSES = new Set(["booked", "confirmed", "arrived", "done"]);
 /** `site=all` in the calendar's reads: both clinics at once ("Wszystkie" in the site switcher). */
@@ -434,7 +439,7 @@ export function buildApp(db: Db, opts: AppOptions = {}): FastifyInstance {
   registerStatistics(app, db, { stats: guard(["admin", "doctor"]), admin: guard(ADMIN), checkout: guard(["admin", "reception", "doctor", "hygienist"]) });
   registerHiddenReports(app, db, { hidden: featureGuard(HIDDEN_REPORTS) });
   registerDentalChart(app, db, { chart: guard(["admin", "doctor", "hygienist"]) });
-  registerReminders(app, db, { desk: guard(WRITE_ROLES), admin: guard(ADMIN) }, opts.smsGateway ?? (() => ({ sending: Boolean(opts.sendSms), receiving: false })));
+  registerReminders(app, db, { desk: guard(WRITE_ROLES), admin: guard(ADMIN), all: guard(ALL) }, opts.smsGateway ?? (() => ({ sending: Boolean(opts.sendSms), receiving: false })));
   if (twoFactor) registerTwoFactor(app, db, { limiter, config: twoFactor, admin: guard(ADMIN) });
   registerAccounts(app, db, { admin: guard(ADMIN), limiter: signupLimiter, twoFactor });
   // Plans are written and ticked off by doctors and hygienists; everyone reads them and records contacts.
@@ -529,8 +534,8 @@ export function buildApp(db: Db, opts: AppOptions = {}): FastifyInstance {
         for (const r of done.rows) byVisit.set(r.appointment_id, [...(byVisit.get(r.appointment_id) ?? []), r.name]);
         for (const a of appointments) a.services = byVisit.get(a.id as number) ?? [];
       }
-      // Payments (amounts) for admins and doctors; reception and hygienists see what was done, not the money.
-      if ((req.user!.role === "admin" || req.user!.role === "doctor") && appointments.length) {
+      // Payments (amount and how it was paid): everyone enters them when closing a visit, so everyone sees them.
+      if (appointments.length) {
         const paid = await db.query(
           `SELECT appointment_id, method, method_label, amount::float AS amount
              FROM appointment_payments WHERE appointment_id = ANY($1) ORDER BY id`,
@@ -889,7 +894,7 @@ export function buildApp(db: Db, opts: AppOptions = {}): FastifyInstance {
   app.post<{ Params: { id: number }; Body: { text: string } }>(
     "/api/patients/:id/sms",
     { config: { access: "staff", audited: true },
-      preHandler: guard(WRITE_ROLES),
+      preHandler: guard(ALL),
       schema: {
         params: { type: "object", properties: { id: { type: "integer" } } },
         body: {
@@ -1066,7 +1071,21 @@ export function buildApp(db: Db, opts: AppOptions = {}): FastifyInstance {
           ORDER BY a.starts_at`,
         [site, from, to, staffId ?? null],
       );
-      return rows.map(appointmentRow);
+      const appointments: Record<string, unknown>[] = rows.map(appointmentRow);
+      // How a closed visit was paid, for the visit's "dymek" in the calendar (amount and method).
+      const paid = appointments.length
+        ? await db.query(
+            `SELECT appointment_id, method, method_label, amount::float AS amount
+               FROM appointment_payments WHERE appointment_id = ANY($1) ORDER BY id`,
+            [appointments.map((a) => a.id)],
+          )
+        : { rows: [] };
+      const byVisit = new Map<number, unknown[]>();
+      for (const p of paid.rows) {
+        byVisit.set(p.appointment_id, [...(byVisit.get(p.appointment_id) ?? []), { method: p.method, methodLabel: p.method_label, amount: p.amount }]);
+      }
+      for (const a of appointments) if (byVisit.has(a.id as number)) a.payments = byVisit.get(a.id as number);
+      return appointments;
     },
   );
 
@@ -1262,6 +1281,7 @@ export function buildApp(db: Db, opts: AppOptions = {}): FastifyInstance {
       if (!current) return reply.code(404).send({ error: "Nie ma takiej wizyty." });
       const { notifyPatient, allowOverlap, ...b } = req.body;
       if ((notifyPatient !== undefined || allowOverlap !== undefined) && !Object.keys(b).length) noFields();
+      if (current.status === "deleted") return reply.code(400).send({ error: "Ta wizyta jest w koszu. Najpierw ją przywróć." });
       const note = current.kind === "note";
       if (note && !WRITE_ROLES.includes(req.user!.role)) return reply.code(403).send({ error: "Brak uprawnień." });
       if (note && (b.serviceId || b.title)) return reply.code(400).send({ error: "Notatka w grafiku nie ma usługi." });
@@ -1328,19 +1348,25 @@ export function buildApp(db: Db, opts: AppOptions = {}): FastifyInstance {
     },
   );
 
-  // "Usuń notatkę": a note in the calendar goes away. Kept as "deleted" (hidden everywhere, like a visit
-  // removed in Versum) so its history stays; patient visits are cancelled, never deleted.
+  // "Usuń": a visit or a note in the calendar goes away. Kept as "deleted" (hidden everywhere, like a visit
+  // removed in Versum) so its history stays. A patient's visit goes to "Kosz", where anyone can bring it back;
+  // notes stay reception's and admins'. Nothing is ever removed from the database.
   app.delete<{ Params: { id: number } }>(
     "/api/appointments/:id",
     { config: { access: "staff", audited: true },
-      preHandler: guard(WRITE_ROLES),
+      preHandler: guard(BOOKING_ROLES),
       schema: { params: { type: "object", properties: { id: { type: "integer" } } } },
     },
     async (req, reply) => {
       const current = (await db.query("SELECT kind, status FROM appointments WHERE id = $1", [req.params.id])).rows[0];
-      if (!current || current.status === "deleted") return reply.code(404).send({ error: "Nie ma takiej notatki." });
-      if (current.kind !== "note") return reply.code(400).send({ error: "Wizytę pacjenta można odwołać, nie usunąć." });
-      await db.query("UPDATE appointments SET status = 'deleted', updated_at = now() WHERE id = $1", [req.params.id]);
+      const note = current?.kind === "note";
+      if (!current || current.status === "deleted") return reply.code(404).send({ error: note ? "Nie ma takiej notatki." : "Nie ma takiej wizyty." });
+      if (note && !WRITE_ROLES.includes(req.user!.role)) return reply.code(403).send({ error: "Brak uprawnień." });
+      await db.query(
+        `UPDATE appointments SET status = 'deleted', deleted_at = now(), deleted_by = $2, deleted_from_status = status, updated_at = now()
+          WHERE id = $1`,
+        [req.params.id, req.user!.id],
+      );
       await audit(db, req.user!.id, "appointment.update", "appointment", req.params.id, {
         fields: ["status"],
         status: "deleted",
@@ -1351,12 +1377,78 @@ export function buildApp(db: Db, opts: AppOptions = {}): FastifyInstance {
     },
   );
 
-  // The doctor's description of the treatment. Doctors and admins write it; reception does not.
+  // "Kosz": patient visits deleted in Horarium, newest deletion first, for "Przywróć". Visits removed in Versum
+  // before the move (no deleted_at) are history, not the bin.
+  app.get<{ Querystring: { site?: string } }>(
+    "/api/appointments/trash",
+    { config: { access: "staff" },
+      preHandler: guard(ALL),
+      schema: { querystring: { type: "object", properties: { site: { type: "string" } } } },
+    },
+    async (req) => {
+      const site = req.query.site ?? ALL_SITES;
+      const { rows } = await db.query(
+        `${APPOINTMENT_SELECT.replace("FROM appointments a", "FROM appointments a LEFT JOIN users du ON du.id = a.deleted_by")
+          .replace("SELECT a.*,", "SELECT a.*, du.name AS deleted_by_name,")}
+          WHERE a.status = 'deleted' AND a.deleted_at IS NOT NULL AND a.kind = 'visit'
+            AND ($1 = '${ALL_SITES}' OR a.site_id = $1) AND a.deleted_at > now() - interval '${TRASH_DAYS} days'
+          ORDER BY a.deleted_at DESC
+          LIMIT 300`,
+        [site],
+      );
+      return rows.map((r) => ({
+        ...appointmentRow(r),
+        deletedAt: r.deleted_at.toISOString(),
+        deletedBy: r.deleted_by_name ?? null,
+        deletedFromStatus: r.deleted_from_status ?? "booked",
+      }));
+    },
+  );
+
+  // "Przywróć": back as it was before deletion. The slot is checked again; on a clash the visit can come back
+  // as a double booking (allowOverlap), as when moving one.
+  app.post<{ Params: { id: number }; Body: { allowOverlap?: boolean } }>(
+    "/api/appointments/:id/restore",
+    { config: { access: "staff", audited: true },
+      preHandler: guard(BOOKING_ROLES),
+      schema: {
+        params: { type: "object", properties: { id: { type: "integer" } } },
+        body: { type: ["object", "null"], properties: { allowOverlap: { type: "boolean" } } },
+      },
+    },
+    async (req, reply) => {
+      const current = (await db.query("SELECT * FROM appointments WHERE id = $1", [req.params.id])).rows[0];
+      if (!current || current.status !== "deleted" || !current.deleted_at) return reply.code(404).send({ error: "Tej wizyty nie ma w koszu." });
+      if (current.kind === "note" && !WRITE_ROLES.includes(req.user!.role)) return reply.code(403).send({ error: "Brak uprawnień." });
+      const status: string = (APPOINTMENT_STATUSES as readonly string[]).includes(current.deleted_from_status) ? current.deleted_from_status : "booked";
+      const allowOverlap = req.body?.allowOverlap === true;
+      if (LIVE_STATUSES.has(status) && current.kind === "visit" && !allowOverlap) {
+        await assertFree(current.staff_id, current.starts_at.toISOString(), current.ends_at.toISOString(), current.id);
+      }
+      await db.query(
+        `UPDATE appointments SET status = $2, overlap_allowed = overlap_allowed OR $3,
+                deleted_at = NULL, deleted_by = NULL, deleted_from_status = NULL, updated_at = now()
+          WHERE id = $1`,
+        [req.params.id, status, allowOverlap],
+      );
+      await audit(db, req.user!.id, "appointment.update", "appointment", req.params.id, {
+        fields: ["status"],
+        status,
+        before: { status: "deleted" },
+        after: { status },
+        restored: true,
+        ...(allowOverlap ? { allowOverlap: true } : {}),
+      });
+      return { ok: true, status };
+    },
+  );
+
+  // The description of the visit ("opis"): written by anyone, as the clinic asked.
   // The change log keeps only that it changed, never the medical text.
   app.put<{ Params: { id: number }; Body: { text: string | null } }>(
     "/api/appointments/:id/treatment",
     { config: { access: "staff", audited: true },
-      preHandler: guard(["admin", "doctor", "hygienist"]),
+      preHandler: guard(ALL),
       schema: {
         params: { type: "object", properties: { id: { type: "integer" } } },
         body: { type: "object", required: ["text"], properties: { text: { type: ["string", "null"], maxLength: 20000 } } },
