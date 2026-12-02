@@ -30,6 +30,7 @@ import { CLINIC_TZ, registerSettings } from "./settings.js";
 import { registerStatistics } from "./statistics.js";
 import { afterPassword, registerTwoFactor, type TwoFactorConfig } from "./two-factor.js";
 import { registerAccounts } from "./accounts.js";
+import { loadDentalEntries, registerDentalChart } from "./dental.js";
 import { registerTreatmentPlans } from "./treatment-plans.js";
 
 declare module "fastify" {
@@ -432,6 +433,7 @@ export function buildApp(db: Db, opts: AppOptions = {}): FastifyInstance {
   registerIntake(app, db, { desk: guard(WRITE_ROLES) }, limiter);
   registerStatistics(app, db, { stats: guard(["admin", "doctor"]), admin: guard(ADMIN), checkout: guard(["admin", "reception", "doctor", "hygienist"]) });
   registerHiddenReports(app, db, { hidden: featureGuard(HIDDEN_REPORTS) });
+  registerDentalChart(app, db, { chart: guard(["admin", "doctor", "hygienist"]) });
   registerReminders(app, db, { desk: guard(WRITE_ROLES), admin: guard(ADMIN) }, opts.smsGateway ?? (() => ({ sending: Boolean(opts.sendSms), receiving: false })));
   if (twoFactor) registerTwoFactor(app, db, { limiter, config: twoFactor, admin: guard(ADMIN) });
   registerAccounts(app, db, { admin: guard(ADMIN), limiter: signupLimiter, twoFactor });
@@ -541,12 +543,8 @@ export function buildApp(db: Db, opts: AppOptions = {}): FastifyInstance {
         }
         for (const a of appointments) a.payments = byVisit.get(a.id as number) ?? [];
       }
-      const [dental, files] = await Promise.all([
-        db.query(
-          `SELECT id, tooth, surface, diagnosis, treatment, doctor_name, description, color, recorded_at
-             FROM patient_dental_entries WHERE patient_id = $1 ORDER BY recorded_at DESC, id DESC`,
-          [req.params.id],
-        ),
+      const [dentalEntries, files] = await Promise.all([
+        loadDentalEntries(db, req.params.id),
         db.query(
           `SELECT f.id, f.kind, f.name, f.content_type, f.size, f.description, f.added_at, f.added_by, u.name AS added_by_name
              FROM patient_attachments f LEFT JOIN users u ON u.id = f.added_by
@@ -557,17 +555,7 @@ export function buildApp(db: Db, opts: AppOptions = {}): FastifyInstance {
       return {
         ...patientRow(rows[0]),
         appointments,
-        dentalEntries: dental.rows.map((d) => ({
-          id: d.id,
-          tooth: d.tooth,
-          surface: d.surface,
-          diagnosis: d.diagnosis,
-          treatment: d.treatment,
-          doctorName: d.doctor_name,
-          description: d.description,
-          color: d.color,
-          recordedAt: (d.recorded_at as Date).toISOString(),
-        })),
+        dentalEntries,
         attachments: files.rows.map((f) => ({
           id: f.id,
           kind: f.kind,

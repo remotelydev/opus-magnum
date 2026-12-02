@@ -255,16 +255,19 @@ export interface MedicalInfo {
   lastCbctOn: string | null;
   lastOpgOn: string | null;
 }
-export interface DentalEntry {
-  id: number;
-  tooth: number;
+/** An entry of the dental chart: imported from Versum (imported) or marked in Horarium. */
+export interface DentalEntry extends ChartMark {
+  /** Versum's own surface code, on imported entries. */
   surface: string | null;
+  /** Versum's diagnosis and treatment names, on imported entries. */
   diagnosis: string | null;
   treatment: string | null;
   doctorName: string | null;
   description: string | null;
-  color: string | null;
-  recordedAt: string;
+  imported: boolean;
+  /** Who marked it in Horarium (they, or an admin, may remove it). */
+  createdById: number | null;
+  planItemId: number | null;
 }
 export interface Attachment {
   id: number;
@@ -475,6 +478,7 @@ export interface ScheduleBlock {
 }
 
 import type { Answers, IntakeForm, PatientDraft } from "../../../src/intake-form.ts";
+import type { ChartMark, DentalKind } from "../../../src/dental-chart.ts";
 import type { SmsTextKey } from "../../../src/sms-texts.ts";
 
 export type KioskState =
@@ -685,6 +689,16 @@ export const api = {
     ),
   deleteAttachment: (patientId: number, attachmentId: number) =>
     request<{ ok: true }>("DELETE", `/api/patients/${patientId}/attachments/${attachmentId}`),
+  addDentalMarks: (
+    patientId: number,
+    body: { teeth: number[]; kind: DentalKind; code: string; surfaces: string[]; description: string | null },
+  ) => request<{ ids: number[] }>("POST", `/api/patients/${patientId}/dental-entries`, body),
+  dentalDone: (patientId: number, entryId: number, resolve: number[]) =>
+    request<{ ok: true; resolved: number[] }>("POST", `/api/patients/${patientId}/dental-entries/${entryId}/done`, { resolve }),
+  dentalResolve: (patientId: number, entryId: number) =>
+    request<{ ok: true }>("POST", `/api/patients/${patientId}/dental-entries/${entryId}/resolve`),
+  dentalRemove: (patientId: number, entryId: number) =>
+    request<{ ok: true }>("DELETE", `/api/patients/${patientId}/dental-entries/${entryId}`),
   appointmentHistory: (id: number) => request<VisitHistoryData>("GET", `/api/appointments/${id}/history`),
   patientHistory: (id: number) => request<HistoryEntry[]>("GET", `/api/patients/${id}/history`),
   createPatient: (body: Partial<Patient>) => request<{ id: number }>("POST", "/api/patients", body),
