@@ -390,7 +390,8 @@ export function registerStatistics(
   // --- Closing a visit ------------------------------------------------------------------------
   // Reception, admins or the visit's own doctor or hygienist pick the services done (from the price list; the price
   // can be changed) and how the patient paid: one way, or split between cash and card. Closing again
-  // replaces both. The visit becomes "done".
+  // replaces both. The visit becomes "done". A visit can also be closed with nothing from the price list and no
+  // payment (e.g. a free check-up): the medical record is kept and the visit ends without a billing line.
   app.get<{ Params: { id: number } }>(
     "/api/appointments/:id/checkout",
     { config: { access: "staff" }, preHandler: guards.checkout, schema: { params: { type: "object", properties: { id: { type: "integer" } } } } },
@@ -424,7 +425,7 @@ export function registerStatistics(
           properties: {
             items: {
               type: "array",
-              minItems: 1,
+              minItems: 0,
               maxItems: 30,
               items: {
                 type: "object",
@@ -434,7 +435,7 @@ export function registerStatistics(
             },
             payments: {
               type: "array",
-              minItems: 1,
+              minItems: 0,
               maxItems: 2,
               items: {
                 type: "object",
@@ -452,6 +453,8 @@ export function registerStatistics(
         return reply.code(400).send({ error: "Każda forma płatności tylko raz." });
       }
       const total = money(items.reduce((sum, i) => sum + money(i.price), 0));
+      if (!items.length && payments.length) return reply.code(400).send({ error: "Wizyta bez usług nie ma płatności." });
+      if (items.length && !payments.length) return reply.code(400).send({ error: "Wybierz formę płatności." });
       if (Math.abs(money(payments.reduce((sum, p) => sum + money(p.amount), 0)) - total) > 0.001) {
         return reply.code(400).send({ error: "Płatności nie sumują się do kwoty usług." });
       }
@@ -499,10 +502,11 @@ export function registerStatistics(
             [req.params.id, p.method, PAYMENT_METHODS[p.method], money(p.amount), req.user!.id],
           );
         }
-        // The first service becomes the visit's service, so the calendar shows what was done.
-        await client.query("UPDATE appointments SET status = 'done', service_id = $2, updated_at = now() WHERE id = $1", [
+        // The first service becomes the visit's service, so the calendar shows what was done; with none the
+        // booked service stays.
+        await client.query("UPDATE appointments SET status = 'done', service_id = coalesce($2, service_id), updated_at = now() WHERE id = $1", [
           req.params.id,
-          items[0].serviceId,
+          items[0]?.serviceId ?? null,
         ]);
         await audit(client, req.user!.id, "appointment.checkout", "appointment", req.params.id, {
           services: items.map((i) => i.serviceId),

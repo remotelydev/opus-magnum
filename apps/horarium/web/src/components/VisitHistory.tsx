@@ -31,60 +31,65 @@ export function VisitHistory({ visits, staff, sites, limit, compact = false, onO
   const text = compact ? "text-xs" : "text-sm";
 
   return (
-    <ul className={`divide-y divide-border rounded-md border border-border ${text}`}>
+    // Each visit is its own card with a shaded header (date, what, status), so one visit never runs into the next.
+    // Every description is written out in full; nothing is folded away.
+    <ol className={`${compact ? "space-y-1.5" : "space-y-2.5"} ${text}`} data-testid="visit-list">
       {shown.map((a) => {
         const t = toClinicTime(a.startsAt);
+        const pad = compact ? "px-2" : "px-3";
         return (
-          <li key={a.id} className={compact ? "px-2 py-1.5" : "px-3 py-2"}>
-            <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+          <li key={a.id} className="overflow-hidden rounded-md border border-border bg-surface shadow-xs">
+            <div className={`flex flex-wrap items-center gap-x-3 gap-y-1 border-b border-border bg-muted ${pad} ${compact ? "py-1" : "py-1.5"}`}>
               {onOpenVisit ? (
                 <button
-                  className="tabular-nums font-medium underline-offset-2 hover:underline"
+                  className="tabular-nums font-semibold underline-offset-2 hover:underline"
                   onClick={() => onOpenVisit(a.siteId, t.date, a.id)}
                   title="Pokaż tę wizytę w terminarzu"
                 >
                   {formatDate(t.date)}, {formatMinutes(t.minutes)}
                 </button>
               ) : (
-                <span className="tabular-nums font-medium">
+                <span className="tabular-nums font-semibold">
                   {formatDate(t.date)}, {formatMinutes(t.minutes)}
                 </span>
               )}
-              <span className="min-w-0 flex-1">{a.serviceName ?? a.title ?? "Wizyta"}</span>
+              <span className="min-w-0 flex-1 font-medium">{a.serviceName ?? a.title ?? "Wizyta"}</span>
               {!compact && <StatusBadge status={a.status} />}
             </div>
-            <p className="text-muted-foreground">
-              {doctor(a.staffId)} · <span data-testid="visit-site">{siteName(sites, a.siteId)}</span>
-              {compact ? ` · ${STATUS_LABEL[a.status]}` : ""}
-              {a.tags?.length ? ` · ${a.tags.join(", ")}` : ""}
-            </p>
-            {a.services && a.services.length > 0 && (
-              <p className="mt-1" data-testid="services">
-                <span className="font-medium">Wykonano: </span>
-                {a.services.join(", ")}
+            <div className={`space-y-1 ${pad} ${compact ? "py-1.5" : "py-2"}`}>
+              <p className="text-muted-foreground">
+                {doctor(a.staffId)} · <span data-testid="visit-site">{siteName(sites, a.siteId)}</span>
+                {compact ? ` · ${STATUS_LABEL[a.status]}` : ""}
+                {a.tags?.length ? ` · ${a.tags.join(", ")}` : ""}
               </p>
-            )}
-            {a.payments && a.payments.length > 0 && (
-              <p className="mt-1 text-muted-foreground" data-testid="payments">
-                <span className="font-medium">Płatność: </span>
-                {a.payments.map((p) => `${money.format(p.amount)} (${p.methodLabel ?? p.method})`).join(", ")}
-              </p>
-            )}
-            {a.treatmentNotes && (
-              <p className="mt-1 whitespace-pre-line" data-testid="treatment">
-                <span className="font-medium">Opis leczenia: </span>
-                {a.treatmentNotes}
-              </p>
-            )}
-            {a.notes && (
-              <p className="mt-1 whitespace-pre-line text-muted-foreground">
-                <span className="font-medium">Notatka: </span>
-                {a.notes}
-              </p>
-            )}
+              {a.treatmentNotes && (
+                <p className="whitespace-pre-line" data-testid="treatment">
+                  <span className="font-medium">Opis leczenia: </span>
+                  {a.treatmentNotes}
+                </p>
+              )}
+              {a.services && a.services.length > 0 && (
+                <p data-testid="services">
+                  <span className="font-medium">Wykonano: </span>
+                  {a.services.join(", ")}
+                </p>
+              )}
+              {a.payments && a.payments.length > 0 && (
+                <p className="text-muted-foreground" data-testid="payments">
+                  <span className="font-medium">Płatność: </span>
+                  {a.payments.map((p) => `${money.format(p.amount)} (${p.methodLabel ?? p.method})`).join(", ")}
+                </p>
+              )}
+              {a.notes && (
+                <p className="whitespace-pre-line text-muted-foreground">
+                  <span className="font-medium">Notatka: </span>
+                  {a.notes}
+                </p>
+              )}
+            </div>
           </li>
         );
       })}
-    </ul>
+    </ol>
   );
 }

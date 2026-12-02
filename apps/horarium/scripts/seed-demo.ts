@@ -478,6 +478,7 @@ async function seedAll(client: Queryable) {
     ],
   );
   await demoTreatmentNotes(client);
+  await demoMedical(client);
   await demoVersumHistory(client);
   return { staff: STAFF.length, services: SERVICES.length, patients: patientIds.length, visits: visits.length };
 }
@@ -660,6 +661,29 @@ async function demoPatientNotes(client: Pick<Db, "query">) {
       -- Not someone the demo already texted: the reminders list would contradict the card.
       AND id NOT IN (SELECT a.patient_id FROM sms_reminders r JOIN appointments a ON a.id = r.appointment_id
                       WHERE a.patient_id IS NOT NULL)`,
+  );
+}
+
+/** Made-up medical panels (allergies, anticoagulants, diseases, last CBCT and OPG) on some cards, and the
+ *  discreet staff mark on a few. Only on cards with an empty panel, so it can run on an older demo database. */
+async function demoMedical(client: Pick<Db, "query">) {
+  await client.query(
+    `UPDATE patients SET
+        allergies = (ARRAY['penicylina', NULL, 'lateks', NULL, 'lidokaina (wysypka)', NULL])[1 + (id % 6)],
+        anticoagulants = (ARRAY[NULL, 'Xarelto 20 mg', NULL, 'Acard 75 mg', NULL, NULL, 'Pradaxa 150 mg'])[1 + (id % 7)],
+        medications = (ARRAY['Euthyrox 50', 'metformina 1000 mg, ramipril 5 mg', NULL, 'bisoprolol 5 mg'])[1 + (id % 4)],
+        general_diseases = (ARRAY['nadciśnienie', 'cukrzyca t. 2, nadciśnienie', NULL, 'niedoczynność tarczycy', 'po zawale (2021)'])[1 + (id % 5)],
+        medical_other = CASE WHEN id % 4 = 0 THEN 'Omdlenie przy poprzednim znieczuleniu, znieczulać na leżąco.' END,
+        last_opg_on = CASE WHEN id % 3 <> 0 THEN current_date - (30 + id % 900) END,
+        last_cbct_on = CASE WHEN id % 5 = 0 THEN current_date - (60 + id % 1200) END
+      WHERE id % 3 <> 2 AND allergies IS NULL AND anticoagulants IS NULL AND medications IS NULL
+        AND general_diseases IS NULL AND medical_other IS NULL AND last_opg_on IS NULL AND last_cbct_on IS NULL`,
+  );
+  await client.query(
+    `UPDATE patients SET attention = CASE id % 4 WHEN 0 THEN ARRAY['late'] WHEN 1 THEN ARRAY['anxious']
+                                       WHEN 2 THEN ARRAY['difficult', 'demanding'] ELSE ARRAY['hearing'] END,
+            attention_note = CASE WHEN id % 2 = 0 THEN 'Dzwonić dzień przed wizytą.' END
+      WHERE id % 11 = 0 AND attention = '{}'`,
   );
 }
 
@@ -979,6 +1003,7 @@ try {
       await demoSmsReminders(db);
       await demoPatientNotes(db);
       await demoScheduleNotes(db);
+      await demoMedical(db);
       await demoTreatmentPlans(db);
       console.log("demo data already at full scale");
       process.exit(0);
