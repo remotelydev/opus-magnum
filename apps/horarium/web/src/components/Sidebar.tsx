@@ -7,6 +7,7 @@ import {
   ChatBubbleLeftRightIcon,
   ChevronDoubleLeftIcon,
   ChevronDoubleRightIcon,
+  ClipboardDocumentCheckIcon,
   ClipboardDocumentListIcon,
   MoonIcon,
   SunIcon,
@@ -21,7 +22,7 @@ import type { ComponentType, ReactNode, SVGProps } from "react";
 import { isClinical, type User } from "../lib/api.ts";
 import { useTheme } from "./ThemeToggle.tsx";
 
-export type View = "calendar" | "patients" | "intake" | "sms" | "stats" | "services" | "staff" | "schedule" | "opening" | "accounts";
+export type View = "calendar" | "patients" | "plans" | "intake" | "sms" | "stats" | "services" | "staff" | "schedule" | "opening" | "accounts";
 
 type Icon = ComponentType<SVGProps<SVGSVGElement>>;
 
@@ -60,6 +61,7 @@ export function Sidebar({
   const items: Array<{ id: View; label: string; icon: Icon }> = [
     { id: "calendar", label: "Terminarz", icon: CalendarDaysIcon },
     { id: "patients", label: "Pacjenci", icon: UsersIcon },
+    { id: "plans", label: "Plany leczenia", icon: ClipboardDocumentCheckIcon },
     ...(!isClinical(user.role) ? [{ id: "intake" as const, label: "Rejestracje", icon: ClipboardDocumentListIcon }] : []),
     ...(!isClinical(user.role) ? [{ id: "sms" as const, label: "Przypomnienia SMS", icon: ChatBubbleLeftRightIcon }] : []),
     // Admins see the whole clinic, a doctor their own numbers; reception and hygienists do not see it.

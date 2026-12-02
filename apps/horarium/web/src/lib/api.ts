@@ -521,6 +521,91 @@ export class ApiError extends Error {
   }
 }
 
+// ---- "Plan leczenia" ------------------------------------------------------------------------------
+export type PlanStatus = "active" | "completed" | "cancelled";
+/** Where a plan stands: see src/treatment-plans.ts. "stalled" = the patient stopped coming ("przerwał leczenie"). */
+export type PlanState = "completed" | "cancelled" | "on_break" | "scheduled" | "follow_up" | "in_progress" | "stalled";
+export type ContactChannel = "phone" | "sms" | "visit" | "other";
+export type ContactOutcome = "reached" | "no_answer" | "booked" | "declined" | "sent";
+export interface PlanItem {
+  id: number;
+  name: string;
+  serviceId: number | null;
+  /** FDI tooth numbers ("36"), as the odontogram uses. */
+  teeth: string[];
+  notes: string | null;
+  doneAt: string | null;
+  doneByName: string | null;
+  appointmentId: number | null;
+  appointmentStartsAt: string | null;
+}
+export interface PlanStage {
+  id: number;
+  name: string;
+  kind: "treatment" | "break";
+  breakDays: number | null;
+  breakStartedOn: string | null;
+  doneAt: string | null;
+  doneByName: string | null;
+  done: boolean;
+  breakStartsOn: string | null;
+  breakEndsOn: string | null;
+  items: PlanItem[];
+}
+export interface PlanContact {
+  id: number;
+  at: string;
+  userName: string | null;
+  channel: ContactChannel;
+  outcome: ContactOutcome;
+  note: string | null;
+  nextContactOn: string | null;
+}
+interface PlanBase {
+  id: number;
+  patientId: number;
+  patientName: string;
+  patientPhone: string | null;
+  title: string;
+  staffId: number | null;
+  staffName: string | null;
+  status: PlanStatus;
+  notes: string | null;
+  statusNote: string | null;
+  createdAt: string;
+  createdByName: string | null;
+  closedAt: string | null;
+  nextVisitAt: string | null;
+  lastVisitAt: string | null;
+  state: PlanState;
+  done: number;
+  total: number;
+  lastActivityOn: string;
+  dueOn: string | null;
+}
+export interface TreatmentPlan extends PlanBase {
+  stages: PlanStage[];
+  contacts: PlanContact[];
+}
+export interface TreatmentPlanRow extends PlanBase {
+  lastContact: PlanContact | null;
+  contacts: number;
+}
+export interface PlanItemInput {
+  name: string;
+  serviceId?: number | null;
+  teeth?: string[];
+  notes?: string | null;
+}
+export interface PlanStageInput {
+  name: string;
+  kind?: "treatment" | "break";
+  breakDays?: number | null;
+  breakStartedOn?: string | null;
+  items?: PlanItemInput[];
+}
+export type PlanListState = Exclude<PlanState, "completed" | "cancelled"> | "active" | "completed" | "cancelled";
+
 async function request<T>(method: string, path: string, body?: unknown): Promise<T> {
   const raw = body instanceof Blob;
   const res = await fetch(path, {
@@ -683,6 +768,31 @@ export const api = {
     request<{ ok: true }>("PUT", `/api/patients/${patientId}/attention`, { codes, note }),
   saveTreatment: (id: number, text: string | null) =>
     request<{ ok: true }>("PUT", `/api/appointments/${id}/treatment`, { text }),
+  treatmentPlans: (patientId: number) => request<TreatmentPlan[]>("GET", `/api/patients/${patientId}/treatment-plans`),
+  treatmentPlan: (id: number) => request<TreatmentPlan>("GET", `/api/treatment-plans/${id}`),
+  treatmentPlanList: (state: PlanListState, days?: number) =>
+    request<TreatmentPlanRow[]>("GET", `/api/treatment-plans?${qs({ state, days })}`),
+  createTreatmentPlan: (patientId: number, body: { title: string; staffId?: number | null; notes?: string | null; stages?: PlanStageInput[] }) =>
+    request<{ id: number }>("POST", `/api/patients/${patientId}/treatment-plans`, body),
+  updateTreatmentPlan: (id: number, body: { title?: string; staffId?: number | null; notes?: string | null; status?: PlanStatus; statusNote?: string | null }) =>
+    request<{ ok: true }>("PATCH", `/api/treatment-plans/${id}`, body),
+  deleteTreatmentPlan: (id: number) => request<{ ok: true }>("DELETE", `/api/treatment-plans/${id}`),
+  addPlanStage: (planId: number, body: PlanStageInput) => request<{ id: number }>("POST", `/api/treatment-plans/${planId}/stages`, body),
+  updatePlanStage: (id: number, body: { name?: string; breakDays?: number; breakStartedOn?: string | null; done?: boolean; move?: "up" | "down" }) =>
+    request<{ ok: true }>("PATCH", `/api/treatment-plan-stages/${id}`, body),
+  deletePlanStage: (id: number) => request<{ ok: true }>("DELETE", `/api/treatment-plan-stages/${id}`),
+  addPlanItem: (stageId: number, body: PlanItemInput) => request<{ id: number }>("POST", `/api/treatment-plan-stages/${stageId}/items`, body),
+  updatePlanItem: (
+    id: number,
+    body: { name?: string; teeth?: string[]; notes?: string | null; done?: boolean; appointmentId?: number | null; move?: "up" | "down" },
+  ) => request<{ ok: true }>("PATCH", `/api/treatment-plan-items/${id}`, body),
+  deletePlanItem: (id: number) => request<{ ok: true }>("DELETE", `/api/treatment-plan-items/${id}`),
+  addPlanContact: (planId: number, body: { channel: ContactChannel; outcome: ContactOutcome; note?: string | null; nextContactOn?: string | null }) =>
+    request<{ id: number }>("POST", `/api/treatment-plans/${planId}/contacts`, body),
+  planReminder: (planId: number) =>
+    request<{ text: string; phone: string | null; smsConsent: boolean; canSend: boolean }>("GET", `/api/treatment-plans/${planId}/reminder`),
+  sendPlanReminder: (planId: number, text: string, nextContactOn?: string | null) =>
+    request<{ ok: true; phone: string }>("POST", `/api/treatment-plans/${planId}/reminder`, { text, nextContactOn }),
 };
 
 export { STATUS_LABEL } from "@opus-magnum/dentaplus-ui/components/status";
