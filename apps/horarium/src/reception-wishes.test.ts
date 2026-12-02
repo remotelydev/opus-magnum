@@ -103,4 +103,25 @@ describe("reception wishes", { skip: TEST_DATABASE_URL ? false : "TEST_DATABASE_
     // The last Monday of January 2027 is the 25th.
     assert.deepEqual(coverage.find((c: { staffId: number }) => c.staffId === staffId), { staffId, lastDay: "2027-01-25", hasPattern: true });
   });
+
+  test("a visit moved to a time when the doctor works in Poddębice goes to Poddębice", async () => {
+    const dr = (await call("POST", "/api/staff", "admin", { name: "Dr Sowa", sites: ["turek", "poddebice"] })).body.id;
+    // Tuesday in Turek, Wednesday in Poddębice.
+    await call("POST", "/api/schedules", "admin", { staffId: dr, siteId: "turek", startsAt: "2027-02-02T07:00:00Z", endsAt: "2027-02-02T15:00:00Z" });
+    await call("POST", "/api/schedules", "admin", { staffId: dr, siteId: "poddebice", startsAt: "2027-02-03T07:00:00Z", endsAt: "2027-02-03T15:00:00Z" });
+    const visit = await call("POST", "/api/appointments", "recepcja", { siteId: "turek", staffId: dr, patientId: anna, title: "Kontrola", startsAt: "2027-02-02T08:00:00Z", endsAt: "2027-02-02T08:30:00Z" });
+    assert.equal(visit.status, 201);
+
+    const moved = await call("PATCH", `/api/appointments/${visit.body.id}`, "recepcja", { startsAt: "2027-02-03T09:00:00Z" });
+    assert.equal(moved.status, 200);
+    assert.equal(moved.body.siteId, "poddebice");
+    assert.deepEqual(moved.body.warnings, []);
+    assert.equal((await db.query("SELECT site_id FROM appointments WHERE id = $1", [visit.body.id])).rows[0].site_id, "poddebice");
+
+    // Back to Tuesday: Turek again. Outside any hours (Thursday) it stays where it was.
+    assert.equal((await call("PATCH", `/api/appointments/${visit.body.id}`, "recepcja", { startsAt: "2027-02-02T10:00:00Z" })).body.siteId, "turek");
+    assert.equal((await call("PATCH", `/api/appointments/${visit.body.id}`, "recepcja", { startsAt: "2027-02-04T10:00:00Z" })).body.siteId, "turek");
+    // A clinic chosen on purpose wins.
+    assert.equal((await call("PATCH", `/api/appointments/${visit.body.id}`, "recepcja", { startsAt: "2027-02-03T11:00:00Z", siteId: "turek" })).body.siteId, "turek");
+  });
 });

@@ -26,6 +26,7 @@ import { useVisitPeek, VisitPeekCard } from "./VisitPeek.tsx";
 import { BookingDialog } from "./BookingDialog.tsx";
 import { MoveDialog, OVERLAP_MOVE } from "./MoveDialog.tsx";
 import { appointmentLabel, isNote, NOTE_CLASSES } from "../lib/visits.ts";
+import { siteAt } from "../lib/week.ts";
 
 const PX_PER_MIN = calendar.pxPerMinute;
 /** Every column gets an equal share; the rows are at least 9rem (8rem on desktops) per doctor wide,
@@ -166,7 +167,8 @@ export function DayView({
     const raw = DAY_START_MIN + (e.clientY - rect.top) / PX_PER_MIN - dragOffsetMin.current;
     const startMin = Math.max(DAY_START_MIN, Math.round(raw / SLOT_MIN) * SLOT_MIN);
     const current = toClinicTime(appt.startsAt).minutes;
-    const siteId = column.siteId ?? appt.siteId;
+    // Dropped where the doctor works in the other clinic: the visit goes there (the server decides the same).
+    const siteId = column.siteId ?? siteAt(date, startMin, schedules.filter((b) => b.staffId === column.staff.id), appt.siteId);
     if (startMin === current && column.staff.id === appt.staffId && siteId === appt.siteId) return;
     setMoveError(null);
     setMoveConflict(false);
@@ -187,6 +189,7 @@ export function DayView({
         ...(allowOverlap ? { allowOverlap: true } : {}),
       });
       const parts = ["Przeniesiono wizytę."];
+      if (res.siteId !== move.appt.siteId) parts.push(`Placówka: ${siteName(sites, res.siteId)}.`);
       if (res.sms) parts.push(res.sms);
       if (res.warnings.length) parts.push(`Uwaga: ${res.warnings.join(" ")}`);
       setNotice(parts.join(" "));

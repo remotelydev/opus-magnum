@@ -157,6 +157,7 @@ function VisitPanel({
     try {
       const res = await api.updateAppointment(a.id, body);
       const parts = [done];
+      if (res.siteId !== a.siteId) parts.push(`Placówka: ${siteName(sites, res.siteId)}.`);
       if (res.sms) parts.push(res.sms);
       if (res.warnings.length) parts.push(`Uwaga: ${res.warnings.join(" ")}`);
       onChanged(parts.join(" "));

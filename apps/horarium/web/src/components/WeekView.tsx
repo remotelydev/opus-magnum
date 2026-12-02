@@ -184,7 +184,7 @@ export function WeekView({
         ...(notifyPatient ? { notifyPatient: true } : {}),
         ...(allowOverlap ? { allowOverlap: true } : {}),
       });
-      const parts = [`Nowy termin: ${dayLabel(move.date)}, ${formatMinutes(move.startMin)}, ${siteName(sites, move.siteId)}.`];
+      const parts = [`Nowy termin: ${dayLabel(move.date)}, ${formatMinutes(move.startMin)}, ${siteName(sites, res.siteId)}.`];
       if (res.sms) parts.push(res.sms);
       if (res.warnings.length) parts.push(`Uwaga: ${res.warnings.join(" ")}`);
       // The moved visit stays open beside the week, with the change in its history.

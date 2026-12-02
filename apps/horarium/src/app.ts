@@ -1378,6 +1378,17 @@ export function buildApp(db: Db, opts: AppOptions = {}): FastifyInstance {
       }
       if (new Date(next.endsAt) <= new Date(next.startsAt)) return reply.code(400).send({ error: "Koniec przed początkiem." });
       const moved = b.startsAt || b.endsAt || b.staffId || b.siteId;
+      // Moved to a time when the doctor works in the other clinic (Turek -> Poddębice): the visit goes with
+      // them, unless the clinic was chosen on purpose. Outside the hours it stays where it was.
+      if ((b.startsAt || b.staffId) && b.siteId === undefined) {
+        const worksAt = await db.query<{ site_id: string }>(
+          `SELECT site_id FROM schedules
+            WHERE staff_id = $1 AND kind = 'work' AND starts_at <= $2 AND ends_at > $2
+            ORDER BY starts_at DESC LIMIT 1`,
+          [next.staffId, next.startsAt],
+        );
+        if (worksAt.rows[0]) next.siteId = worksAt.rows[0].site_id;
+      }
       const warnings = moved ? await scheduleWarnings(next.staffId, next.siteId, next.startsAt, next.endsAt) : [];
       // A new place (or a cancelled visit brought back) is checked again; moved on purpose onto another visit
       // ("Przenieś jako podwójną") it becomes a double booking. Left where it is, it keeps what it was.
@@ -1422,7 +1433,7 @@ export function buildApp(db: Db, opts: AppOptions = {}): FastifyInstance {
         ...(allowOverlap && !current.overlap_allowed ? { allowOverlap: true } : {}),
       });
       const sms = notifyPatient && !note ? await notifyMoved(req.user!.id, req.params.id, next.patientId, next) : undefined;
-      return { ok: true, endsAt: next.endsAt, warnings, ...(sms ? { sms } : {}) };
+      return { ok: true, endsAt: next.endsAt, siteId: next.siteId, warnings, ...(sms ? { sms } : {}) };
     },
   );
 

@@ -785,7 +785,7 @@ export const api = {
       /** Move it onto another visit of the same person, as a double visit. */
       allowOverlap: boolean;
     }>,
-  ) => request<{ ok: true; endsAt: string; warnings: string[]; sms?: string }>("PATCH", `/api/appointments/${id}`, body),
+  ) => request<{ ok: true; endsAt: string; siteId: string; warnings: string[]; sms?: string }>("PATCH", `/api/appointments/${id}`, body),
   checkout: (id: number) =>
     request<{ items: CheckoutItem[]; payments: { method: string; amount: number }[] }>("GET", `/api/appointments/${id}/checkout`),
   saveCheckout: (id: number, items: { serviceId: number; price: number }[], payments: CheckoutPayment[]) =>
