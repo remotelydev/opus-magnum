@@ -239,6 +239,21 @@ export interface PatientCardDetails {
   dentalEntries: DentalEntry[];
   /** Photos and files attached to the card, newest first; the content is at attachmentUrl(). */
   attachments: Attachment[];
+  /** The doctor's panel: what matters before treatment, always in view on the card. */
+  medical: MedicalInfo;
+  /** The discreet staff-only mark: reasons (codes, see lib/attention.ts) and an optional note. */
+  attention: string[];
+  attentionNote: string | null;
+}
+export interface MedicalInfo {
+  generalDiseases: string | null;
+  medications: string | null;
+  anticoagulants: string | null;
+  allergies: string | null;
+  other: string | null;
+  /** "YYYY-MM-DD" of the last CBCT and the last OPG (pantomogram). */
+  lastCbctOn: string | null;
+  lastOpgOn: string | null;
 }
 /** An entry of the dental chart: imported from Versum (imported) or marked in Horarium. */
 export interface DentalEntry extends ChartMark {
@@ -343,6 +358,9 @@ export interface Appointment {
   patientNote?: string | null;
   /** The patient has "brak przypomnienia": no SMS reminders. */
   patientNoReminders?: boolean;
+  /** The patient's discreet mark (codes) and its note, for the small symbol by the name. */
+  patientAttention?: string[];
+  patientAttentionNote?: string | null;
   /** "Pacjent pierwszorazowy": none of the patient's visits before this one took place (Versum history included). */
   firstVisit?: boolean;
   /** "Podwójna wizyta": booked on purpose beside another visit of the same person. */
@@ -673,6 +691,10 @@ export const api = {
   saveSmsTexts: (texts: Partial<Record<SmsTextKey, string | null>>) => request<{ ok: true }>("PUT", "/api/sms-texts", { texts }),
   smsReminderDone: (id: number) => request<{ ok: true }>("POST", `/api/sms-reminders/${id}/done`),
   smsInboxDone: (id: number) => request<{ ok: true }>("POST", `/api/sms-inbox/${id}/done`),
+  saveMedical: (patientId: number, body: Partial<MedicalInfo>) =>
+    request<{ ok: true }>("PUT", `/api/patients/${patientId}/medical`, body),
+  saveAttention: (patientId: number, codes: string[], note: string | null) =>
+    request<{ ok: true }>("PUT", `/api/patients/${patientId}/attention`, { codes, note }),
   saveTreatment: (id: number, text: string | null) =>
     request<{ ok: true }>("PUT", `/api/appointments/${id}/treatment`, { text }),
 };

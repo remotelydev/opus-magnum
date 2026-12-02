@@ -6,8 +6,10 @@ import { api, type Appointment, type Patient, type PatientCardDetails, type Pati
 import { ALL_SITES } from "../lib/sites.ts";
 import { formatMinutes, toClinicTime, todayInClinic } from "../lib/time.ts";
 import { BookingDialog } from "./BookingDialog.tsx";
+import { AttentionEditor, AttentionSymbol } from "./AttentionMark.tsx";
 import { Attachments } from "./CardExtras.tsx";
 import { DentalChart } from "./DentalChart.tsx";
+import { MedicalPanel } from "./MedicalPanel.tsx";
 import { PatientHistory } from "./PatientHistory.tsx";
 import { PatientNote } from "./PatientNote.tsx";
 import { PatientPrint } from "./PatientPrint.tsx";
@@ -108,7 +110,7 @@ export function PatientsPage({
   if (selected !== null) {
     return (
       <div className="min-h-0 flex-1 overflow-auto p-3 sm:p-4">
-        <div className="mx-auto mb-4 max-w-4xl">
+        <div className="mx-auto mb-4 max-w-6xl">
           <Button size="sm" variant="outline" onClick={backToList}>
             ← Lista pacjentów
           </Button>
@@ -308,11 +310,12 @@ function PatientCardView({
   );
 
   return (
-    <div className="mx-auto max-w-4xl space-y-6">
+    <div className="mx-auto max-w-6xl space-y-6">
       <section className="flex flex-wrap items-start justify-between gap-3">
         <div className="space-y-1 text-sm">
           <h1 className="text-lg font-semibold">
             {card.firstName} {card.lastName}
+            <AttentionSymbol codes={card.attention} note={card.attentionNote} className="ml-1" />
           </h1>
           <p>
             Tel.: {card.phone ? <a href={`tel:${card.phone}`}>{card.phone}</a> : "brak"}
@@ -320,10 +323,17 @@ function PatientCardView({
           </p>
           {card.email && <p>E-mail: {card.email}</p>}
           {card.birthDate && <p>Data urodzenia: {formatDate(card.birthDate)}</p>}
-          {card.medicalFlags.length > 0 && <p className="text-destructive">Uwaga: {card.medicalFlags.join(", ")}</p>}
           {card.notes && <p className="whitespace-pre-line text-muted-foreground">{card.notes}</p>}
           <div className="pt-1">
             <PatientNote note={card.description} noReminders={card.noReminders} />
+          </div>
+          <div className="pt-1">
+            <AttentionEditor
+              patientId={card.id}
+              codes={card.attention}
+              note={card.attentionNote}
+              onSaved={(attention, attentionNote) => setCard({ ...card, attention, attentionNote })}
+            />
           </div>
         </div>
         <div className="flex gap-2">
@@ -369,60 +379,74 @@ function PatientCardView({
         />
       )}
 
-      <PatientDetails card={card} canSetOrigin={canSetOrigin} onOriginSaved={(origin) => setCard({ ...card, origin })} />
-
-      <section>
-        <DentalChart
-          patientId={card.id}
-          entries={card.dentalEntries}
-          canEdit={canChart}
-          userId={userId}
-          isAdmin={isAdmin}
-          onChanged={() => {
-            setHistoryKey((k) => k + 1);
-            load();
-          }}
-        />
-      </section>
-
-      {(card.attachments.length > 0 || userId !== undefined) && (
-        <section className="space-y-3">
-          <Attachments
+      <div className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_20rem]">
+        {/* Always in view: first on a phone, a sticky column beside the card on a wide screen. */}
+        <aside className="order-first lg:order-last lg:sticky lg:top-0 lg:self-start">
+          <MedicalPanel
             patientId={card.id}
-            items={card.attachments}
-            userId={userId}
-            isAdmin={isAdmin}
-            onChanged={() => {
-              setHistoryKey((k) => k + 1);
-              load();
-            }}
+            medical={card.medical}
+            flags={card.medicalFlags}
+            canEdit
+            onSaved={(medical) => setCard({ ...card, medical })}
           />
-        </section>
-      )}
+        </aside>
+        <div className="min-w-0 space-y-6">
+          <PatientDetails card={card} canSetOrigin={canSetOrigin} onOriginSaved={(origin) => setCard({ ...card, origin })} />
 
-      <section className="space-y-2">
-        <h2 className="text-sm font-medium">Nadchodzące wizyty</h2>
-        {upcoming.length ? visitList(upcoming) : <p className="text-sm text-muted-foreground">Brak.</p>}
-      </section>
+          <section>
+            <DentalChart
+              patientId={card.id}
+              entries={card.dentalEntries}
+              canEdit={canChart}
+              userId={userId}
+              isAdmin={isAdmin}
+              onChanged={() => {
+                setHistoryKey((k) => k + 1);
+                load();
+              }}
+            />
+          </section>
 
-      <section className="space-y-2">
-        <h2 className="text-sm font-medium">Wcześniejsze wizyty ({past.length})</h2>
-        {past.length ? visitList(past) : <p className="text-sm text-muted-foreground">Brak.</p>}
-      </section>
+          {(card.attachments.length > 0 || userId !== undefined) && (
+            <section className="space-y-3">
+              <Attachments
+                patientId={card.id}
+                items={card.attachments}
+                userId={userId}
+                isAdmin={isAdmin}
+                onChanged={() => {
+                  setHistoryKey((k) => k + 1);
+                  load();
+                }}
+              />
+            </section>
+          )}
 
-      {canEdit && (
-        <details className="border-t border-border pt-3" onToggle={(e) => setSmsOpen(e.currentTarget.open)}>
-          <summary className="cursor-pointer text-sm font-medium">Łączność (SMS-y)</summary>
-          <div className="mt-2">{smsOpen && <SmsLog patientId={card.id} canSend />}</div>
-        </details>
-      )}
+          <section className="space-y-2">
+            <h2 className="text-sm font-medium">Nadchodzące wizyty</h2>
+            {upcoming.length ? visitList(upcoming) : <p className="text-sm text-muted-foreground">Brak.</p>}
+          </section>
 
-      {canSeeHistory && (
-        <details className="border-t border-border pt-3" onToggle={(e) => setHistoryOpen(e.currentTarget.open)}>
-          <summary className="cursor-pointer text-sm font-medium">Historia zmian</summary>
-          <div className="mt-2">{historyOpen && <PatientHistory key={historyKey} patientId={card.id} />}</div>
-        </details>
-      )}
+          <section className="space-y-2">
+            <h2 className="text-sm font-medium">Wcześniejsze wizyty ({past.length})</h2>
+            {past.length ? visitList(past) : <p className="text-sm text-muted-foreground">Brak.</p>}
+          </section>
+
+          {canEdit && (
+            <details className="border-t border-border pt-3" onToggle={(e) => setSmsOpen(e.currentTarget.open)}>
+              <summary className="cursor-pointer text-sm font-medium">Łączność (SMS-y)</summary>
+              <div className="mt-2">{smsOpen && <SmsLog patientId={card.id} canSend />}</div>
+            </details>
+          )}
+
+          {canSeeHistory && (
+            <details className="border-t border-border pt-3" onToggle={(e) => setHistoryOpen(e.currentTarget.open)}>
+              <summary className="cursor-pointer text-sm font-medium">Historia zmian</summary>
+              <div className="mt-2">{historyOpen && <PatientHistory key={historyKey} patientId={card.id} />}</div>
+            </details>
+          )}
+        </div>
+      </div>
     </div>
   );
 }
