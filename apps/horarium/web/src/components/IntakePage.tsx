@@ -1,5 +1,6 @@
 import { Button } from "@opus-magnum/dentaplus-ui/components/button";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { useRemembered, useRestoredScroll } from "../lib/view-memory.ts";
 import { FORM, isVisible } from "../../../src/intake-form.ts";
 import { api, type IntakeDetail, type IntakeSummary, type KioskDevice, type Site } from "../lib/api.ts";
 import { formatAnswer } from "../kiosk/kiosk.ts";
@@ -18,9 +19,12 @@ const formatBirth = (iso: string | null) => (iso ? dateFmt.format(new Date(`${is
 
 /** Registrations patients sent from the iPads, and the paired iPads themselves. */
 export function IntakePage({ sites, onOpenPatient }: { sites: Site[]; onOpenPatient: (id: number) => void }) {
-  const [status, setStatus] = useState<"new" | "accepted">("new");
+  // The tab and the registration open are there again after "Powróć" from the patient's card.
+  const [status, setStatus] = useRemembered<"new" | "accepted">("intake.status", "new");
   const [items, setItems] = useState<IntakeSummary[] | null>(null);
-  const [selected, setSelected] = useState<number | null>(null);
+  const [selected, setSelected] = useRemembered<number | null>("intake.selected", null);
+  const scroller = useRef<HTMLDivElement>(null);
+  useRestoredScroll(scroller, "intake", selected !== null || items !== null);
   const [error, setError] = useState<string | null>(null);
   const [reloadKey, setReloadKey] = useState(0);
 
@@ -46,7 +50,7 @@ export function IntakePage({ sites, onOpenPatient }: { sites: Site[]; onOpenPati
 
   if (selected !== null) {
     return (
-      <div className="min-h-0 flex-1 overflow-auto p-3 sm:p-4">
+      <div ref={scroller} data-scroll-key="intake" className="min-h-0 flex-1 overflow-auto p-3 sm:p-4">
         <div className="mx-auto max-w-3xl">
           <Button
             size="sm"
@@ -65,7 +69,7 @@ export function IntakePage({ sites, onOpenPatient }: { sites: Site[]; onOpenPati
   }
 
   return (
-    <div className="min-h-0 flex-1 overflow-auto p-3 sm:p-4">
+    <div ref={scroller} data-scroll-key="intake" className="min-h-0 flex-1 overflow-auto p-3 sm:p-4">
       <div className="mx-auto max-w-5xl space-y-4">
         <div className="flex flex-wrap items-center gap-3">
           <h1 className="mr-auto text-base font-semibold">Rejestracje z tabletu</h1>

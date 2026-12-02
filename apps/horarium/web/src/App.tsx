@@ -28,6 +28,7 @@ import { useDayData } from "./lib/useDayData.ts";
 import { useWeekData } from "./lib/useWeekData.ts";
 import { formatWeek, mondayOf, readMode, saveMode, type CalendarMode } from "./lib/week.ts";
 import { useMediaQuery } from "./lib/useMediaQuery.ts";
+import { backLabel, captureScrolls, forgetReturn } from "./lib/view-memory.ts";
 
 const SITE_KEY = "horarium.site";
 /** Whether the day-and-staff panel is shown beside the calendar on wide screens. */
@@ -89,6 +90,8 @@ function Workspace({ user, onLogout }: { user: User; onLogout: () => void }) {
   const [openPatient, setOpenPatient] = useState<number | null>(null);
   // "Plan" on the "Plany leczenia" list opens the card on its "Plan leczenia" tab.
   const [openPlanTab, setOpenPlanTab] = useState(false);
+  // "Powróć" on the card: the view it was opened from (and the visit open there), or null for the patient list.
+  const [cardReturn, setCardReturn] = useState<{ view: View; visit: number | null } | null>(null);
   const [menuOpen, setMenuOpen] = useState(false);
   // Which people get a column: whoever works that day, or the user's own ticks (remembered per site).
   const [choice, setChoice] = useState<ColumnChoice>(() => readChoice(readSite() ?? "turek"));
@@ -166,6 +169,8 @@ function Workspace({ user, onLogout }: { user: User; onLogout: () => void }) {
   };
 
   const openVisit = (siteId: string, day: string, appointmentId: number) => {
+    forgetReturn();
+    setCardReturn(null);
     // Stay on "Wszystkie" when it is on: the visit is there too.
     if (!all) chooseSite(siteId);
     // The visit opens in the day view, where every column of its day is visible.
@@ -176,13 +181,30 @@ function Workspace({ user, onLogout }: { user: User; onLogout: () => void }) {
     setView("calendar");
   };
 
-  const openPatientCard = (patientId: number, planTab = false) => {
+  const openPatientCard = (patientId: number, opts: { planTab?: boolean; visit?: number | null } = {}) => {
+    // Where the user was: "Powróć" brings that view back with its scroll position.
+    if (view !== "patients") {
+      captureScrolls();
+      setCardReturn({ view, visit: opts.visit ?? null });
+    }
     setOpenPatient(patientId);
-    setOpenPlanTab(planTab);
+    setOpenPlanTab(opts.planTab ?? false);
     setView("patients");
   };
 
+  const backFromCard = () => {
+    if (!cardReturn) return;
+    setOpenPatient(null);
+    setOpenPlanTab(false);
+    // The calendar comes back on the same day, site and columns (kept here), with the visit's panel open again.
+    if (cardReturn.view === "calendar") setFocusVisit(cardReturn.visit);
+    setView(cardReturn.view);
+    setCardReturn(null);
+  };
+
   const openView = (next: View) => {
+    forgetReturn();
+    setCardReturn(null);
     if (next === "schedule") setScheduleStaff(null);
     if (next === "patients") {
       setOpenPatient(null);
@@ -447,17 +469,11 @@ function Workspace({ user, onLogout }: { user: User; onLogout: () => void }) {
         ) : view === "trash" ? (
           <TrashPage site={site} sites={sites} staff={staff} onOpenVisit={openVisit} />
         ) : view === "sms" ? (
-          <SmsRemindersPage canChangeSettings={user.role === "admin"} sites={sites} onOpenVisit={openVisit} onOpenPatient={openPatientCard} />
+          <SmsRemindersPage canChangeSettings={user.role === "admin"} sites={sites} onOpenVisit={openVisit} onOpenPatient={(id) => openPatientCard(id)} />
         ) : view === "intake" ? (
-          <IntakePage
-            sites={sites}
-            onOpenPatient={(id) => {
-              setOpenPatient(id);
-              setView("patients");
-            }}
-          />
+          <IntakePage sites={sites} onOpenPatient={(id) => openPatientCard(id)} />
         ) : view === "plans" ? (
-          <TreatmentPlansPage onOpenPatient={(id) => openPatientCard(id, true)} />
+          <TreatmentPlansPage onOpenPatient={(id) => openPatientCard(id, { planTab: true })} />
         ) : view === "patients" ? (
           <PatientsPage
             key={`${openPatient ?? "list"}-${openPlanTab}`}
@@ -478,6 +494,8 @@ function Workspace({ user, onLogout }: { user: User; onLogout: () => void }) {
             isAdmin={user.role === "admin"}
             canChart={user.role !== "reception"}
             onOpenDay={openVisit}
+            backLabel={cardReturn ? backLabel(cardReturn.view) : undefined}
+            onBack={cardReturn ? backFromCard : undefined}
           />
         ) : (
           week ? (
@@ -501,11 +519,12 @@ function Workspace({ user, onLogout }: { user: User; onLogout: () => void }) {
                 closesVisitsOf={closesVisitsOf(user)}
                 showCancelled={showCancelled}
                 moving={moving}
+                initialSelected={focusVisit}
                 onCancelMove={() => setMoving(null)}
                 onMoved={() => setMoving(null)}
                 onReschedule={startReschedule}
                 onOpenDay={openDay}
-                onOpenPatient={openPatientCard}
+                onOpenPatient={(id, visit) => openPatientCard(id, { visit })}
                 onOpenVisit={openVisit}
               />
             ) : (
@@ -523,7 +542,7 @@ function Workspace({ user, onLogout }: { user: User; onLogout: () => void }) {
               site={site}
               sites={sites}
               initialSelected={focusVisit}
-              onOpenPatient={openPatientCard}
+              onOpenPatient={(id, visit) => openPatientCard(id, { visit })}
               onOpenVisit={openVisit}
               date={date}
               staff={siteStaff}

@@ -2,6 +2,7 @@ import { Button } from "@opus-magnum/dentaplus-ui/components/button";
 import { statusClasses } from "@opus-magnum/dentaplus-ui/components/status";
 import { calendar } from "@opus-magnum/dentaplus-ui/tokens";
 import { useEffect, useMemo, useRef, useState, type CSSProperties, type DragEvent } from "react";
+import { useRestoredScroll } from "../lib/view-memory.ts";
 import { api, isOverlap, SMS_REMINDER_LABEL, SMS_REMINDER_MARK, type Appointment, type ScheduleBlock, type Service, type Site, type Staff } from "../lib/api.ts";
 import { staffColor } from "../lib/columns.ts";
 import { ALL_SITES, siteColor, siteName, type CalendarColumn } from "../lib/sites.ts";
@@ -65,7 +66,8 @@ interface Props {
   showCancelled?: boolean;
   /** Visit to open on arrival, e.g. after "Pokaż w terminarzu" in the patient card. */
   initialSelected?: number | null;
-  onOpenPatient?: (patientId: number) => void;
+  /** "Karta pacjenta" in a visit's panel; the visit goes along so "Powróć" opens it again. */
+  onOpenPatient?: (patientId: number, visitId?: number | null) => void;
   onOpenVisit?: (siteId: string, date: string, appointmentId: number) => void;
   /** "Zmień termin" in the visit panel: pick the new term in the doctor's week. */
   onReschedule?: (appointment: Appointment) => void;
@@ -124,11 +126,13 @@ export function DayView({
   const dragOffsetMin = useRef(0);
   const { peek, bind: peekAt, hide: hidePeek } = useVisitPeek();
   const scroller = useRef<HTMLDivElement>(null);
+  // Back from the patient card ("Powróć"): the calendar scrolled where it was.
+  const restored = useRestoredScroll(scroller, "calendar-day", columns.length > 0);
 
   // A visit opened from the patient card: bring it into view once its column is drawn.
   const scrolledTo = useRef(false);
   useEffect(() => {
-    if (!initialSelected || scrolledTo.current) return;
+    if (!initialSelected || scrolledTo.current || restored) return;
     const el = scroller.current?.querySelector(`[data-appt="${initialSelected}"]`);
     if (!el) return;
     scrolledTo.current = true;
@@ -249,6 +253,7 @@ export function DayView({
             column snaps into place after a swipe, about two doctors per screen. */}
         <div
           ref={scroller}
+          data-scroll-key="calendar-day"
           className={`min-h-0 flex-1 overflow-auto overscroll-contain max-sm:snap-x max-sm:snap-mandatory max-sm:scroll-pl-12 ${columns.length ? "" : "hidden"}`}
           style={{ "--cols": columns.length } as CSSProperties}
         >
@@ -523,7 +528,7 @@ export function DayView({
           staff={staff}
           sites={sites}
           services={services}
-          onOpenPatient={onOpenPatient}
+          onOpenPatient={onOpenPatient && ((id) => onOpenPatient(id, selected))}
           onOpenVisit={onOpenVisit}
           onReschedule={onReschedule}
           onBookAlongside={

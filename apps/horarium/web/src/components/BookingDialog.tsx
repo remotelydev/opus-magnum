@@ -76,7 +76,11 @@ export function BookingDialog({
   // Only people working at the chosen clinic, plus whoever is already picked, so the choice never vanishes.
   const staffOptions = site ? staff.filter((s) => s.sites.includes(site) || s.id === staffId) : staff;
   const [start, setStart] = useState(formatMinutes(initial.startMin));
-  const [serviceId, setServiceId] = useState<string>(services[0] ? String(services[0].id) : CUSTOM);
+  // Starts on the first item of the price list, as before the treatment stages were added.
+  const [serviceId, setServiceId] = useState<string>(() => {
+    const first = services.find((s) => s.priced !== false) ?? services[0];
+    return first ? String(first.id) : CUSTOM;
+  });
   const [customTitle, setCustomTitle] = useState("");
   const [customMinutes, setCustomMinutes] = useState(30);
   const [notes, setNotes] = useState("");
@@ -98,8 +102,12 @@ export function BookingDialog({
   const createdPatientId = useRef<number | null>(null);
 
   const byCategory = useMemo(() => {
+    // The price list first, then the treatment stages that are not on it (fittings, removing stitches…).
     const groups = new Map<string, Service[]>();
-    for (const s of services) groups.set(s.category, [...(groups.get(s.category) ?? []), s]);
+    for (const s of [...services.filter((s) => s.priced !== false), ...services.filter((s) => s.priced === false)]) {
+      const key = s.priced === false ? `${s.category} (poza cennikiem)` : s.category;
+      groups.set(key, [...(groups.get(key) ?? []), s]);
+    }
     return [...groups.entries()];
   }, [services]);
 
@@ -329,7 +337,7 @@ export function BookingDialog({
         {!note && (
           <>
             <div className="space-y-1">
-              <Label htmlFor="b-service">Usługa</Label>
+              <Label htmlFor="b-service">Usługa lub etap leczenia</Label>
               <Select
                 id="b-service"
                 className="h-8 w-full border border-border bg-background px-2 text-sm"

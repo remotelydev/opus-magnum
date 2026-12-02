@@ -11,6 +11,7 @@
 import { createUser, hashPassword, HIDDEN_REPORTS, type Role } from "../src/auth.js";
 import { createPool, migrate, type Db } from "../src/db.js";
 import { STAFF_PALETTE } from "../src/settings.js";
+import { STAGE_CATEGORY, TREATMENT_STAGES } from "../src/services.js";
 import { renderSmsText, SMS_TEXT_DEFAULTS, type SmsTextKey } from "../src/sms-texts.js";
 import { importVersumExtras } from "../src/versum-extras.js";
 import { importVersumPatients } from "../src/versum-patients.js";
@@ -422,6 +423,15 @@ async function seedAll(client: Queryable) {
           [category, name, minutes, min, max, note, i + 1],
         )
       ).rows[0].id,
+    );
+  }
+  // Treatment stages, as on the clinic server: booked in the calendar, not on the price list. Migration 028
+  // has already added them to a new database; after a reset (services emptied) they are added again here.
+  for (const [i, [name, minutes]] of TREATMENT_STAGES.entries()) {
+    await client.query(
+      `INSERT INTO services (category, name, duration_minutes, show_online, priced, sort_order)
+       SELECT $1, $2, $3, false, false, $4 WHERE NOT EXISTS (SELECT 1 FROM services WHERE lower(name) = lower($2))`,
+      [STAGE_CATEGORY, name, minutes, i + 1],
     );
   }
 
