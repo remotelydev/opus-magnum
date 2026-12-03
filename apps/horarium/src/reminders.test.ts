@@ -279,6 +279,14 @@ describe("SMS reminders", { skip: TEST_DATABASE_URL ? false : "TEST_DATABASE_URL
     assert.equal(await handleIncomingSms(db, send, { from: "+48600100200", text: "Halo?" }, hours(1.1)), "unclear");
     assert.equal(await statusOf(id), "booked");
     assert.equal(outbox.filter((m) => /nie rozpoznaliśmy/.test(m.text)).length, 1);
+    // The overview reads the real clock (visits from a day ago on), while this test runs on a fixed NOW:
+    // move the visit and its reminder to tomorrow, real time, so the test does not expire with the calendar.
+    await db.query(
+      `WITH t AS (SELECT now() + interval '1 day' AS at)
+       UPDATE appointments SET starts_at = t.at, ends_at = t.at + interval '30 minutes' FROM t WHERE id = $1`,
+      [id],
+    );
+    await db.query("UPDATE sms_reminders r SET starts_at = a.starts_at FROM appointments a WHERE a.id = r.appointment_id AND a.id = $1", [id]);
     const list = await call("GET", "/api/sms-reminders", "recepcja");
     assert.equal(list.body.attention[0].status, "unclear");
     assert.equal(list.body.inbox.length, 2);
