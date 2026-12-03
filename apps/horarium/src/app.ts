@@ -1055,7 +1055,7 @@ export function buildApp(db: Db, opts: AppOptions = {}): FastifyInstance {
   app.post<{ Body: { staffId: number; siteId: string; startsAt: string; endsAt: string; kind?: "work" | "absence" } }>(
     "/api/schedules",
     { config: { access: "staff", audited: true },
-      preHandler: guard(WRITE_ROLES),
+      preHandler: guard(ADMIN),
       schema: {
         body: {
           type: "object",
@@ -1100,7 +1100,7 @@ export function buildApp(db: Db, opts: AppOptions = {}): FastifyInstance {
 
   app.delete<{ Params: { id: number } }>(
     "/api/schedules/:id",
-    { config: { access: "staff", audited: true }, preHandler: guard(WRITE_ROLES), schema: { params: { type: "object", properties: { id: { type: "integer" } } } } },
+    { config: { access: "staff", audited: true }, preHandler: guard(ADMIN), schema: { params: { type: "object", properties: { id: { type: "integer" } } } } },
     async (req, reply) => {
       const { rowCount } = await db.query("DELETE FROM schedules WHERE id = $1", [req.params.id]);
       if (!rowCount) return reply.code(404).send({ error: "Nie ma takiego wpisu." });

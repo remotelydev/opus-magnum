@@ -358,6 +358,7 @@ export function registerSettings(app: FastifyInstance, db: Db, guards: Guards, p
   );
 
   // --- work pattern and schedule -----------------------------------------------------------
+  // Everyone reads the schedule; only an admin changes it (the clinic's decision of 3.12.2026).
   async function pattern(staffId: number): Promise<PatternDay[]> {
     const { rows } = await db.query("SELECT * FROM work_patterns WHERE staff_id = $1 ORDER BY weekday, starts", [staffId]);
     return rows.map((r) => ({ weekday: r.weekday, siteId: r.site_id, starts: shortTime(r.starts)!, ends: shortTime(r.ends)! }));
@@ -372,7 +373,7 @@ export function registerSettings(app: FastifyInstance, db: Db, guards: Guards, p
   app.put<{ Params: { id: number }; Body: { days: PatternDay[] } }>(
     "/api/staff/:id/pattern",
     { config: { access: "staff", audited: true },
-      preHandler: guards.write,
+      preHandler: guards.admin,
       schema: {
         params: idParams,
         body: {
@@ -421,7 +422,7 @@ export function registerSettings(app: FastifyInstance, db: Db, guards: Guards, p
   app.post<{ Params: { id: number }; Body: { from: string; to: string } }>(
     "/api/staff/:id/schedule/generate",
     { config: { access: "staff", audited: true },
-      preHandler: guards.write,
+      preHandler: guards.admin,
       schema: {
         params: idParams,
         body: { type: "object", required: ["from", "to"], properties: { from: isoDate, to: isoDate } },
