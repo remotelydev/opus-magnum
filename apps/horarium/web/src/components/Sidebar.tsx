@@ -72,9 +72,9 @@ export function Sidebar({
   ];
   const admin = user.role === "admin";
   const settings: Array<{ id: View; label: string; icon: Icon }> = [
-    ...(!isClinical(user.role) ? [{ id: "schedule" as const, label: "Grafik pracy", icon: ClockIcon }] : []),
     ...(admin
       ? [
+          { id: "schedule" as const, label: "Grafik pracy", icon: ClockIcon },
           { id: "staff" as const, label: "Pracownicy", icon: IdentificationIcon },
           { id: "opening" as const, label: "Godziny otwarcia", icon: BuildingStorefrontIcon },
           { id: "services" as const, label: "Usługi i cennik", icon: TagIcon },

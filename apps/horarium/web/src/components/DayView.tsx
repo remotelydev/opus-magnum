@@ -245,7 +245,7 @@ export function DayView({
               </Button>
             )}
             <p className="text-xs">
-              Jeśli grafik się skończył (np. od nowego roku), przedłuż go w menu „Grafik pracy” → „Przedłuż grafik wszystkim”.
+              Jeśli grafik się skończył (np. od nowego roku), administrator przedłuża go w menu „Grafik pracy” → „Przedłuż grafik wszystkim”.
             </p>
           </div>
         )}

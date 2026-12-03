@@ -159,7 +159,7 @@ describe("settings API", { skip: TEST_DATABASE_URL ? false : "TEST_DATABASE_URL 
     const id = (await call("POST", "/api/staff", "admin", { name: "Piotr Grafik", sites: ["turek", "poddebice"] })).body.id;
     assert.equal(
       (
-        await call("PUT", `/api/staff/${id}/pattern`, "recepcja", {
+        await call("PUT", `/api/staff/${id}/pattern`, "admin", {
           days: [
             { weekday: 1, siteId: "turek", starts: "08:00", ends: "12:00" },
             { weekday: 1, siteId: "poddebice", starts: "11:00", ends: "15:00" },
@@ -169,7 +169,7 @@ describe("settings API", { skip: TEST_DATABASE_URL ? false : "TEST_DATABASE_URL 
       400,
     );
     // Turek in the morning and Poddębice in the afternoon of one day: refused, one clinic a day.
-    const split = await call("PUT", `/api/staff/${id}/pattern`, "recepcja", {
+    const split = await call("PUT", `/api/staff/${id}/pattern`, "admin", {
       days: [
         { weekday: 1, siteId: "turek", starts: "08:00", ends: "12:00" },
         { weekday: 1, siteId: "poddebice", starts: "13:00", ends: "18:00" },
@@ -182,12 +182,19 @@ describe("settings API", { skip: TEST_DATABASE_URL ? false : "TEST_DATABASE_URL 
       { weekday: 2, siteId: "turek", starts: "09:00", ends: "17:00" },
       { weekday: 3, siteId: "poddebice", starts: "13:00", ends: "18:00" },
     ];
+    // Only an admin changes the schedule: doctors and reception read it.
     assert.equal((await call("PUT", `/api/staff/${id}/pattern`, "lekarz", { days })).status, 403);
-    assert.equal((await call("PUT", `/api/staff/${id}/pattern`, "recepcja", { days })).status, 200);
+    assert.equal((await call("PUT", `/api/staff/${id}/pattern`, "recepcja", { days })).status, 403);
+    assert.equal((await call("PUT", `/api/staff/${id}/pattern`, "admin", { days })).status, 200);
+    assert.equal((await call("POST", `/api/staff/${id}/schedule/generate`, "recepcja", { from: "2030-12-16", to: "2030-12-29" })).status, 403);
+    assert.equal(
+      (await call("POST", "/api/schedules", "recepcja", { staffId: id, siteId: "turek", startsAt: "2030-12-20T07:00:00.000Z", endsAt: "2030-12-20T15:00:00.000Z" })).status,
+      403,
+    );
     assert.deepEqual((await call("GET", `/api/staff/${id}/pattern`, "lekarz")).body, days);
 
     // Absence on Monday 2030-12-16 must survive regenerating.
-    const absence = await call("POST", "/api/schedules", "recepcja", {
+    const absence = await call("POST", "/api/schedules", "admin", {
       staffId: id,
       siteId: "turek",
       startsAt: "2030-12-15T23:00:00.000Z",
@@ -197,10 +204,10 @@ describe("settings API", { skip: TEST_DATABASE_URL ? false : "TEST_DATABASE_URL 
     assert.equal(absence.status, 201);
 
     // Two weeks: Mon 16 Dec .. Sun 29 Dec 2030. Tuesday 24th is closed in Turek (previous test).
-    const first = await call("POST", `/api/staff/${id}/schedule/generate`, "recepcja", { from: "2030-12-16", to: "2030-12-29" });
+    const first = await call("POST", `/api/staff/${id}/schedule/generate`, "admin", { from: "2030-12-16", to: "2030-12-29" });
     assert.equal(first.status, 200);
     assert.deepEqual(first.body, { created: 5, removed: 0, skippedClosed: 1 });
-    const again = await call("POST", `/api/staff/${id}/schedule/generate`, "recepcja", { from: "2030-12-16", to: "2030-12-29" });
+    const again = await call("POST", `/api/staff/${id}/schedule/generate`, "admin", { from: "2030-12-16", to: "2030-12-29" });
     assert.deepEqual(again.body, { created: 5, removed: 5, skippedClosed: 1 });
 
     const blocks = (await call("GET", `/api/staff/${id}/schedules?from=2030-12-16&to=2030-12-17`, "lekarz")).body;
@@ -220,7 +227,7 @@ describe("settings API", { skip: TEST_DATABASE_URL ? false : "TEST_DATABASE_URL 
     assert.deepEqual(piotr.hours, [{ date: "2030-12-17", siteId: "turek", from: "09:00", to: "17:00" }]);
 
     // Extra hours added by hand at the other clinic on a day already worked in Turek: refused.
-    const clash = await call("POST", "/api/schedules", "recepcja", {
+    const clash = await call("POST", "/api/schedules", "admin", {
       staffId: id,
       siteId: "poddebice",
       startsAt: "2030-12-16T13:00:00.000Z",
@@ -228,7 +235,7 @@ describe("settings API", { skip: TEST_DATABASE_URL ? false : "TEST_DATABASE_URL 
     });
     assert.equal(clash.status, 409);
     assert.match(clash.body.error, /Turek/);
-    const sameSite = await call("POST", "/api/schedules", "recepcja", {
+    const sameSite = await call("POST", "/api/schedules", "admin", {
       staffId: id,
       siteId: "turek",
       startsAt: "2030-12-16T13:00:00.000Z",
@@ -237,7 +244,7 @@ describe("settings API", { skip: TEST_DATABASE_URL ? false : "TEST_DATABASE_URL 
     assert.equal(sameSite.status, 201);
 
     assert.equal(
-      (await call("POST", `/api/staff/${id}/schedule/generate`, "recepcja", { from: "2030-12-16", to: "2030-12-01" })).status,
+      (await call("POST", `/api/staff/${id}/schedule/generate`, "admin", { from: "2030-12-16", to: "2030-12-01" })).status,
       400,
     );
   });

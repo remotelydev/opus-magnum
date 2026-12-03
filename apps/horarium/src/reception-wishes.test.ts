@@ -97,7 +97,7 @@ describe("reception wishes", { skip: TEST_DATABASE_URL ? false : "TEST_DATABASE_
     assert.deepEqual(coverage.find((c: { staffId: number }) => c.staffId === staffId), { staffId, lastDay: null, hasPattern: false });
 
     assert.equal((await call("PUT", `/api/staff/${staffId}/pattern`, "admin", { days: [{ weekday: 1, siteId: "turek", starts: "08:00", ends: "16:00" }] })).status, 200);
-    const gen = await call("POST", `/api/staff/${staffId}/schedule/generate`, "recepcja", { from: "2026-12-01", to: "2027-01-31" });
+    const gen = await call("POST", `/api/staff/${staffId}/schedule/generate`, "admin", { from: "2026-12-01", to: "2027-01-31" });
     assert.equal(gen.status, 200);
     coverage = (await call("GET", "/api/schedules/coverage", "recepcja")).body;
     // The last Monday of January 2027 is the 25th.

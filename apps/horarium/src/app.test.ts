@@ -255,7 +255,7 @@ describe("horarium API", { skip: TEST_DATABASE_URL ? false : "TEST_DATABASE_URL 
     const serviceId = (await call("GET", "/api/services", "admin")).body[0].id;
     const patientId = (await call("GET", "/api/patients?q=testowy", "admin")).body[0].id;
 
-    await call("POST", "/api/schedules", "recepcja.turek", {
+    await call("POST", "/api/schedules", "admin", {
       staffId,
       siteId: "turek",
       startsAt: "2026-12-01T07:00:00Z",
