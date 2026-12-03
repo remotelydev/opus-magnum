@@ -65,8 +65,16 @@ describe("SMS reminders", { skip: TEST_DATABASE_URL ? false : "TEST_DATABASE_URL
     return { sent: true };
   };
   const tokens: Record<string, string> = {};
+  // Clock times in Warsaw (the test script runs with TZ=Europe/Warsaw), counted from today: the
+  // reception list reads the real clock (visits from the last day, texts from the last 14 days),
+  // so fixed dates would drop out of it as the calendar moves on.
+  const today = new Date();
+  const at = (dayOffset: number, hhmm: string) => {
+    const [h, m] = hhmm.split(":").map(Number);
+    return new Date(today.getFullYear(), today.getMonth(), today.getDate() + dayOffset, h, m);
+  };
   // 10:30 in Warsaw, inside the default sending hours (09:00-20:00).
-  const NOW = new Date("2026-12-01T09:30:00Z");
+  const NOW = at(0, "10:30");
   const hours = (h: number) => new Date(NOW.getTime() + h * 3_600_000);
 
   async function call(method: string, url: string, who: string, payload?: unknown) {
@@ -178,10 +186,10 @@ describe("SMS reminders", { skip: TEST_DATABASE_URL ? false : "TEST_DATABASE_URL
   });
 
   test("no texts at night: a reminder waits for the sending hours", async () => {
-    const night = new Date("2026-12-01T21:30:00Z"); // 22:30 in Warsaw
+    const night = at(0, "22:30");
     await visit(new Date(night.getTime() + 20 * 3_600_000));
     assert.equal((await remindersTick(db, send, night)).sent, 0);
-    assert.equal((await remindersTick(db, send, new Date("2026-12-02T08:05:00Z"))).sent, 1);
+    assert.equal((await remindersTick(db, send, at(1, "09:05"))).sent, 1);
   });
 
   test("a failed send is retried later, at most three times in all", async () => {
@@ -280,11 +288,11 @@ describe("SMS reminders", { skip: TEST_DATABASE_URL ? false : "TEST_DATABASE_URL
     assert.match(outbox.at(-1)!.text, /braku potwierdzenia/);
 
     // Sent at 19:30; the 6 hours run out at night, and the visit (08:00) is too close by 09:00: kept.
-    const evening = new Date("2026-12-01T18:30:00Z");
-    const early = await visit(new Date("2026-12-02T07:00:00Z"));
+    const evening = at(0, "19:30");
+    const early = await visit(at(1, "08:00"));
     assert.equal((await remindersTick(db, send, evening)).sent, 1);
-    assert.equal((await remindersTick(db, send, new Date("2026-12-02T00:30:00Z"))).cancelled, 0);
-    await remindersTick(db, send, new Date("2026-12-02T05:30:00Z"));
+    assert.equal((await remindersTick(db, send, at(1, "01:30"))).cancelled, 0);
+    await remindersTick(db, send, at(1, "06:30"));
     assert.equal(await statusOf(early), "booked");
     assert.equal((await reminderOf(early)).status, "no_reply");
   });
