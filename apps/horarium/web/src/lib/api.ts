@@ -391,6 +391,8 @@ export interface Appointment {
   overlapAllowed?: boolean;
   /** "note": a note in the calendar ("Notatka w grafiku"), its text in `notes`; no patient, so no SMS. */
   kind?: "visit" | "note";
+  /** "Bez SMS": no SMS reminder goes out for this visit (confirmed by phone); switched on or off at any time. */
+  noSms?: boolean;
   /** Money taken for a closed visit (amount and how it was paid): in the calendar and the patient card. */
   payments?: Payment[];
   /** Services entered when the visit was closed, by name; present in the patient card. */
@@ -765,6 +767,8 @@ export const api = {
     allowOverlap?: boolean;
     /** "note": a note in the calendar with no patient; its text goes in `notes`. */
     kind?: "visit" | "note";
+    /** "Bez SMS": no SMS reminder for this visit. */
+    noSms?: boolean;
   }) => request<{ id: number; endsAt: string; warnings: string[] }>("POST", "/api/appointments", body),
   /** "Usuń notatkę": only notes in the calendar can be deleted; patient visits are cancelled. */
   deleteNote: (id: number) => request<{ ok: true }>("DELETE", `/api/appointments/${id}`),
@@ -788,6 +792,8 @@ export const api = {
       notifyPatient: boolean;
       /** Move it onto another visit of the same person, as a double visit. */
       allowOverlap: boolean;
+      /** "Bez SMS": switch the SMS reminder for this visit off (true) or back on (false). */
+      noSms: boolean;
     }>,
   ) => request<{ ok: true; endsAt: string; siteId: string; warnings: string[]; sms?: string }>("PATCH", `/api/appointments/${id}`, body),
   checkout: (id: number) =>

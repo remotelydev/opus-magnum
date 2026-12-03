@@ -443,8 +443,11 @@ describe("horarium API", { skip: TEST_DATABASE_URL ? false : "TEST_DATABASE_URL 
     assert.equal((await call("POST", "/api/appointments", "recepcja.turek", { ...slot, kind: "note", notes: "x", patientId })).status, 400);
     const { endsAt: _, ...noEnd } = slot;
     assert.equal((await call("POST", "/api/appointments", "recepcja.turek", { ...noEnd, kind: "note", notes: "x" })).status, 400);
-    // Only reception and admins write notes.
-    assert.equal((await call("POST", "/api/appointments", "dr.kowalska", { ...slot, kind: "note", notes: "x" })).status, 403);
+    // Doctors and hygienists write notes too, as the doctors asked.
+    const byDoctor = await call("POST", "/api/appointments", "dr.kowalska", { ...slot, kind: "note", notes: "Konsultacja z technikiem" });
+    assert.equal(byDoctor.status, 201);
+    const byHygienist = await call("POST", "/api/appointments", "higienistka", { ...slot, kind: "note", notes: "Sterylizacja" });
+    assert.equal(byHygienist.status, 201);
 
     // A visit can still be booked over the note, and a second note over a visit too.
     const visit = await call("POST", "/api/appointments", "recepcja.turek", { ...slot, patientId });
@@ -463,12 +466,12 @@ describe("horarium API", { skip: TEST_DATABASE_URL ? false : "TEST_DATABASE_URL 
     // Moved onto the visit and edited; it cannot become empty or get a service.
     const moved = await call("PATCH", `/api/appointments/${note.body.id}`, "recepcja.turek", { startsAt: "2026-12-04T08:15:00Z", notes: "Oddzwonić jutro" });
     assert.equal(moved.status, 200);
-    assert.equal((await call("PATCH", `/api/appointments/${note.body.id}`, "dr.kowalska", { notes: "Lekarz" })).status, 403);
+    assert.equal((await call("PATCH", `/api/appointments/${byDoctor.body.id}`, "dr.kowalska", { notes: "Konsultacja przełożona" })).status, 200);
     assert.equal((await call("PATCH", `/api/appointments/${note.body.id}`, "recepcja.turek", { notes: "" })).status, 400);
     assert.equal((await call("PATCH", `/api/appointments/${note.body.id}`, "recepcja.turek", { title: "Usługa" })).status, 400);
 
-    // Deleted notes vanish from the calendar; only reception and admins delete notes.
-    assert.equal((await call("DELETE", `/api/appointments/${note.body.id}`, "dr.kowalska")).status, 403);
+    // Deleted notes vanish from the calendar; anyone who books visits deletes notes.
+    assert.equal((await call("DELETE", `/api/appointments/${byHygienist.body.id}`, "higienistka")).status, 200);
     assert.equal((await call("DELETE", `/api/appointments/${note.body.id}`, "recepcja.turek")).status, 200);
     assert.equal((await call("DELETE", `/api/appointments/${note.body.id}`, "recepcja.turek")).status, 404);
     assert.equal((await read()).some((a) => a.id === note.body.id), false);

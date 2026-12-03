@@ -282,6 +282,10 @@ function logEvent(row: Logged, names: Names): HistoryEvent | null {
       return { at, by: row.user_name, kind: "created", ...(c.source === "bot" ? { via: "bot" as const } : {}), changes: [] };
     case "appointment.update": {
       const changes = updateChanges(c, names);
+      // "Bez SMS" switched on or off for this visit: a line of its own, no field to compare.
+      if (!changes.length && typeof c.noSms === "boolean") {
+        return { at, by: row.user_name, kind: "changed", changes, note: c.noSms ? "Wyłączono SMS dla tej wizyty" : "Włączono z powrotem SMS dla tej wizyty" };
+      }
       if (!changes.length) return null;
       const note =
         c.via === "sms" ? (c.why === "no_reply" ? "Brak odpowiedzi na przypomnienie SMS" : "Odpowiedź pacjenta na przypomnienie SMS") : undefined;

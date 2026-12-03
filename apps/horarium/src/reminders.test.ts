@@ -165,6 +165,55 @@ describe("SMS reminders", { skip: TEST_DATABASE_URL ? false : "TEST_DATABASE_URL
     assert.equal(await statusOf(quiet), "booked");
   });
 
+  test("bez SMS on one visit: no reminder for it, switched back on later; after a sent reminder it is not cancelled for no reply", async () => {
+    // Booked already marked "bez SMS" (confirmed by phone while booking).
+    const staffId = (await db.query<{ id: number }>("INSERT INTO staff (name) VALUES ('Dr Wiśniewska') RETURNING id")).rows[0].id;
+    const patientId = (await db.query<{ id: number }>("INSERT INTO patients (first_name, last_name, phone) VALUES ('Anna', 'Nowak', '600100202') RETURNING id")).rows[0].id;
+    const booked = await call("POST", "/api/appointments", "recepcja", {
+      siteId: "turek", staffId, patientId, startsAt: hours(20).toISOString(), endsAt: hours(20.5).toISOString(), noSms: true,
+    });
+    assert.equal(booked.status, 201);
+    // Marked after booking, by a doctor too.
+    const later = await visit(hours(21), "600100203");
+    assert.equal((await call("PATCH", `/api/appointments/${later}`, "lekarz", { noSms: true })).status, 200);
+    const other = await visit(hours(22));
+    assert.equal((await remindersTick(db, send, NOW)).sent, 1);
+    assert.deepEqual(outbox.map((m) => m.to), ["+48600100200"]);
+    assert.equal(await reminderOf(booked.body.id), undefined);
+    assert.equal(await reminderOf(later), undefined);
+
+    const day = `/api/appointments?site=turek&from=${hours(0).toISOString()}&to=${hours(24).toISOString()}`;
+    const shown = (await call("GET", day, "recepcja")).body as { id: number; noSms: boolean }[];
+    assert.deepEqual(
+      [booked.body.id, later, other].map((id) => shown.find((a) => a.id === id)!.noSms),
+      [true, true, false],
+    );
+
+    // Switched back on: the reminder goes out on the next pass.
+    assert.equal((await call("PATCH", `/api/appointments/${later}`, "recepcja", { noSms: false })).status, 200);
+    assert.equal((await remindersTick(db, send, hours(0.1))).sent, 1);
+    assert.ok(await reminderOf(later));
+
+    // The reminder went out, then the patient confirmed by phone: no cancellation for "brak odpowiedzi".
+    assert.equal((await call("PATCH", `/api/appointments/${other}`, "recepcja", { noSms: true })).status, 200);
+    await settings({ noReply: "cancel" });
+    await remindersTick(db, send, hours(8));
+    assert.equal(await statusOf(other), "booked");
+    assert.equal(await statusOf(later), "cancelled", "the visit switched back on follows the clinic's rule");
+
+    // The visit's history says who switched it off and on; a note in the calendar has nothing to switch.
+    const history = await call("GET", `/api/appointments/${later}/history`, "recepcja");
+    const notes = (history.body.events as { note?: string; by: string | null }[]).filter((e) => e.note?.includes("SMS dla tej wizyty"));
+    assert.deepEqual(notes.map((e) => [e.note, e.by]), [
+      ["Wyłączono SMS dla tej wizyty", "Lekarz"],
+      ["Włączono z powrotem SMS dla tej wizyty", "Recepcja"],
+    ]);
+    const note = await call("POST", "/api/appointments", "recepcja", {
+      siteId: "turek", staffId, kind: "note", notes: "Telefon", startsAt: hours(30).toISOString(), endsAt: hours(30.5).toISOString(),
+    });
+    assert.equal((await call("PATCH", `/api/appointments/${note.body.id}`, "recepcja", { noSms: true })).status, 400);
+  });
+
   test("test mode: only listed numbers get reminders, the rest wait untouched until the list is cleared", async () => {
     const mine = await visit(hours(20), "501655027");
     const other = await visit(hours(21), "600100200");

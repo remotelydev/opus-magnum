@@ -119,6 +119,7 @@ erDiagram
         text status "booked | confirmed | arrived | cancelled | no_show | done | deleted"
         text source "desk | bot | import"
         text notes
+        bool no_sms "Nie wysyłaj SMS o tej wizycie"
         int created_by FK
     }
     audit_log {

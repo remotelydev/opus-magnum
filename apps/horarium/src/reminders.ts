@@ -187,7 +187,7 @@ export async function remindersTick(db: Db, send: SendSms, now = new Date()): Pr
 
   if (daytime) {
     // Due: a booked (not yet confirmed) patient visit within `hoursBefore`, far enough ahead to answer,
-    // of a patient without "brak przypomnienia",
+    // of a patient without "brak przypomnienia", not marked "bez SMS" on the visit itself,
     // with no reminder for this start time yet, or one whose send failed and may be retried.
     const { rows: due } = await db.query(
       `SELECT a.id, a.starts_at, p.phone, s.name AS site_name, s.phone AS site_phone
@@ -195,7 +195,7 @@ export async function remindersTick(db: Db, send: SendSms, now = new Date()): Pr
          JOIN patients p ON p.id = a.patient_id
          JOIN sites s ON s.id = a.site_id
          LEFT JOIN sms_reminders r ON r.appointment_id = a.id AND r.starts_at = a.starts_at
-        WHERE a.status = 'booked' AND a.kind = 'visit' AND coalesce(p.phone, '') <> '' AND NOT p.no_reminders
+        WHERE a.status = 'booked' AND a.kind = 'visit' AND coalesce(p.phone, '') <> '' AND NOT p.no_reminders AND NOT a.no_sms
           AND a.starts_at > $1::timestamptz + interval '2 hours'
           AND a.starts_at <= $1::timestamptz + make_interval(hours => $2)
           AND (r.id IS NULL OR (r.status = 'failed' AND r.attempts < $3
@@ -239,11 +239,12 @@ export async function remindersTick(db: Db, send: SendSms, now = new Date()): Pr
   }
 
   // "Brak odpowiedzi": reminders sent at least `replyHours` ago, or visits about to start, still unanswered.
+  // A visit switched to "bez SMS" after its reminder went out (confirmed by phone) is left alone.
   const { rows: silent } = await db.query(
     `SELECT r.id, r.appointment_id, r.phone, a.starts_at
        FROM sms_reminders r
        JOIN appointments a ON a.id = r.appointment_id AND a.starts_at = r.starts_at
-      WHERE r.status = 'sent' AND a.status = 'booked' AND a.starts_at > $1
+      WHERE r.status = 'sent' AND a.status = 'booked' AND NOT a.no_sms AND a.starts_at > $1
         AND (r.sent_at <= $1::timestamptz - make_interval(hours => $2) OR a.starts_at <= $1::timestamptz + interval '2 hours')`,
     [now, settings.replyHours],
   );

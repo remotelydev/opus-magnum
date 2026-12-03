@@ -51,8 +51,6 @@ interface Props {
   error: string | null;
   reload: () => void;
   canEdit: boolean;
-  /** Notes in the calendar (without a patient): reception and admins write them, doctors only see them. */
-  canWriteNotes?: boolean;
   canSeeHistory?: boolean;
   canDescribe?: boolean;
   closesVisitsOf?: "all" | number | null;
@@ -90,7 +88,6 @@ export function WeekView({
   error,
   reload,
   canEdit,
-  canWriteNotes = true,
   canSeeHistory = false,
   canDescribe = false,
   closesVisitsOf = null,
@@ -427,6 +424,11 @@ export function WeekView({
                           {SMS_REMINDER_MARK[a.smsReminder]}
                         </span>
                       )}
+                      {a.noSms && !a.smsReminder && (
+                        <span className="ml-1 font-semibold line-through" aria-label="Bez SMS dla tej wizyty" title="Bez SMS dla tej wizyty" data-no-sms>
+                          ✉
+                        </span>
+                      )}
                       {height >= 30 && !isNote(a) && (
                         <span className="block truncate opacity-80">{a.serviceName ?? (a.patientName ? a.title ?? "" : "")}</span>
                       )}
@@ -464,7 +466,6 @@ export function WeekView({
               : undefined
           }
           canEdit={canEdit}
-          canWriteNotes={canWriteNotes}
           canSeeHistory={canSeeHistory}
           canDescribe={canDescribe}
           canClose={closesVisitsOf === "all" || (closesVisitsOf !== null && closesVisitsOf === selectedAppt.staffId)}
@@ -484,7 +485,6 @@ export function WeekView({
           services={services}
           initial={{ staffId: person.id, startMin: booking.startMin }}
           double={booking.double}
-          allowNote={canWriteNotes}
           onClose={() => setBooking(null)}
           onBooked={(message) => {
             setBooking(null);
