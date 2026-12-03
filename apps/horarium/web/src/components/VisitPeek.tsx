@@ -133,11 +133,12 @@ export function VisitPeekCard({ peek, staffName, siteName }: CardProps) {
           {paidHow(a.payments)}
         </p>
       )}
-      {!note && (a.firstVisit || a.smsReminder || a.patientNoReminders || a.source === "bot") && (
+      {!note && (a.firstVisit || a.smsReminder || a.patientNoReminders || a.noSms || a.source === "bot") && (
         <ul className="mt-2 space-y-0.5 border-t border-border pt-1.5 text-muted-foreground">
           {a.firstVisit && a.status !== "cancelled" && a.status !== "no_show" && <li>Pacjent pierwszorazowy</li>}
           {a.smsReminder && <li>{SMS_REMINDER_LABEL[a.smsReminder]}</li>}
           {a.patientNoReminders && <li>Bez przypomnień SMS</li>}
+          {a.noSms && !a.patientNoReminders && <li>Bez SMS dla tej wizyty</li>}
           {a.source === "bot" && <li>Umówiona przez bota</li>}
         </ul>
       )}

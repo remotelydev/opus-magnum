@@ -56,8 +56,6 @@ interface Props {
   onBookAlongside?: (appointment: Appointment) => void;
   /** A cancelled or no-show visit: book someone else at the same time with the same person. */
   onBookInPlace?: (appointment: Appointment) => void;
-  /** Notes in the calendar are edited by reception and admins only (doctors see them). */
-  canWriteNotes?: boolean;
 }
 
 /** 1 zmiana, 2–4 zmiany, 5 zmian, 22 zmiany. */
@@ -66,14 +64,14 @@ const changesWord = (n: number) =>
 
 /** A visit's panel, or for a note in the calendar ("Notatka w grafiku") the note's own, simpler one. */
 export function AppointmentPanel(props: Props) {
-  const { appointment, staff, sites, canEdit, canWriteNotes = true, onClose, onChanged, onReschedule, onBookAlongside } = props;
+  const { appointment, staff, sites, canEdit, onClose, onChanged, onReschedule, onBookAlongside } = props;
   if (isNote(appointment)) {
     return (
       <NotePanel
         note={appointment}
         staff={staff}
         sites={sites}
-        canEdit={canEdit && canWriteNotes}
+        canEdit={canEdit}
         onClose={onClose}
         onChanged={onChanged}
         onReschedule={onReschedule}
@@ -147,7 +145,7 @@ function VisitPanel({
     return () => {
       live = false;
     };
-  }, [a.id, a.startsAt, a.endsAt, a.staffId, a.siteId, a.status, a.notes, a.serviceId, a.patientId]);
+  }, [a.id, a.startsAt, a.endsAt, a.staffId, a.siteId, a.status, a.notes, a.serviceId, a.patientId, a.noSms]);
   const changeCount = visitHistory?.events.filter((e) => e.kind === "changed" || e.kind === "closed").length ?? 0;
 
   const run = async (body: Parameters<typeof api.updateAppointment>[1], done: string): Promise<boolean> => {
@@ -383,6 +381,32 @@ function VisitPanel({
               )}
             </p>
             <PatientNote note={patient.description} noReminders={patient.noReminders} />
+            {canEdit && !patient.noReminders && a.status !== "done" && (
+              <label className="flex items-start gap-2 py-1">
+                <input
+                  type="checkbox"
+                  className="mt-0.5"
+                  checked={!!a.noSms}
+                  disabled={busy}
+                  onChange={(e) =>
+                    void run(
+                      { noSms: e.target.checked },
+                      e.target.checked ? "SMS dla tej wizyty wyłączony." : "SMS dla tej wizyty włączony z powrotem.",
+                    )
+                  }
+                  data-testid="visit-no-sms"
+                />
+                <span>
+                  Nie wysyłaj SMS o tej wizycie
+                  <span className="block text-xs text-muted-foreground">
+                    {a.smsReminder
+                      ? "Przypomnienie już wyszło. Wizyta nie zostanie odwołana z powodu braku odpowiedzi."
+                      : "Np. pacjent potwierdził telefonicznie: przypomnienie SMS nie zostanie wysłane."}
+                  </span>
+                </span>
+              </label>
+            )}
+            {!canEdit && a.noSms && <p className="text-muted-foreground">Bez SMS dla tej wizyty.</p>}
             {patient.notes && <p className="whitespace-pre-line text-muted-foreground">{patient.notes}</p>}
             {onOpenPatient && (
               <Button size="sm" variant="link" className="px-0" onClick={() => onOpenPatient(patient.id)}>

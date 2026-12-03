@@ -513,7 +513,6 @@ function Workspace({ user, onLogout }: { user: User; onLogout: () => void }) {
                 error={weekData.error}
                 reload={weekData.reload}
                 canEdit={canBook(user.role)}
-                canWriteNotes={!isClinical(user.role)}
                 canSeeHistory={user.role === "admin"}
                 canDescribe
                 closesVisitsOf={closesVisitsOf(user)}
@@ -553,7 +552,6 @@ function Workspace({ user, onLogout }: { user: User; onLogout: () => void }) {
               reload={day.reload}
               services={services}
               canEdit={canBook(user.role)}
-              canWriteNotes={!isClinical(user.role)}
               canSeeHistory={user.role === "admin"}
               canDescribe
               closesVisitsOf={closesVisitsOf(user)}

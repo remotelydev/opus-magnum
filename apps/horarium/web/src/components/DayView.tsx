@@ -54,8 +54,6 @@ interface Props {
   reload: () => void;
   services: Service[];
   canEdit: boolean;
-  /** Notes in the calendar (without a patient): reception and admins write them, doctors only see them. */
-  canWriteNotes?: boolean;
   /** Admins see each patient's change log in the visit panel. */
   canSeeHistory?: boolean;
   /** Doctors and admins write the treatment description in the visit panel. */
@@ -98,7 +96,6 @@ export function DayView({
   reload: load,
   services,
   canEdit,
-  canWriteNotes = true,
   canSeeHistory = false,
   canDescribe = false,
   closesVisitsOf = null,
@@ -502,6 +499,11 @@ export function DayView({
                           {SMS_REMINDER_MARK[a.smsReminder]}
                         </span>
                       )}
+                      {a.noSms && !a.smsReminder && (
+                        <span className="ml-1 font-semibold line-through" aria-label="Bez SMS dla tej wizyty" title="Bez SMS dla tej wizyty" data-no-sms>
+                          ✉
+                        </span>
+                      )}
                       {height >= 30 && !isNote(a) && (
                         <span className="block truncate opacity-80">
                           {a.serviceName ?? (a.patientName ? a.title ?? "Usługa spoza cennika" : "")}
@@ -540,7 +542,6 @@ export function DayView({
             canEdit ? (v) => setBooking({ staffId: v.staffId, startMin: toClinicTime(v.startsAt).minutes, siteId: v.siteId }) : undefined
           }
           canEdit={canEdit}
-          canWriteNotes={canWriteNotes}
           canSeeHistory={canSeeHistory}
           canDescribe={canDescribe}
           canClose={closesVisitsOf === "all" || (closesVisitsOf !== null && closesVisitsOf === selectedAppt.staffId)}
@@ -560,7 +561,6 @@ export function DayView({
           services={services}
           initial={booking}
           double={booking.double}
-          allowNote={canWriteNotes}
           onClose={() => setBooking(null)}
           onBooked={(message) => {
             setBooking(null);
