@@ -3,7 +3,8 @@ import { findLocation, loadConfig } from "./config.js";
 import { loadLocalEnv } from "./env.js";
 import { toVoiceLocation } from "./script.js";
 import { agentAvailabilityQuery, agentTicketBody, hoursAnswer, isValidToolSecret } from "./agent.js";
-import { findFreeSlots, loadVersumCalendar, type VersumCalendar } from "./availability.js";
+import { HorariumError, horariumCreateRequest, horariumFreeSlots, resolveHorariumEnv } from "./horarium.js";
+import { buildTicket, type BookingTicket } from "./ticket.js";
 import { getCachedPricelist } from "./prismic.js";
 import {
   createTranscriptStore,
@@ -16,27 +17,7 @@ import {
   type TranscriptMessage,
   type TranscriptRecord,
 } from "./transcripts.js";
-import { createTicketStore, ticketLabel } from "./tickets.js";
 import { isValidElevenLabsSignature, postCallTranscript, type PostCallEvent } from "./elevenlabs-webhook.js";
-import { resolveSmsApiEnv, sendSms } from "./smsapi.js";
-import {
-  extractTextMessages,
-  handleStaffMessage,
-  isValidSignature,
-  resolveWebhookEnv,
-  verifySubscription,
-} from "./webhook.js";
-import {
-  buildDevTicket,
-  formatTicketMessage,
-  resolveWhatsAppEnv,
-  sendWhatsAppTemplate,
-  sendWhatsAppText,
-  WhatsAppSendError,
-  type BookingTicket,
-  type DevTicketBody,
-} from "./whatsapp.js";
-
 loadLocalEnv();
 
 const config = loadConfig();
@@ -47,8 +28,6 @@ const port = Number(process.env.PORT ?? config.server.port);
 const store = createTranscriptStore({
   timeZone: config.timezone,
 });
-
-const tickets = createTicketStore();
 
 const app = Fastify({
   logger: true,
@@ -62,23 +41,12 @@ try {
   );
 }
 
-const whatsappEnv = resolveWhatsAppEnv();
-if (!whatsappEnv.ok) {
+const horariumEnv = resolveHorariumEnv();
+if (!horariumEnv.ok) {
   app.log.warn(
-    { missing: whatsappEnv.missing },
-    "WhatsApp Cloud API env missing; POST /dev/ticket will fail until it is set",
+    { missing: horariumEnv.missing },
+    "Horarium env missing; free times and requests from the agent will fail until it is set",
   );
-}
-
-const webhookEnv = resolveWebhookEnv();
-if (!webhookEnv.ok) {
-  app.log.warn(
-    { missing: webhookEnv.missing },
-    "WhatsApp webhook env missing; /webhooks/whatsapp will refuse requests until it is set",
-  );
-}
-if (!resolveSmsApiEnv()) {
-  app.log.warn("SMSAPI_TOKEN missing; confirmation SMS will be logged, not sent");
 }
 
 interface DevTranscriptBody {
@@ -100,7 +68,7 @@ interface DevPurgeBody {
 const FAKE_MESSAGES: TranscriptMessage[] = [
   {
     role: "agent",
-    text: "DentaPlus+ Turek. Rozmowa może być nagrywana na potrzeby jakości obsługi.",
+    text: "DentaPlus+ Turek. Rozmowa jest zapisywana w formie tekstu przez 32 dni.",
   },
   { role: "caller", text: "Chciałem zapytać o godziny otwarcia." },
   {
@@ -239,107 +207,23 @@ app.post<{ Body: DevPurgeBody }>("/dev/purge-old", async (request) => {
   return { ok: true, ...result };
 });
 
-const TICKET_INPUT_ERRORS = new Set([
-  "invalid_datetime",
-  "invalid_category",
-  "invalid_phone",
-  "invalid_name",
-  "invalid_slot",
-]);
-
-interface Delivery {
-  status: number;
-  body: Record<string, unknown>;
-}
-
-async function deliverTicket(ticket: BookingTicket): Promise<Delivery> {
-  const env = resolveWhatsAppEnv();
+/** Sends a checked request to Horarium's "Od bota" list; a booking at a free time also holds it there. */
+async function deliverTicket(ticket: BookingTicket): Promise<{ status: number; body: Record<string, unknown> }> {
+  const env = resolveHorariumEnv();
   if (!env.ok) {
-    const text = formatTicketMessage(ticket);
-    return {
-      status: 503,
-      body: { error: "missing_whatsapp_env", missing: env.missing, sent: false, ticket, text },
-    };
+    return { status: 503, body: { error: "missing_horarium_env", missing: env.missing } };
   }
-  const number = await tickets.nextNumber();
-  const text = formatTicketMessage(ticket, number);
-  const via = env.config.ticketTemplate ? "template" : "text";
   try {
-    const target = {
-      token: env.config.token,
-      phoneNumberId: env.config.phoneNumberId,
-      to: env.config.to,
-      graphVersion: env.config.graphVersion,
-    };
-    const sent = env.config.ticketTemplate
-      ? await sendWhatsAppTemplate({
-          ...target,
-          name: env.config.ticketTemplate,
-          language: env.config.templateLanguage,
-          bodyParams: [ticketLabel(number), formatTicketMessage(ticket)],
-        })
-      : await sendWhatsAppText({ ...target, body: text });
-    await tickets.save({
-      number,
-      messageId: sent.messageId,
-      phone: ticket.phone,
-      locationId: ticket.locationId,
-      createdAt: new Date().toISOString(),
-    });
+    const created = await horariumCreateRequest(env.config, ticket);
     return {
       status: 200,
-      body: {
-        ok: true,
-        sent: true,
-        to: env.config.to,
-        messageId: sent.messageId,
-        via,
-        number,
-        ticket,
-        text,
-      },
+      body: { ok: true, ticket: `#${created.number}`, tentative: created.tentative, slotTaken: created.slotTaken },
     };
   } catch (error) {
-    if (error instanceof WhatsAppSendError) {
-      return {
-        status: 502,
-        body: {
-          error: "whatsapp_send_failed",
-          status: error.status,
-          details: error.details,
-          sent: false,
-          ticket,
-          text,
-        },
-      };
-    }
     requestLog(error);
-    return { status: 502, body: { error: "whatsapp_send_failed", sent: false } };
+    return { status: 502, body: { error: "horarium_failed" } };
   }
 }
-
-app.post<{ Body: DevTicketBody }>("/dev/ticket", async (request, reply) => {
-  const body = request.body ?? {};
-  let ticket: BookingTicket;
-  try {
-    ticket = buildDevTicket(config, body);
-  } catch (error) {
-    const message = error instanceof Error ? error.message : "ticket_failed";
-    if (message === "unknown_location") {
-      return reply.code(404).send({
-        error: "unknown_location",
-        id: body.locationId,
-      });
-    }
-    if (TICKET_INPUT_ERRORS.has(message)) {
-      return reply.code(400).send({ error: message });
-    }
-    requestLog(error);
-    return reply.code(500).send({ error: "ticket_failed" });
-  }
-  const delivery = await deliverTicket(ticket);
-  return reply.code(delivery.status).send(delivery.body);
-});
 
 const agentToolSecret = process.env.ELEVENLABS_TOOL_SECRET?.trim();
 if (!agentToolSecret) {
@@ -371,21 +255,23 @@ app.register(async (agentScope) => {
       if (!location) {
         return reply.code(404).send({ error: "unknown_location" });
       }
-      let calendar: VersumCalendar;
+      const env = resolveHorariumEnv();
+      if (!env.ok) {
+        return reply.code(503).send({ error: "missing_horarium_env", missing: env.missing });
+      }
       try {
-        calendar = loadVersumCalendar();
+        return await horariumFreeSlots(env.config, location.id, agentAvailabilityQuery(request.query));
       } catch (error) {
         requestLog(error);
-        return reply.code(503).send({ error: "no_versum_export" });
+        return reply.code(error instanceof HorariumError && error.status === 404 ? 404 : 502).send({ error: "horarium_failed" });
       }
-      return findFreeSlots(calendar, toVoiceLocation(location), agentAvailabilityQuery(request.query), config.timezone);
     },
   );
 
   agentScope.post<{ Params: { site: string } }>("/agent/ticket/:site", async (request, reply) => {
     let ticket: BookingTicket;
     try {
-      ticket = buildDevTicket(config, agentTicketBody(request.params.site, request.body));
+      ticket = buildTicket(config, agentTicketBody(request.params.site, request.body));
     } catch (error) {
       const message = error instanceof Error ? error.message : "ticket_failed";
       if (message === "unknown_location") {
@@ -394,27 +280,9 @@ app.register(async (agentScope) => {
       return reply.code(400).send({ error: message });
     }
     const delivery = await deliverTicket(ticket);
-    if (delivery.status !== 200) {
-      return reply.code(delivery.status).send({ error: delivery.body.error });
-    }
-    return { ok: true, ticket: ticketLabel(delivery.body.number as number) };
+    return reply.code(delivery.status).send(delivery.body);
   });
 });
-
-app.get<{ Querystring: Record<string, string | undefined> }>(
-  "/webhooks/whatsapp",
-  async (request, reply) => {
-    const env = resolveWebhookEnv();
-    if (!env.ok) {
-      return reply.code(503).send({ error: "missing_webhook_env", missing: env.missing });
-    }
-    const challenge = verifySubscription(request.query, env.config.verifyToken);
-    if (challenge === null) {
-      return reply.code(403).send({ error: "verification_failed" });
-    }
-    return reply.type("text/plain").send(challenge);
-  },
-);
 
 await app.register(async (scope) => {
   scope.addContentTypeParser(
@@ -422,62 +290,6 @@ await app.register(async (scope) => {
     { parseAs: "buffer" },
     (_request, body, done) => done(null, body),
   );
-
-  scope.post<{ Body: Buffer }>("/webhooks/whatsapp", async (request, reply) => {
-    const env = resolveWebhookEnv();
-    if (!env.ok) {
-      return reply.code(503).send({ error: "missing_webhook_env", missing: env.missing });
-    }
-    const signature = request.headers["x-hub-signature-256"];
-    if (
-      !Buffer.isBuffer(request.body) ||
-      !isValidSignature(request.body, typeof signature === "string" ? signature : undefined, env.config.appSecret)
-    ) {
-      return reply.code(401).send({ error: "invalid_signature" });
-    }
-    let payload: unknown;
-    try {
-      payload = JSON.parse(request.body.toString("utf8"));
-    } catch {
-      return reply.code(400).send({ error: "invalid_json" });
-    }
-    const whatsapp = resolveWhatsAppEnv();
-    if (!whatsapp.ok) {
-      app.log.error({ missing: whatsapp.missing }, "webhook received but WhatsApp env missing");
-      return { ok: true };
-    }
-    const wa = whatsapp.config;
-    for (const message of extractTextMessages(payload)) {
-      try {
-        const outcome = await handleStaffMessage(message, {
-          config,
-          store: tickets,
-          staffNumber: wa.to,
-          replyToStaff: async (text) => {
-            await sendWhatsAppText({
-              token: wa.token,
-              phoneNumberId: wa.phoneNumberId,
-              to: wa.to,
-              graphVersion: wa.graphVersion,
-              body: text,
-            });
-          },
-          sendSms: (to, text) =>
-            sendSms({
-              env: resolveSmsApiEnv(),
-              to,
-              message: text,
-              log: (line) => app.log.warn(line),
-            }),
-          onError: requestLog,
-        });
-        app.log.info({ messageId: message.id, outcome }, "staff reply handled");
-      } catch (error) {
-        requestLog(error);
-      }
-    }
-    return { ok: true };
-  });
 
   scope.post<{ Body: Buffer }>("/webhooks/elevenlabs", async (request, reply) => {
     const secret = process.env.ELEVENLABS_WEBHOOK_SECRET?.trim();

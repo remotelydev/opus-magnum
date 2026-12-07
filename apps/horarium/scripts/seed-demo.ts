@@ -10,6 +10,7 @@
 // smaller than this scale is emptied and filled again. Any other database with patients is left alone.
 import { createUser, hashPassword, HIDDEN_REPORTS, type Role } from "../src/auth.js";
 import { createPool, migrate, type Db } from "../src/db.js";
+import { findFreeSlots } from "../src/bot.js";
 import { STAFF_PALETTE } from "../src/settings.js";
 import { STAGE_CATEGORY, TREATMENT_STAGES } from "../src/services.js";
 import { renderSmsText, SMS_TEXT_DEFAULTS, type SmsTextKey } from "../src/sms-texts.js";
@@ -294,7 +295,7 @@ type Queryable = Pick<Db, "query">;
 
 /** Empties every table the demo seed fills. Logins and sessions stay, so a signed-in browser stays signed in. */
 async function resetDemo(client: Queryable) {
-  await client.query(`TRUNCATE treatment_plan_contacts, treatment_plan_items, treatment_plan_stages, treatment_plans, sms_outbox, sms_texts, sms_inbox, sms_reminders, appointment_payments, appointment_services, cash_operations, import_raw, appointments, schedules, work_patterns, staff_sites, patients, services,
+  await client.query(`TRUNCATE bot_requests, treatment_plan_contacts, treatment_plan_items, treatment_plan_stages, treatment_plans, sms_outbox, sms_texts, sms_inbox, sms_reminders, appointment_payments, appointment_services, cash_operations, import_raw, appointments, schedules, work_patterns, staff_sites, patients, services,
                         opening_hours, opening_exceptions, import_refs, audit_log RESTART IDENTITY`);
   await client.query("UPDATE users SET staff_id = NULL");
   await client.query("DELETE FROM staff");
@@ -377,8 +378,9 @@ async function seedAll(client: Queryable) {
   for (const [i, s] of STAFF.entries()) {
     const id = (
       await client.query<{ id: number }>(
-        "INSERT INTO staff (name, kind, title, sort_order, color) VALUES ($1, $2, $3, $4, $5) RETURNING id",
-        [s.name, s.kind ?? "person", s.title || null, i + 1, STAFF_PALETTE[i % STAFF_PALETTE.length]],
+        "INSERT INTO staff (name, kind, title, sort_order, color, bot_offers) VALUES ($1, $2, $3, $4, $5, $6) RETURNING id",
+        // The reception bot offers general dentists and hygiene, not the specialists.
+        [s.name, s.kind ?? "person", s.title || null, i + 1, STAFF_PALETTE[i % STAFF_PALETTE.length], s.specialty === "general" || s.specialty === "hygiene"],
       )
     ).rows[0].id;
     for (const site of s.sites) await client.query("INSERT INTO staff_sites VALUES ($1, $2)", [id, site]);
@@ -960,6 +962,71 @@ async function demoSmsReminders(client: Pick<Db, "query">) {
   console.log(`demo data: ${n} SMS reminders`);
 }
 
+/**
+ * What the reception bot leaves after a few calls: two bookings at free times (tentative visits in the
+ * calendar, one for a known patient and one for a new caller), a hygiene booking, an urgent callback, another
+ * matter, and one already handled. Only once; also ticks "Bot proponuje terminy" on an older demo database.
+ */
+async function demoBotRequests(db: Db) {
+  if ((await db.query("SELECT 1 FROM bot_requests LIMIT 1")).rowCount) return;
+  await db.query(
+    `UPDATE staff SET bot_offers = true
+      WHERE NOT EXISTS (SELECT 1 FROM staff WHERE bot_offers)
+        AND (title = 'lekarz dentysta' OR title ILIKE 'higien%' OR kind = 'calendar')`,
+  );
+  const known = (
+    await db.query<{ id: number; name: string; phone: string }>(
+      `SELECT id, first_name || ' ' || last_name AS name, phone FROM patients p
+        WHERE phone IS NOT NULL AND (SELECT count(*) FROM patients q WHERE q.phone = p.phone) = 1 ORDER BY id LIMIT 1`,
+    )
+  ).rows[0];
+  const slots = await findFreeSlots(db, { site: "turek", limit: 4 });
+  const hygiene = await findFreeSlots(db, { site: "turek", kind: "higienizacja", limit: 1 });
+  const book = async (
+    slot: { start: string; end: string; staffId: number } | undefined,
+    caller: { name: string; phone: string; patientId: number | null; returning: boolean | null },
+    preferred: string,
+    minutesAgo: number,
+    hygieneVisit = false,
+  ) => {
+    let appointmentId: number | null = null;
+    if (slot) {
+      const { rows } = await db.query<{ id: number }>(
+        `INSERT INTO appointments (site_id, staff_id, patient_id, title, starts_at, ends_at, status, source, notes, created_at)
+         VALUES ('turek', $1, $2, $3, $4, $5, 'tentative', 'bot', $6, now() - $7 * interval '1 minute') RETURNING id`,
+        [
+          slot.staffId,
+          caller.patientId,
+          caller.patientId ? null : `${caller.name}, ${caller.phone}`,
+          slot.start,
+          slot.end,
+          hygieneVisit ? "Higienizacja (zgłoszenie od bota)" : "Zgłoszenie od bota",
+          minutesAgo,
+        ],
+      );
+      appointmentId = rows[0].id;
+    }
+    await db.query(
+      `INSERT INTO bot_requests (site_id, category, returning_patient, name, phone, preferred, patient_id, appointment_id, created_at)
+       VALUES ('turek', 'book', $1, $2, $3, $4, $5, $6, now() - $7 * interval '1 minute')`,
+      [caller.returning, caller.name, caller.phone, preferred, caller.patientId, appointmentId, minutesAgo],
+    );
+  };
+  if (known) await book(slots[0], { name: known.name, phone: known.phone, patientId: known.id, returning: true }, "jak najszybciej, rano", 25);
+  await book(slots[1], { name: "Karolina Nowicka", phone: "+48601234987", patientId: null, returning: false }, "wtorek albo środa", 70);
+  await book(hygiene[0], { name: "Piotr Zalewski", phone: "+48698111203", patientId: null, returning: false }, "higienizacja, popołudnie", 140, true);
+  await db.query(
+    `INSERT INTO bot_requests (site_id, category, urgent, returning_patient, name, phone, preferred, created_at) VALUES
+       ('turek', 'callback', true, true, 'Marek Wiśniewski', '+48512400311', 'jak najszybciej', now() - interval '12 minutes'),
+       ('poddebice', 'other', false, null, 'Anna Kaczmarek', '+48723555019', 'po 16:00', now() - interval '3 hours')`,
+  );
+  await db.query(
+    `INSERT INTO bot_requests (site_id, category, returning_patient, name, phone, preferred, created_at, handled_at, handled_by, outcome)
+     VALUES ('turek', 'callback', true, 'Tomasz Jankowski', '+48605777120', 'jutro rano', now() - interval '1 day',
+             now() - interval '20 hours', (SELECT id FROM users WHERE login = 'recepcja'), 'called')`,
+  );
+}
+
 /** Demo logins, all with the demo password: reception, admin, Bartosz (admin who also sees the reports the
  *  clinic does not use yet), a doctor tied to the first person in the calendar, and a hygienist tied to the first
  *  hygienist (both close their own visits). "nowy" is a login made on the server with a temporary password: it
@@ -1011,6 +1078,7 @@ try {
       await demoLogins(db);
       await demoVisitStories(db);
       await demoSmsReminders(db);
+      await demoBotRequests(db);
       await demoPatientNotes(db);
       await demoScheduleNotes(db);
       await demoMedical(db);
@@ -1044,6 +1112,7 @@ try {
   await demoLogins(db);
   await demoVisitStories(db);
   await demoSmsReminders(db);
+  await demoBotRequests(db);
   await demoPatientNotes(db);
   await demoScheduleNotes(db);
   await demoTreatmentPlans(db);

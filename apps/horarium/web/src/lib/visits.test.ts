@@ -40,3 +40,8 @@ test("a note in the calendar is named by its text, a visit by the patient, a pat
   assert.equal(isNote({ kind: "note" }), true);
   assert.equal(isNote({}), false);
 });
+
+test("a visit from the bot is confirmed in its own box; the status buttons only cancel it", () => {
+  assert.deepEqual(statusActions("tentative", true, true), ["cancelled"]);
+  assert.deepEqual(statusActions("tentative", false, false), ["cancelled"]);
+});

@@ -1,0 +1,109 @@
+// Horarium, the clinic's calendar, on the same server: free times for the agent, and the agent's requests
+// for reception. Both need HORARIUM_URL (e.g. http://app:8790 inside the clinic server's compose) and
+// BOT_API_KEY, the same key Horarium has.
+import type { BookingTicket } from "./ticket.js";
+
+export interface HorariumEnv {
+  url: string;
+  key: string;
+}
+
+export type HorariumEnvResult = { ok: true; config: HorariumEnv } | { ok: false; missing: string[] };
+
+export function resolveHorariumEnv(env: NodeJS.Dict<string> = process.env): HorariumEnvResult {
+  const url = env.HORARIUM_URL?.trim().replace(/\/+$/, "");
+  const key = env.BOT_API_KEY?.trim();
+  const missing = [!url && "HORARIUM_URL", !key && "BOT_API_KEY"].filter((item): item is string => Boolean(item));
+  return url && key ? { ok: true, config: { url, key } } : { ok: false, missing };
+}
+
+export class HorariumError extends Error {
+  readonly status: number;
+
+  constructor(status: number, message: string) {
+    super(message);
+    this.name = "HorariumError";
+    this.status = status;
+  }
+}
+
+async function call<T>(env: HorariumEnv, method: "GET" | "POST", path: string, body?: unknown, fetchImpl: typeof fetch = fetch): Promise<T> {
+  let response: Response;
+  try {
+    response = await fetchImpl(`${env.url}${path}`, {
+      method,
+      headers: { "x-bot-key": env.key, ...(body === undefined ? {} : { "content-type": "application/json" }) },
+      body: body === undefined ? undefined : JSON.stringify(body),
+      signal: AbortSignal.timeout(8_000),
+    });
+  } catch (error) {
+    throw new HorariumError(503, `horarium_unreachable: ${(error as Error).message}`);
+  }
+  const text = await response.text();
+  if (!response.ok) {
+    throw new HorariumError(response.status, text.slice(0, 300) || `horarium_http_${response.status}`);
+  }
+  return JSON.parse(text) as T;
+}
+
+export interface FreeSlot {
+  start: string;
+  end: string;
+  label: string;
+  staffId: number;
+  staff: string;
+}
+
+export interface FreeSlotQuery {
+  kind?: string;
+  part?: string;
+  from?: string;
+  staffId?: number;
+}
+
+export async function horariumFreeSlots(
+  env: HorariumEnv,
+  site: string,
+  query: FreeSlotQuery,
+  fetchImpl?: typeof fetch,
+): Promise<{ site: string; slots: FreeSlot[]; stale: boolean }> {
+  const params = new URLSearchParams({ site });
+  for (const [key, value] of Object.entries(query)) {
+    if (value !== undefined) {
+      params.set(key, String(value));
+    }
+  }
+  return call(env, "GET", `/api/bot/free-slots?${params}`, undefined, fetchImpl);
+}
+
+export interface CreatedRequest {
+  ok: true;
+  number: number;
+  tentative: boolean;
+  slotTaken: boolean;
+}
+
+export function horariumCreateRequest(
+  env: HorariumEnv,
+  ticket: BookingTicket,
+  callId?: string,
+  fetchImpl?: typeof fetch,
+): Promise<CreatedRequest> {
+  return call(
+    env,
+    "POST",
+    "/api/bot/requests",
+    {
+      site: ticket.locationId,
+      category: ticket.category,
+      name: ticket.name,
+      phone: ticket.phone,
+      returning: ticket.returning,
+      urgent: ticket.urgent,
+      preferred: ticket.slot,
+      ...(ticket.start && ticket.staffId ? { start: ticket.start, staffId: ticket.staffId, kind: ticket.kind } : {}),
+      ...(callId ? { callId } : {}),
+    },
+    fetchImpl,
+  );
+}

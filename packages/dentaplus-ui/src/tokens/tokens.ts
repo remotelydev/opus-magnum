@@ -61,6 +61,10 @@ export const color: Record<string, Pair> = {
   "calendar-off": { light: p.slate100, dark: p.slate950 },
   "calendar-on": { light: "oklch(1 0 0)", dark: p.slate900 },
   // Appointment statuses: background, accent (left border), text.
+  // "Do potwierdzenia": put in by the reception bot, waiting for reception. Almost white with a dashed sky edge.
+  "status-tentative": { light: "oklch(1 0 0)", dark: p.slate900 },
+  "status-tentative-accent": { light: p.sky600, dark: p.sky600 },
+  "status-tentative-foreground": { light: p.sky950, dark: p.sky100 },
   "status-booked": { light: p.sky100, dark: p.sky950 },
   "status-booked-accent": { light: p.sky600, dark: p.sky600 },
   "status-booked-foreground": { light: p.sky950, dark: p.sky100 },
@@ -98,7 +102,7 @@ export const calendar = {
   columnMinWidth: "10rem",
 } as const;
 
-export type AppointmentStatusToken = "booked" | "confirmed" | "arrived" | "done" | "no_show" | "cancelled";
+export type AppointmentStatusToken = "tentative" | "booked" | "confirmed" | "arrived" | "done" | "no_show" | "cancelled";
 
 /** Token name prefix for an appointment status (`no_show` -> `status-no-show`). */
 export const statusToken = (status: AppointmentStatusToken) => `status-${status.replace("_", "-")}`;

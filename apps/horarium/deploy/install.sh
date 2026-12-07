@@ -26,6 +26,9 @@ fi
 # Settings added after the first install: appended once, existing values are never changed.
 add_setting() { grep -q "^$1=" .env || { echo "$1=$2" >> .env; echo "Added $1 to deploy/.env"; }; }
 add_setting HORARIUM_TOTP_KEY "$(openssl rand -hex 32)"
+# The reception bot's key to Horarium, and the key its call transcripts are encrypted with.
+add_setting BOT_API_KEY "$(openssl rand -hex 24)"
+add_setting TRANSCRIPT_KEY "$(openssl rand -hex 32)"
 mkdir -p import
 set -a; source .env; set +a
 
@@ -37,6 +40,11 @@ if [[ -n "${HORARIUM_DOMAIN:-}" && -n "${CLOUDFLARE_API_TOKEN:-}" ]]; then
   fi
 elif [[ -n "${TUNNEL_TOKEN:-}" ]]; then
   echo "TUNNEL_TOKEN is set but HTTPS is not: run deploy/https.sh first. The tunnel stays off." >&2
+fi
+# Recepcja AI next to Horarium: RECEPTION=on in deploy/.env, plus ELEVENLABS_TOOL_SECRET,
+# ELEVENLABS_WEBHOOK_SECRET and RECEPTION_TUNNEL_TOKEN (agent.dentaplus.pl).
+if [[ "${RECEPTION:-}" == "on" ]]; then
+  COMPOSE+=(-f docker-compose.reception.yml)
 fi
 "${COMPOSE[@]}" up -d --build --remove-orphans
 for _ in $(seq 1 60); do
@@ -67,5 +75,17 @@ if [[ " ${COMPOSE[*]} " == *" docker-compose.tunnel.yml "* ]]; then
   else
     echo "The tunnel has not connected yet. Last lines:" >&2
     "${COMPOSE[@]}" logs --tail 20 cloudflared >&2
+  fi
+fi
+if [[ " ${COMPOSE[*]} " == *" docker-compose.reception.yml "* ]]; then
+  for _ in $(seq 1 30); do
+    curl -fs "http://127.0.0.1:8788/health" >/dev/null 2>&1 && break
+    sleep 2
+  done
+  if curl -fs "http://127.0.0.1:8788/health" >/dev/null 2>&1; then
+    echo "Recepcja AI is up (reception-api on 127.0.0.1:8788)."
+  else
+    echo "Recepcja AI is not answering yet. Last lines:" >&2
+    "${COMPOSE[@]}" logs --tail 30 reception >&2
   fi
 fi

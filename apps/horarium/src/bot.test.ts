@@ -1,0 +1,183 @@
+// The reception bot on the clinic server: free times, its requests, the tentative visit and reception's list.
+import assert from "node:assert/strict";
+import { after, before, describe, test } from "node:test";
+import type { FastifyInstance } from "fastify";
+import { buildApp } from "./app.js";
+import { createUser } from "./auth.js";
+import { freeSlots, slotLabel, spokenName } from "./bot.js";
+import type { Db } from "./db.js";
+import { freshDb, TEST_DATABASE_URL } from "./test-db.js";
+
+const PASSWORD = "correct-horse-battery";
+const KEY = "bot-key-for-tests-0123456789";
+const MIN = 60_000;
+
+describe("free times (pure)", () => {
+  const day = Date.parse("2026-12-08T07:00:00Z"); // Tuesday 08:00 in Warsaw
+  test("first free time per working block, clear of visits, after the earliest time", () => {
+    const windows = [
+      { staffId: 1, start: day, end: day + 6 * 60 * MIN },
+      { staffId: 2, start: day + 60 * MIN, end: day + 3 * 60 * MIN },
+    ];
+    const busy = [{ staffId: 1, start: day, end: day + 45 * MIN }];
+    const slots = freeSlots(windows, busy, { minutes: 30, earliest: day + 10 * MIN, limit: 5 });
+    assert.deepEqual(slots.map((s) => [s.staffId, (s.start - day) / MIN]), [[1, 45], [2, 60]]);
+  });
+
+  test("a part of the day holds the whole visit", () => {
+    const windows = [{ staffId: 1, start: day, end: day + 10 * 60 * MIN }];
+    const afternoon = freeSlots(windows, [], { minutes: 30, earliest: day, part: "popoludnie", limit: 1 });
+    assert.equal(slotLabel(afternoon[0].start), "wtorek 08.12 14:00");
+    const morning = freeSlots(windows, [], { minutes: 60, earliest: day + 3 * 60 * MIN + 30 * MIN, part: "rano", limit: 1 });
+    assert.deepEqual(morning, []);
+  });
+
+  test("the bot says names without titles", () => {
+    assert.equal(spokenName("lek. dent. Anna Nowak"), "Anna Nowak");
+    assert.equal(spokenName("hig. stom. Natalia Michalak"), "Natalia Michalak");
+    assert.equal(spokenName("Higienizacja"), "Higienizacja");
+  });
+});
+
+describe("reception bot", { skip: TEST_DATABASE_URL ? false : "TEST_DATABASE_URL not set" }, () => {
+  let db: Db;
+  let app: FastifyInstance;
+  let token: string;
+  let dentist: number;
+  let specialist: number;
+  let anna: number;
+  let workStart: Date;
+
+  const desk = async (method: string, url: string, payload?: unknown) => {
+    const res = await app.inject({ method: method as "GET", url, payload: payload as object, headers: { authorization: `Bearer ${token}` } });
+    return { status: res.statusCode, body: res.body ? res.json() : null };
+  };
+  const bot = async (method: string, url: string, payload?: unknown, key = KEY) => {
+    const res = await app.inject({ method: method as "GET", url, payload: payload as object, headers: { "x-bot-key": key } });
+    return { status: res.statusCode, body: res.body ? res.json() : null };
+  };
+
+  before(async () => {
+    db = await freshDb();
+    app = buildApp(db, { twoFactor: false, botKey: KEY });
+    await createUser(db, { login: "admin", name: "Admin", role: "admin", password: PASSWORD });
+    await createUser(db, { login: "recepcja", name: "Recepcja", role: "reception", password: PASSWORD });
+    const adminToken = (await app.inject({ method: "POST", url: "/api/auth/login", payload: { login: "admin", password: PASSWORD } })).json().token;
+    token = (await app.inject({ method: "POST", url: "/api/auth/login", payload: { login: "recepcja", password: PASSWORD } })).json().token;
+    const admin = (url: string, payload: unknown) =>
+      app.inject({ method: "POST", url, payload: payload as object, headers: { authorization: `Bearer ${adminToken}` } }).then((r) => r.json());
+    dentist = (await admin("/api/staff", { name: "lek. dent. Anna Lis", title: "lekarz dentysta", sites: ["turek"], botOffers: true })).id;
+    specialist = (await admin("/api/staff", { name: "lek. dent. Jan Kos", title: "lekarz dentysta, ortodonta", sites: ["turek"] })).id;
+    anna = (await desk("POST", "/api/patients", { firstName: "Anna", lastName: "Zielińska", phone: "600 111 222" })).body.id;
+    // Both work 08:00 to 14:00 (Warsaw) three days from now.
+    workStart = new Date(Date.now() + 3 * 86_400_000);
+    workStart.setUTCHours(7, 0, 0, 0);
+    const workEnd = new Date(workStart.getTime() + 6 * 60 * MIN);
+    for (const id of [dentist, specialist]) {
+      await db.query("INSERT INTO schedules (staff_id, site_id, starts_at, ends_at) VALUES ($1, 'turek', $2, $3)", [id, workStart, workEnd]);
+    }
+  });
+
+  after(async () => {
+    await app.close();
+    await db.end();
+  });
+
+  test("without the key the bot gets nothing", async () => {
+    assert.equal((await bot("GET", "/api/bot/free-slots?site=turek", undefined, "wrong-key-wrong-key-wrong")).status, 401);
+    assert.equal((await app.inject({ method: "GET", url: "/api/bot/free-slots?site=turek" })).statusCode, 401);
+    const off = buildApp(db, { twoFactor: false });
+    assert.equal((await off.inject({ method: "GET", url: "/api/bot/free-slots?site=turek", headers: { "x-bot-key": KEY } })).statusCode, 503);
+    await off.close();
+  });
+
+  test("free times come only from people ticked for the bot, around booked visits", async () => {
+    await desk("POST", "/api/appointments", { siteId: "turek", staffId: dentist, patientId: anna, startsAt: workStart.toISOString(), endsAt: new Date(workStart.getTime() + 60 * MIN).toISOString() });
+    const res = await bot("GET", `/api/bot/free-slots?site=turek&from=${workStart.toISOString().slice(0, 10)}`);
+    assert.equal(res.status, 200);
+    assert.ok(res.body.slots.length >= 1);
+    assert.ok(res.body.slots.every((s: { staffId: number }) => s.staffId === dentist));
+    assert.equal(res.body.slots[0].start, new Date(workStart.getTime() + 60 * MIN).toISOString());
+    assert.equal(res.body.slots[0].staff, "Anna Lis");
+  });
+
+  test("a booking at a free time holds it as a tentative visit; reception confirms it with a card", async () => {
+    const start = new Date(workStart.getTime() + 2 * 60 * MIN).toISOString();
+    const made = await bot("POST", "/api/bot/requests", {
+      site: "turek", category: "book", name: "Karol  Nowak", phone: "601 234 987", returning: false, preferred: "wtorek rano", start, staffId: dentist,
+    });
+    assert.equal(made.status, 201);
+    assert.equal(made.body.tentative, true);
+    const visit = (await db.query("SELECT * FROM appointments WHERE status = 'tentative'")).rows[0];
+    assert.equal(visit.source, "bot");
+    assert.equal(visit.patient_id, null);
+    assert.equal(visit.title, "Karol Nowak, +48601234987");
+    // The same time again: taken, so no second visit, but the request still reaches reception.
+    const again = await bot("POST", "/api/bot/requests", { site: "turek", category: "book", name: "Ktoś", phone: "601000111", start, staffId: dentist });
+    assert.equal(again.body.tentative, false);
+    assert.equal(again.body.slotTaken, true);
+    // The bot never offers it again.
+    const slots = await bot("GET", `/api/bot/free-slots?site=turek&from=${workStart.toISOString().slice(0, 10)}&limit=10`);
+    assert.ok(!slots.body.slots.some((s: { start: string }) => s.start === start));
+
+    const list = await desk("GET", "/api/bot-requests");
+    assert.equal(list.body.open.length, 2);
+    assert.equal((await desk("GET", "/api/bot-requests/count")).body.open, 2);
+    const row = list.body.open.find((r: { visit: unknown }) => r.visit);
+    assert.equal(row.visit.status, "tentative");
+
+    const inCalendar = (await desk("GET", `/api/appointments?site=turek&from=${workStart.toISOString()}&to=${new Date(workStart.getTime() + 86_400_000).toISOString()}`)).body;
+    assert.equal(inCalendar.find((a: { id: number }) => a.id === visit.id).botRequest.name, "Karol Nowak");
+
+    assert.equal((await desk("PATCH", `/api/appointments/${visit.id}`, { status: "booked" })).status, 400);
+    const karol = (await desk("POST", "/api/patients", { firstName: "Karol", lastName: "Nowak", phone: "601234987" })).body.id;
+    const ok = await desk("PATCH", `/api/appointments/${visit.id}`, { status: "booked", patientId: karol, notifyPatient: true });
+    assert.equal(ok.status, 200);
+    assert.match(ok.body.sms, /SMS nie został wysłany/);
+    const after = (await db.query("SELECT status, patient_id, title FROM appointments WHERE id = $1", [visit.id])).rows[0];
+    assert.deepEqual(after, { status: "booked", patient_id: karol, title: null });
+    const request = (await db.query("SELECT outcome, handled_by FROM bot_requests WHERE appointment_id = $1", [visit.id])).rows[0];
+    assert.equal(request.outcome, "booked");
+    assert.ok(request.handled_by);
+  });
+
+  test("a known caller's number fills in the card; dismissing frees the slot", async () => {
+    const start = new Date(workStart.getTime() + 4 * 60 * MIN).toISOString();
+    const made = await bot("POST", "/api/bot/requests", { site: "turek", category: "book", name: "Anna Zielińska", phone: "+48600111222", start, staffId: dentist, urgent: true });
+    const visit = (await db.query("SELECT id, patient_id FROM appointments WHERE status = 'tentative'")).rows[0];
+    assert.equal(visit.patient_id, anna);
+    const dismissed = await desk("POST", `/api/bot-requests/${made.body.number}/handle`, { outcome: "dismissed" });
+    assert.equal(dismissed.status, 200);
+    assert.equal((await db.query("SELECT status FROM appointments WHERE id = $1", [visit.id])).rows[0].status, "cancelled");
+    const reopened = await desk("POST", `/api/bot-requests/${made.body.number}/handle`, { outcome: "open" });
+    assert.equal(reopened.status, 200);
+    assert.ok((await desk("GET", "/api/bot-requests")).body.open.some((r: { id: number }) => r.id === made.body.number));
+  });
+
+  test("a chair works the opening hours only on days without its own block", async () => {
+    const chair = (await db.query("INSERT INTO staff (name, kind, bot_offers) VALUES ('Higienizacja', 'calendar', true) RETURNING id")).rows[0].id;
+    await db.query("INSERT INTO staff_sites VALUES ($1, 'turek')", [chair]);
+    await db.query("DELETE FROM opening_hours WHERE site_id = 'turek'");
+    for (let weekday = 1; weekday <= 7; weekday++) {
+      await db.query("INSERT INTO opening_hours (site_id, weekday, opens, closes) VALUES ('turek', $1, '08:00', '20:00')", [weekday]);
+    }
+    // Its own hour that day, already taken: no time that day, not the clinic's 08:00 to 20:00 instead.
+    const blockEnd = new Date(workStart.getTime() + 60 * MIN);
+    await db.query("INSERT INTO schedules (staff_id, site_id, starts_at, ends_at) VALUES ($1, 'turek', $2, $3)", [chair, workStart, blockEnd]);
+    await db.query("INSERT INTO appointments (site_id, staff_id, starts_at, ends_at) VALUES ('turek', $1, $2, $3)", [chair, workStart, blockEnd]);
+    const day = workStart.toISOString().slice(0, 10);
+    const res = await bot("GET", `/api/bot/free-slots?site=turek&kind=higienizacja&from=${day}&limit=10`);
+    assert.ok(res.body.slots.length > 0);
+    assert.ok(res.body.slots.every((s: { start: string }) => s.start.slice(0, 10) !== day));
+    assert.equal(res.body.slots[0].staff, "higienistka");
+  });
+
+  test("a specialist cannot be booked by the bot, and a callback needs no time", async () => {
+    const start = new Date(workStart.getTime() + 5 * 60 * MIN).toISOString();
+    const made = await bot("POST", "/api/bot/requests", { site: "turek", category: "book", name: "Ewa", phone: "602000000", start, staffId: specialist });
+    assert.equal(made.body.tentative, false);
+    const callback = await bot("POST", "/api/bot/requests", { site: "turek", category: "callback", name: "Ewa", phone: "602000000", preferred: "po 16" });
+    assert.equal(callback.status, 201);
+    assert.equal((await bot("POST", "/api/bot/requests", { site: "turek", category: "other", name: "Ewa", phone: "12" })).status, 400);
+  });
+});

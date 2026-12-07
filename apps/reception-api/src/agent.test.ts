@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import {
+  agentAvailabilityQuery,
   agentFirstMessage,
   agentPrompt,
   agentTicketBody,
@@ -9,7 +10,7 @@ import {
 } from "./agent.js";
 import { loadConfig } from "./config.js";
 import { toVoiceLocation } from "./script.js";
-import { buildDevTicket } from "./whatsapp.js";
+import { buildTicket } from "./ticket.js";
 
 const config = loadConfig();
 const turekConfig = config.locations.find((item) => item.id === "turek");
@@ -58,13 +59,31 @@ describe("agent tools", () => {
       urgent: true,
       reason: "ból zęba",
     });
-    const ticket = buildDevTicket(config, body);
+    const ticket = buildTicket(config, body);
     assert.equal(ticket.name, "Anna Nowak");
     assert.equal(ticket.phone, "+48500111222");
     assert.equal(ticket.category, "callback");
     assert.equal(ticket.urgent, true);
     assert.equal(ticket.returning, null);
     assert.doesNotMatch(JSON.stringify(ticket), /ból/);
+    assert.equal(ticket.start, undefined);
+  });
+
+  it("keeps the free time the caller picked, only for a booking with both start and person", () => {
+    const pick = { name: "Anna Nowak", phone: "500111222", slot: "wtorek 08.12 10:30, Jan Lis", start: "2026-12-08T09:30:00.000Z", staffId: "7", kind: "higienizacja" };
+    const ticket = buildTicket(config, agentTicketBody("turek", pick));
+    assert.equal(ticket.start, "2026-12-08T09:30:00.000Z");
+    assert.equal(ticket.staffId, 7);
+    assert.equal(ticket.kind, "higienizacja");
+    assert.equal(buildTicket(config, agentTicketBody("turek", { ...pick, staffId: undefined })).start, undefined);
+    assert.equal(buildTicket(config, agentTicketBody("turek", { ...pick, category: "callback" })).start, undefined);
+  });
+
+  it("asks Horarium only for what it knows", () => {
+    assert.deepEqual(agentAvailabilityQuery({ kind: "higienizacja", part: "rano", from: "2026-12-08", doctor: "12", x: "y" }), {
+      kind: "higienizacja", part: "rano", from: "2026-12-08", staffId: 12,
+    });
+    assert.deepEqual(agentAvailabilityQuery({ kind: "zly", from: "jutro" }), { kind: "wizyta", part: undefined, from: undefined, staffId: undefined });
   });
 });
 
@@ -77,5 +96,7 @@ describe("agent prompt", () => {
     assert.match(prompt, /sprawdz_godziny/);
     assert.match(prompt, /Nie stawiasz diagnoz/);
     assert.match(prompt, /SOR/);
+    assert.match(prompt, /nie zapisuj/);
+    assert.match(agentFirstMessage(turek), /zapisywana w formie tekstu przez 32 dni/);
   });
 });

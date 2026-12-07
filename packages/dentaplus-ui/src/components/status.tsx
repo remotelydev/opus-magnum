@@ -6,6 +6,7 @@ export type AppointmentStatusKey = AppointmentStatusToken | "deleted";
 
 /** Literal class strings so Tailwind can see them. Colours come from the status-* tokens. */
 export const STATUS_CLASSES: Record<AppointmentStatusToken, string> = {
+  tentative: "bg-status-tentative border-2 border-dashed border-status-tentative-accent text-status-tentative-foreground italic",
   booked: "bg-status-booked border-status-booked-accent text-status-booked-foreground",
   confirmed: "bg-status-confirmed border-status-confirmed-accent text-status-confirmed-foreground",
   arrived: "bg-status-arrived border-status-arrived-accent text-status-arrived-foreground font-medium",
@@ -19,6 +20,7 @@ export const STATUS_CLASSES: Record<AppointmentStatusToken, string> = {
 export const statusClasses = (status: AppointmentStatusKey) => STATUS_CLASSES[status === "deleted" ? "cancelled" : status];
 
 export const STATUS_LABEL: Record<AppointmentStatusKey, string> = {
+  tentative: "Do potwierdzenia",
   booked: "Umówiona",
   confirmed: "Potwierdzona",
   arrived: "Obecny",

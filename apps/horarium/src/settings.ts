@@ -40,6 +40,7 @@ const STAFF_COLUMNS = {
   active: "active",
   sortOrder: "sort_order",
   color: "color",
+  botOffers: "bot_offers",
 } as const;
 
 /** Column colours for new people, in order; the same list migration 003 gave existing staff. */
@@ -57,6 +58,7 @@ type StaffBody = Partial<{
   active: boolean;
   sortOrder: number;
   color: string;
+  botOffers: boolean;
   sites: string[];
 }>;
 
@@ -69,6 +71,7 @@ const staffProps = {
   active: { type: "boolean" },
   sortOrder: { type: "integer" },
   color: { type: "string", pattern: "^#[0-9a-fA-F]{6}$" },
+  botOffers: { type: "boolean" },
   sites: { type: "array", items: { type: "string" }, minItems: 1, uniqueItems: true },
 } as const;
 
@@ -86,7 +89,7 @@ function cleanStaff(body: StaffBody): StaffBody {
 }
 
 const STAFF_SELECT = `
-  SELECT st.id, st.name, st.kind, st.title, st.phone, st.email, st.active, st.sort_order, st.color,
+  SELECT st.id, st.name, st.kind, st.title, st.phone, st.email, st.active, st.sort_order, st.color, st.bot_offers,
          COALESCE(array_agg(ss.site_id ORDER BY ss.site_id) FILTER (WHERE ss.site_id IS NOT NULL), '{}') AS sites
     FROM staff st LEFT JOIN staff_sites ss ON ss.staff_id = st.id`;
 
@@ -101,6 +104,8 @@ function staffRow(r: Record<string, unknown>) {
     active: r.active,
     sortOrder: r.sort_order,
     color: r.color ?? null,
+    // The reception bot may offer this person's free times ("Bot proponuje terminy").
+    botOffers: r.bot_offers ?? false,
     sites: r.sites,
   };
 }

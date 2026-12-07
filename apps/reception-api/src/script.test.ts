@@ -75,7 +75,8 @@ describe("script fixtures", () => {
       now: mondayOpen,
       consent: "pending",
     });
-    assert.match(result.lines[0] ?? "", /nagrywana/);
+    assert.match(result.lines[0] ?? "", /zapisywana w formie tekstu/);
+    assert.doesNotMatch(result.lines[0] ?? "", /nagryw/);
     assert.match(result.lines[0] ?? "", /asystentem AI/);
     assert.match(result.lines[0] ?? "", /nie zgadzam się/i);
     assert.equal(result.transcribe, false);
