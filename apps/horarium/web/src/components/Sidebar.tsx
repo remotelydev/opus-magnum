@@ -14,6 +14,7 @@ import {
   ClockIcon,
   IdentificationIcon,
   KeyIcon,
+  PhoneArrowDownLeftIcon,
   TagIcon,
   TrashIcon,
   UsersIcon,
@@ -23,7 +24,7 @@ import type { ComponentType, ReactNode, SVGProps } from "react";
 import { worksAtDesk, type User } from "../lib/api.ts";
 import { useTheme } from "./ThemeToggle.tsx";
 
-export type View = "calendar" | "patients" | "plans" | "intake" | "sms" | "stats" | "trash" | "services" | "staff" | "schedule" | "opening" | "accounts";
+export type View = "calendar" | "patients" | "plans" | "bot" | "intake" | "sms" | "stats" | "trash" | "services" | "staff" | "schedule" | "opening" | "accounts";
 
 type Icon = ComponentType<SVGProps<SVGSVGElement>>;
 
@@ -46,7 +47,10 @@ export function Sidebar({
   onLogout,
   onClose,
   className,
+  botCount = 0,
 }: {
+  /** Requests from the reception bot nobody has handled yet: a number on "Od bota". */
+  botCount?: number;
   user: User;
   view: View;
   onView: (view: View) => void;
@@ -59,10 +63,11 @@ export function Sidebar({
   className?: string;
 }) {
   const theme = useTheme();
-  const items: Array<{ id: View; label: string; icon: Icon }> = [
+  const items: Array<{ id: View; label: string; icon: Icon; badge?: number }> = [
     { id: "calendar", label: "Terminarz", icon: CalendarDaysIcon },
     { id: "patients", label: "Pacjenci", icon: UsersIcon },
     { id: "plans", label: "Plany leczenia", icon: ClipboardDocumentCheckIcon },
+    ...(worksAtDesk(user.role) ? [{ id: "bot" as const, label: "Od bota", icon: PhoneArrowDownLeftIcon, badge: botCount }] : []),
     ...(worksAtDesk(user.role) ? [{ id: "intake" as const, label: "Rejestracje", icon: ClipboardDocumentListIcon }] : []),
     ...(worksAtDesk(user.role) ? [{ id: "sms" as const, label: "Przypomnienia SMS", icon: ChatBubbleLeftRightIcon }] : []),
     // Admins see the whole clinic, a doctor their own numbers; reception and hygienists do not see it.
@@ -130,6 +135,7 @@ export function Sidebar({
             collapsed={collapsed}
             active={view === item.id}
             onClick={() => onView(item.id)}
+            badge={item.badge}
           />
         ))}
         {settings.length > 0 &&
@@ -198,7 +204,9 @@ function Item({
   active,
   onClick,
   ariaExpanded,
+  badge,
 }: {
+  badge?: number;
   icon: Icon;
   label: string;
   title?: string;
@@ -224,8 +232,20 @@ function Item({
           : "text-muted-foreground hover:bg-muted hover:text-foreground",
       )}
     >
-      <Icon className="size-5 shrink-0" aria-hidden="true" />
+      <span className="relative shrink-0">
+        <Icon className="size-5" aria-hidden="true" />
+        {collapsed && !!badge && <span className="absolute -top-1 -right-1 size-2.5 rounded-full bg-destructive" aria-hidden="true" />}
+      </span>
       {!collapsed && <span className="truncate">{label}</span>}
+      {!!badge && (
+        <span
+          className={cx("rounded-full bg-destructive px-1.5 text-[11px] font-semibold leading-5 text-white", collapsed ? "sr-only" : "ml-auto")}
+          aria-label={`${badge} nowych`}
+          data-badge
+        >
+          {badge}
+        </span>
+      )}
     </button>
   );
 }

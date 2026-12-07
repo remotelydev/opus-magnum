@@ -1,6 +1,7 @@
 import { existsSync } from "node:fs";
 import type { FastifyInstance } from "fastify";
 import { buildApp } from "./app.js";
+import { botKeyFromEnv } from "./bot.js";
 import type { Db } from "./db.js";
 import { handleIncomingSms, startReminderLoop } from "./reminders.js";
 import { createTg200Listener, createTg200Sender, tg200FromEnv, type SmsListener } from "./sms.js";
@@ -19,6 +20,7 @@ export function createServer(db: Db, env: NodeJS.ProcessEnv, webDist: string): F
     publicOrigins: (env.PUBLIC_ORIGINS ?? "").split(",").map((o) => o.trim()).filter(Boolean),
     twoFactor,
     trustProxy: env.TRUST_PROXY?.trim() || undefined,
+    botKey: botKeyFromEnv(env),
   });
   if (!twoFactor.key) app.log.error("HORARIUM_TOTP_KEY missing or not 64 hex characters: nobody can finish logging in");
   app.log.info({ trustedNetworks: twoFactor.trustedNetworks, trustedExclude: twoFactor.trustedExclude }, "two-factor");

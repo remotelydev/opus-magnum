@@ -27,6 +27,7 @@ import { useVisitPeek, VisitPeekCard } from "./VisitPeek.tsx";
 import { BookingDialog } from "./BookingDialog.tsx";
 import { MoveDialog, OVERLAP_MOVE } from "./MoveDialog.tsx";
 import { appointmentLabel, isNote, NOTE_CLASSES } from "../lib/visits.ts";
+import { TentativeMark } from "./TentativeMark.tsx";
 import { siteAt } from "../lib/week.ts";
 
 const PX_PER_MIN = calendar.pxPerMinute;
@@ -471,6 +472,7 @@ export function DayView({
                       ) : (
                       <span className="font-medium">
                         {formatMinutes(startMin)}–{formatMinutes(endMin)}{" "}
+                        {a.status === "tentative" && <TentativeMark />}
                         {appointmentLabel(a)}
                       </span>
                       )}

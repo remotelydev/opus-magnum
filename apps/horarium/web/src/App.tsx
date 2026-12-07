@@ -7,6 +7,7 @@ import { DayView } from "./components/DayView.tsx";
 import { WeekView } from "./components/WeekView.tsx";
 import { TrashPage } from "./components/TrashPage.tsx";
 import { IntakePage } from "./components/IntakePage.tsx";
+import { BotRequestsPage } from "./components/BotRequestsPage.tsx";
 import { PatientsPage } from "./components/PatientsPage.tsx";
 import { PatientSearch } from "./components/PatientSearch.tsx";
 import { TreatmentPlansPage } from "./components/TreatmentPlansPage.tsx";
@@ -111,6 +112,19 @@ function Workspace({ user, onLogout }: { user: User; onLogout: () => void }) {
   // Links between the calendar and the patient card: the visit to open, the card to open.
   const [focusVisit, setFocusVisit] = useState<number | null>(null);
   const all = site === ALL_SITES;
+  // Unhandled calls from the reception bot, for the number on "Od bota"; checked every half minute.
+  const [botCount, setBotCount] = useState(0);
+  const desk = worksAtDesk(user.role);
+  const refreshBotCount = () => {
+    if (desk) api.botRequestCount().then((c) => setBotCount(c.open)).catch(() => {});
+  };
+  useEffect(() => {
+    refreshBotCount();
+    if (!desk) return;
+    const timer = setInterval(refreshBotCount, 30_000);
+    return () => clearInterval(timer);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [desk, view]);
 
   useEffect(() => {
     if (!menuOpen && !panelOpen) return;
@@ -136,7 +150,7 @@ function Workspace({ user, onLogout }: { user: User; onLogout: () => void }) {
 
   useEffect(() => {
     // Reference data for the calendar and patients; reloaded on return so settings changes show up.
-    if (view !== "calendar" && view !== "patients" && view !== "intake" && view !== "stats") return;
+    if (view !== "calendar" && view !== "patients" && view !== "intake" && view !== "bot" && view !== "stats") return;
     Promise.all([api.sites(), api.staff(), api.services()])
       .then(([si, st, se]) => {
         setSites(si);
@@ -316,6 +330,7 @@ function Workspace({ user, onLogout }: { user: User; onLogout: () => void }) {
           collapsed={collapsed}
           onToggleCollapsed={toggleCollapsed}
           onLogout={logout}
+          botCount={botCount}
         />
       </div>
       {menuOpen && (
@@ -329,6 +344,7 @@ function Workspace({ user, onLogout }: { user: User; onLogout: () => void }) {
             collapsed={false}
             onLogout={logout}
             onClose={() => setMenuOpen(false)}
+            botCount={botCount}
           />
         </div>
       )}
@@ -470,6 +486,8 @@ function Workspace({ user, onLogout }: { user: User; onLogout: () => void }) {
           <TrashPage site={site} sites={sites} staff={staff} onOpenVisit={openVisit} />
         ) : view === "sms" ? (
           <SmsRemindersPage canChangeSettings={user.role === "admin"} sites={sites} onOpenVisit={openVisit} onOpenPatient={(id) => openPatientCard(id)} />
+        ) : view === "bot" ? (
+          <BotRequestsPage sites={sites} onOpenVisit={openVisit} onOpenPatient={(id) => openPatientCard(id)} onCountChanged={refreshBotCount} />
         ) : view === "intake" ? (
           <IntakePage sites={sites} onOpenPatient={(id) => openPatientCard(id)} />
         ) : view === "plans" ? (

@@ -29,6 +29,7 @@ import { useVisitPeek, VisitPeekCard } from "./VisitPeek.tsx";
 import { BookingDialog } from "./BookingDialog.tsx";
 import { MoveDialog, OVERLAP_MOVE } from "./MoveDialog.tsx";
 import { appointmentLabel, isNote, NOTE_CLASSES } from "../lib/visits.ts";
+import { TentativeMark } from "./TentativeMark.tsx";
 
 const PX_PER_MIN = calendar.pxPerMinute;
 /** Six days fit an iPad held upright (6rem a day); phones scroll sideways, about three days a screen. */
@@ -416,7 +417,7 @@ export function WeekView({
                         {isNote(a) && <span aria-hidden="true">✎ </span>}
                         {formatMinutes(startMin)}
                       </span>{" "}
-                      <span className={isNote(a) ? "whitespace-pre-line" : ""}>{appointmentLabel(a)}</span>
+                      {a.status === "tentative" && <TentativeMark />}<span className={isNote(a) ? "whitespace-pre-line" : ""}>{appointmentLabel(a)}</span>
                       {a.status === "arrived" && <ArrivedMark />}
                       {a.firstVisit && a.status !== "cancelled" && a.status !== "no_show" && <FirstVisitMark />}
                       {a.smsReminder && (

@@ -3,7 +3,8 @@ import { safeCallId, type Consent, type TranscriptMessage, type TranscriptRecord
 
 export const SIGNATURE_TOLERANCE_SECONDS = 30 * 60;
 
-const OPT_OUT = /nie\s+zgadzam\s+si[eę]/i;
+// "Nie zgadzam się" after the notice, or "nie zapisuj" at any point in the call.
+const OPT_OUT = /nie\s+zgadzam\s+si[eę]|nie\s+zapisuj/i;
 
 export function isValidElevenLabsSignature(
   rawBody: Buffer,

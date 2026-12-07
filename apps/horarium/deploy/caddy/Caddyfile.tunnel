@@ -17,7 +17,8 @@
 	@kiosk path /rejestracja /rejestracja/ /api/kiosk/*
 	respond @kiosk "Rejestracja na tablecie działa tylko w klinice." 403
 	# Staff working hours and opening hours are for the reception bot inside the clinic network.
-	@clinicBot path /api/public/staff /api/public/opening-hours
+	# The reception bot's own routes too: it runs next to Horarium on this server.
+	@clinicBot path /api/public/staff /api/public/opening-hours /api/bot/*
 	respond @clinicBot 404
 
 	encode gzip

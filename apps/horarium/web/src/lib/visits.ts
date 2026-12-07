@@ -18,6 +18,8 @@ const STATUS_ACTIONS: AppointmentStatus[] = ["confirmed", "done", "no_show", "ca
  * przyszedł", "potwierdzona" and "przywróć" no longer fit: "Cofnij „Obecny”" takes it back to confirmed.
  */
 export function statusActions(status: AppointmentStatus, hasPatient: boolean, dayStarted: boolean): AppointmentStatus[] {
+  // From the bot: confirmed in its own box in the panel ("Potwierdź wizytę"), or cancelled here.
+  if (status === "tentative") return ["cancelled"];
   if (status === "arrived") return ["done", "cancelled"];
   const others = STATUS_ACTIONS.filter((s) => s !== status);
   return hasPatient && dayStarted && (status === "booked" || status === "confirmed") ? ["arrived", ...others] : others;

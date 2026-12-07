@@ -10,7 +10,7 @@ import { splitStaffName, STAFF_WITHOUT_SUFFIX } from "./versum-visits.js";
 
 const TZ = "Europe/Warsaw";
 
-export type Status = "booked" | "confirmed" | "arrived" | "cancelled" | "no_show" | "done" | "deleted";
+export type Status = "tentative" | "booked" | "confirmed" | "arrived" | "cancelled" | "no_show" | "done" | "deleted";
 export interface Term {
   startsAt: string;
   endsAt: string;
@@ -234,7 +234,7 @@ interface Names {
 
 type Logged = { at: Date; action: string; changes: Record<string, unknown> | null; user_name: string | null };
 
-const isStatus = (s: unknown): s is Status => typeof s === "string" && ["booked", "confirmed", "arrived", "cancelled", "no_show", "done", "deleted"].includes(s);
+const isStatus = (s: unknown): s is Status => typeof s === "string" && ["tentative", "booked", "confirmed", "arrived", "cancelled", "no_show", "done", "deleted"].includes(s);
 
 /** Field changes from an "appointment.update" entry: before/after when it has them, else what older entries kept. */
 function updateChanges(c: Record<string, unknown>, names: Names): Change[] {

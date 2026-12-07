@@ -28,9 +28,8 @@ export interface LocationConfig {
   email: string;
   hours: WeekHours;
   closedDates?: string[];
-  versumEmployeeIds?: number[];
-  versumHygieneCalendarIds?: number[];
-  versumNames?: Record<string, string>;
+  /** Who the voice notice names as the data controller, e.g. the company running the clinic. */
+  dataController?: string;
   services: string[];
 }
 

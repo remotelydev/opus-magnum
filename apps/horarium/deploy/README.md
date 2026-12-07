@@ -18,6 +18,19 @@ The first run creates `deploy/.env` with a random database password and a backup
 
 `install.sh` also adds `HORARIUM_TOTP_KEY` (encrypts the authenticator-app secrets) to `deploy/.env` when it is missing. Keep a copy of the key next to `RESTIC_PASSWORD`: it is not in the database backups, and without it everyone has to set up the app again.
 
+## Recepcja AI (the reception bot) on the same server
+
+`install.sh` adds `BOT_API_KEY` (the bot's key to Horarium) and `TRANSCRIPT_KEY` (encrypts call transcripts) to `deploy/.env`. Keep a copy of `TRANSCRIPT_KEY` next to `RESTIC_PASSWORD`. To run the bot next to Horarium, add these lines to `deploy/.env` and run `install.sh` again:
+
+```
+RECEPTION=on
+ELEVENLABS_TOOL_SECRET=
+ELEVENLABS_WEBHOOK_SECRET=
+RECEPTION_TUNNEL_TOKEN=
+```
+
+The two ElevenLabs values are the ones the agent was set up with (`apps/reception-api/.env` on the Mac). `RECEPTION_TUNNEL_TOKEN` is the token of the `reception-api` tunnel in Cloudflare Zero Trust; its public hostname `agent.dentaplus.pl` must point at `http://reception:8788` (not `127.0.0.1`). Stop the tunnel on the Mac first, or both answer. The bot talks to Horarium inside the compose network and keeps its transcripts in the `horarium_reception_data` volume (deleted after 32 days, not in the backups).
+
 ## First admin and logins
 
 The login is the person's e-mail. The password is a temporary one: at the first login, after setting up the second factor in the browser, the person chooses their own password, and nothing else opens until they do (`--keep-password` skips that).

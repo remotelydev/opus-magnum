@@ -1,0 +1,22 @@
+# Recepcja AI (reception-api) on the clinic server, next to Horarium. Started by Horarium's deploy/install.sh
+# when deploy/.env has RECEPTION=on (docker-compose.reception.yml). Build from the repository root:
+#   docker build -f apps/reception-api/Dockerfile -t reception-api .
+FROM node:22-slim
+
+WORKDIR /repo
+RUN corepack enable
+
+COPY package.json pnpm-lock.yaml pnpm-workspace.yaml ./
+COPY apps/reception-api ./apps/reception-api
+# Secrets come from the compose file (.env files are left out by .dockerignore).
+RUN pnpm install --frozen-lockfile --filter reception-api...
+
+ENV NODE_ENV=production \
+    TZ=Europe/Warsaw \
+    HOST=0.0.0.0 \
+    PORT=8788 \
+    TRANSCRIPTS_DIR=/data/transcripts
+EXPOSE 8788
+
+WORKDIR /repo/apps/reception-api
+CMD ["node_modules/.bin/tsx", "src/index.ts"]

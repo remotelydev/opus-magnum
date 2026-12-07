@@ -68,6 +68,7 @@ export const BACK_LABEL: Record<string, string> = {
   plans: "Powrót do planów leczenia",
   sms: "Powrót do przypomnień SMS",
   intake: "Powrót do rejestracji",
+  bot: "Powrót do zgłoszeń od bota",
   patients: "Powrót do listy pacjentów",
 };
 

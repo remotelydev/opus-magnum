@@ -17,6 +17,9 @@
   --dp-warning: oklch(0.666 0.179 58);
   --dp-calendar-off: oklch(0.968 0.007 248);
   --dp-calendar-on: oklch(1 0 0);
+  --dp-status-tentative: oklch(1 0 0);
+  --dp-status-tentative-accent: oklch(0.588 0.158 242);
+  --dp-status-tentative-foreground: oklch(0.293 0.066 243);
   --dp-status-booked: oklch(0.951 0.026 237);
   --dp-status-booked-accent: oklch(0.588 0.158 242);
   --dp-status-booked-foreground: oklch(0.293 0.066 243);
@@ -59,6 +62,9 @@
     --dp-warning: oklch(0.666 0.179 58);
     --dp-calendar-off: oklch(0.129 0.042 265);
     --dp-calendar-on: oklch(0.208 0.042 265);
+    --dp-status-tentative: oklch(0.208 0.042 265);
+    --dp-status-tentative-accent: oklch(0.588 0.158 242);
+    --dp-status-tentative-foreground: oklch(0.951 0.026 237);
     --dp-status-booked: oklch(0.293 0.066 243);
     --dp-status-booked-accent: oklch(0.588 0.158 242);
     --dp-status-booked-foreground: oklch(0.951 0.026 237);
@@ -98,6 +104,9 @@
   --dp-warning: oklch(0.666 0.179 58);
   --dp-calendar-off: oklch(0.129 0.042 265);
   --dp-calendar-on: oklch(0.208 0.042 265);
+  --dp-status-tentative: oklch(0.208 0.042 265);
+  --dp-status-tentative-accent: oklch(0.588 0.158 242);
+  --dp-status-tentative-foreground: oklch(0.951 0.026 237);
   --dp-status-booked: oklch(0.293 0.066 243);
   --dp-status-booked-accent: oklch(0.588 0.158 242);
   --dp-status-booked-foreground: oklch(0.951 0.026 237);
@@ -136,6 +145,9 @@
   --color-warning: var(--dp-warning);
   --color-calendar-off: var(--dp-calendar-off);
   --color-calendar-on: var(--dp-calendar-on);
+  --color-status-tentative: var(--dp-status-tentative);
+  --color-status-tentative-accent: var(--dp-status-tentative-accent);
+  --color-status-tentative-foreground: var(--dp-status-tentative-foreground);
   --color-status-booked: var(--dp-status-booked);
   --color-status-booked-accent: var(--dp-status-booked-accent);
   --color-status-booked-foreground: var(--dp-status-booked-foreground);

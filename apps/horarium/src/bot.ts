@@ -1,0 +1,505 @@
+// The reception bot (Recepcja AI, apps/reception-api) on the clinic server: it asks Horarium for free times
+// and leaves its requests here. A booking at a free time the caller agreed to also puts a "tentative" visit in
+// the calendar (dashed, "do potwierdzenia"), which reception confirms or cancels from the visit's panel. Every
+// request lands on reception's "Od bota" list.
+//
+// The bot's routes (/api/bot/*) need BOT_API_KEY in the x-bot-key header and are refused through the
+// Cloudflare Tunnel (deploy/caddy/Caddyfile.tunnel): the bot runs next to Horarium on the clinic server.
+import { timingSafeEqual } from "node:crypto";
+import type { FastifyInstance, FastifyReply, FastifyRequest, preHandlerAsyncHookHandler } from "fastify";
+import { audit, type Db } from "./db.js";
+import { normalizePhone } from "./phone.js";
+import { CLINIC_TZ } from "./settings.js";
+
+const MINUTE = 60_000;
+const STEP_MINUTES = 15;
+/** How far ahead the bot looks for a free time (hygiene is booked further out). */
+const HORIZON_DAYS = { wizyta: 28, higienizacja: 56 } as const;
+/** No time sooner than this after the call: reception has to see the request first. */
+export const LEAD_MINUTES = 120;
+export const VISIT_KINDS = ["wizyta", "higienizacja"] as const;
+export type VisitKind = (typeof VISIT_KINDS)[number];
+/** Length of a visit the bot books, until a service is chosen at the desk. */
+export const DEFAULT_MINUTES: Record<VisitKind, number> = { wizyta: 30, higienizacja: 60 };
+export const DAY_PARTS = ["rano", "poludnie", "popoludnie"] as const;
+export type DayPart = (typeof DAY_PARTS)[number];
+/** Start and end hour of each part of the day; the whole visit must fit in it. */
+const DAY_PART_HOURS: Record<DayPart, [number, number]> = { rano: [0, 12], poludnie: [11, 15], popoludnie: [14, 24] };
+export const CATEGORIES = ["book", "callback", "other"] as const;
+export type Category = (typeof CATEGORIES)[number];
+export const PREFERRED_MAX = 80;
+export const NAME_MAX = 80;
+/** Handled requests stay on the list this long. */
+const HANDLED_DAYS = 30;
+
+export interface Window {
+  staffId: number;
+  start: number;
+  end: number;
+}
+
+export interface Busy {
+  staffId: number;
+  start: number;
+  end: number;
+}
+
+export interface Slot {
+  staffId: number;
+  start: number;
+  end: number;
+}
+
+const clock = new Intl.DateTimeFormat("en-GB", {
+  timeZone: CLINIC_TZ,
+  year: "numeric",
+  month: "2-digit",
+  day: "2-digit",
+  hour: "2-digit",
+  minute: "2-digit",
+  hourCycle: "h23",
+});
+
+function clinicParts(ms: number) {
+  const p = Object.fromEntries(clock.formatToParts(new Date(ms)).map((x) => [x.type, x.value]));
+  return { date: `${p.year}-${p.month}-${p.day}`, day: p.day, month: p.month, hour: Number(p.hour), minute: Number(p.minute) };
+}
+
+const weekdayFmt = new Intl.DateTimeFormat("pl-PL", { timeZone: CLINIC_TZ, weekday: "long" });
+
+/** What the bot says: "wtorek 08.12 10:30". */
+export function slotLabel(ms: number): string {
+  const p = clinicParts(ms);
+  return `${weekdayFmt.format(new Date(ms))} ${p.day}.${p.month} ${String(p.hour).padStart(2, "0")}:${String(p.minute).padStart(2, "0")}`;
+}
+
+/** The name the bot says aloud: "lek. dent. Anna Nowak" becomes "Anna Nowak". */
+export function spokenName(name: string): string {
+  return name.replace(/^((lek\.|dr|hig\.|n\.|med\.|stom\.|dent\.)\s*)+/i, "").trim() || name;
+}
+
+function inDayPart(start: number, end: number, part: DayPart): boolean {
+  const [from, to] = DAY_PART_HOURS[part];
+  const s = clinicParts(start);
+  const minutes = s.hour * 60 + s.minute;
+  return minutes >= from * 60 && minutes + (end - start) / MINUTE <= to * 60;
+}
+
+/**
+ * The first free time of each window (a person's working block on one day), on a 15-minute grid from the
+ * window's start, not before `earliest`, clear of every busy period of that person, inside `part` of the day
+ * when given. Earliest first, at most `limit`.
+ */
+export function freeSlots(
+  windows: Window[],
+  busy: Busy[],
+  opts: { minutes: number; earliest: number; part?: DayPart; limit: number },
+): Slot[] {
+  const length = opts.minutes * MINUTE;
+  const step = STEP_MINUTES * MINUTE;
+  const found: Slot[] = [];
+  for (const w of windows) {
+    const taken = busy.filter((b) => b.staffId === w.staffId && b.start < w.end && b.end > w.start);
+    let start = w.start < opts.earliest ? w.start + Math.ceil((opts.earliest - w.start) / step) * step : w.start;
+    for (; start + length <= w.end; start += step) {
+      const end = start + length;
+      if (taken.some((b) => b.start < end && start < b.end)) continue;
+      if (opts.part && !inDayPart(start, end, opts.part)) continue;
+      found.push({ staffId: w.staffId, start, end });
+      break;
+    }
+  }
+  return found.sort((a, b) => a.start - b.start || a.staffId - b.staffId).slice(0, opts.limit);
+}
+
+export function botKeyFromEnv(env: NodeJS.ProcessEnv): string | null {
+  const key = env.BOT_API_KEY?.trim();
+  return key && key.length >= 16 ? key : null;
+}
+
+function sameSecret(given: unknown, expected: string): boolean {
+  if (typeof given !== "string") return false;
+  const a = Buffer.from(given);
+  const b = Buffer.from(expected);
+  return a.length === b.length && timingSafeEqual(a, b);
+}
+
+interface StaffPick {
+  id: number;
+  name: string;
+  calendar: boolean;
+}
+
+/** Who the bot may offer at a site for this kind of visit: ticked "bot proponuje" on "Pracownicy", active. */
+async function offeredStaff(db: Db, site: string, kind: VisitKind, staffId?: number): Promise<StaffPick[]> {
+  const { rows } = await db.query(
+    `SELECT st.id, st.name, st.kind = 'calendar' AS calendar
+       FROM staff st JOIN staff_sites ss ON ss.staff_id = st.id AND ss.site_id = $1
+      WHERE st.active AND st.bot_offers AND ($3::int IS NULL OR st.id = $3)
+        AND CASE WHEN $2 = 'higienizacja'
+                 THEN st.kind = 'calendar' OR coalesce(st.title, '') ILIKE 'higien%' OR st.name ILIKE 'hig.%'
+                 ELSE st.kind = 'person' AND coalesce(st.title, '') NOT ILIKE 'higien%' AND st.name NOT ILIKE 'hig.%' END
+      ORDER BY st.sort_order, st.name`,
+    [site, kind, staffId ?? null],
+  );
+  return rows;
+}
+
+/**
+ * Working blocks of these people at the site in [from, to), minus nothing yet; a chair ("Higienizacja", a
+ * calendar column) with no working block that day works the site's opening hours, holidays applied.
+ */
+async function workWindows(db: Db, site: string, staff: StaffPick[], from: number, to: number): Promise<Window[]> {
+  if (!staff.length) return [];
+  const ids = staff.map((s) => s.id);
+  const calendars = staff.filter((s) => s.calendar).map((s) => s.id);
+  const [work, open] = await Promise.all([
+    db.query<{ staff_id: number; starts_at: Date; ends_at: Date }>(
+      `SELECT staff_id, starts_at, ends_at FROM schedules
+        WHERE kind = 'work' AND site_id = $1 AND staff_id = ANY($2) AND starts_at < $4 AND ends_at > $3`,
+      // From a day earlier: a chair's block that ended this morning still means it has its own hours today.
+      [site, ids, new Date(from - 24 * 60 * MINUTE), new Date(to)],
+    ),
+    calendars.length
+      ? db.query<{ starts_at: Date; ends_at: Date }>(
+          `SELECT (d::date + coalesce(e.opens, h.opens)) AT TIME ZONE '${CLINIC_TZ}' AS starts_at,
+                  (d::date + coalesce(e.closes, h.closes)) AT TIME ZONE '${CLINIC_TZ}' AS ends_at
+             FROM generate_series(($2::timestamptz AT TIME ZONE '${CLINIC_TZ}')::date,
+                                  ($3::timestamptz AT TIME ZONE '${CLINIC_TZ}')::date, interval '1 day') d
+             LEFT JOIN opening_exceptions e ON e.site_id = $1 AND e.day = d::date
+             LEFT JOIN opening_hours h ON h.site_id = $1 AND h.weekday = extract(isodow FROM d)
+            WHERE CASE WHEN e.day IS NOT NULL THEN e.opens IS NOT NULL ELSE h.opens IS NOT NULL END`,
+          [site, new Date(from), new Date(to)],
+        )
+      : Promise.resolve({ rows: [] as { starts_at: Date; ends_at: Date }[] }),
+  ]);
+  const windows: Window[] = work.rows.map((r) => ({ staffId: r.staff_id, start: r.starts_at.getTime(), end: r.ends_at.getTime() }));
+  for (const id of calendars) {
+    const ownDays = new Set(windows.filter((w) => w.staffId === id).map((w) => clinicParts(w.start).date));
+    for (const r of open.rows) {
+      const start = r.starts_at.getTime();
+      if (!ownDays.has(clinicParts(start).date)) windows.push({ staffId: id, start, end: r.ends_at.getTime() });
+    }
+  }
+  return windows.filter((w) => w.end > from && w.start < to).sort((a, b) => a.start - b.start);
+}
+
+/** Live visits (tentative ones too) and absences of these people: times the bot must not offer. */
+async function busyPeriods(db: Db, ids: number[], from: number, to: number): Promise<Busy[]> {
+  if (!ids.length) return [];
+  const { rows } = await db.query<{ staff_id: number; starts_at: Date; ends_at: Date }>(
+    `SELECT staff_id, starts_at, ends_at FROM appointments
+      WHERE staff_id = ANY($1) AND kind = 'visit' AND status NOT IN ('cancelled', 'no_show', 'deleted')
+        AND starts_at < $3 AND ends_at > $2
+     UNION ALL
+     SELECT staff_id, starts_at, ends_at FROM schedules
+      WHERE staff_id = ANY($1) AND kind = 'absence' AND starts_at < $3 AND ends_at > $2`,
+    [ids, new Date(from), new Date(to)],
+  );
+  return rows.map((r) => ({ staffId: r.staff_id, start: r.starts_at.getTime(), end: r.ends_at.getTime() }));
+}
+
+/** Midnight in the clinic at the start of an ISO date. */
+async function clinicMidnight(db: Db, date: string): Promise<number> {
+  const { rows } = await db.query<{ at: Date }>(`SELECT ($1::date)::timestamp AT TIME ZONE '${CLINIC_TZ}' AS at`, [date]);
+  return rows[0].at.getTime();
+}
+
+export interface FreeSlotQuery {
+  site: string;
+  kind?: VisitKind;
+  part?: DayPart;
+  from?: string;
+  staffId?: number;
+  minutes?: number;
+  limit?: number;
+}
+
+export async function findFreeSlots(db: Db, q: FreeSlotQuery, now = Date.now()) {
+  const kind = q.kind ?? "wizyta";
+  const minutes = q.minutes ?? DEFAULT_MINUTES[kind];
+  const earliest = Math.max(now + LEAD_MINUTES * MINUTE, q.from ? await clinicMidnight(db, q.from) : 0);
+  const until = earliest + HORIZON_DAYS[kind] * 24 * 60 * MINUTE;
+  const staff = await offeredStaff(db, q.site, kind, q.staffId);
+  const ids = staff.map((s) => s.id);
+  const [windows, busy] = await Promise.all([workWindows(db, q.site, staff, earliest, until), busyPeriods(db, ids, earliest, until)]);
+  const byId = new Map(staff.map((s) => [s.id, s]));
+  return freeSlots(windows, busy, { minutes, earliest, part: q.part, limit: q.limit ?? 3 }).map((s) => ({
+    start: new Date(s.start).toISOString(),
+    end: new Date(s.end).toISOString(),
+    label: slotLabel(s.start),
+    staffId: s.staffId,
+    staff: kind === "higienizacja" && byId.get(s.staffId)!.calendar ? "higienistka" : spokenName(byId.get(s.staffId)!.name),
+  }));
+}
+
+/** Whether the bot may still book this person at this time: offered, at work then, nothing else there. */
+async function stillFree(db: Db, site: string, kind: VisitKind, staffId: number, start: number, end: number): Promise<boolean> {
+  const staff = await offeredStaff(db, site, kind, staffId);
+  if (!staff.length) return false;
+  const day = 24 * 60 * MINUTE;
+  const windows = await workWindows(db, site, staff, start - day, end + day);
+  if (!windows.some((w) => w.start <= start && end <= w.end)) return false;
+  const busy = await busyPeriods(db, [staffId], start, end);
+  return !busy.some((b) => b.start < end && start < b.end);
+}
+
+interface RequestBody {
+  site: string;
+  category: Category;
+  name: string;
+  phone: string;
+  returning?: boolean | null;
+  urgent?: boolean;
+  preferred?: string | null;
+  start?: string;
+  staffId?: number;
+  kind?: VisitKind;
+  minutes?: number;
+  callId?: string;
+}
+
+function oneLine(text: string | null | undefined, max: number): string | null {
+  const clean = (text ?? "").replace(/\s+/g, " ").trim();
+  return clean ? clean.slice(0, max) : null;
+}
+
+export interface BotOptions {
+  key: string | null;
+  desk: preHandlerAsyncHookHandler;
+}
+
+export function registerBot(app: FastifyInstance, db: Db, opts: BotOptions) {
+  /** The bot's own check: the shared key, and Horarium configured for it at all. */
+  const botOnly = (req: FastifyRequest, reply: FastifyReply): boolean => {
+    if (!opts.key) {
+      reply.code(503).send({ error: "BOT_API_KEY is not set on this server." });
+      return false;
+    }
+    if (!sameSecret(req.headers["x-bot-key"], opts.key)) {
+      reply.code(401).send({ error: "invalid bot key" });
+      return false;
+    }
+    return true;
+  };
+
+  // --- for the bot ---------------------------------------------------------------------------
+  app.get<{ Querystring: { site: string; kind?: VisitKind; part?: DayPart; from?: string; staffId?: number; minutes?: number; limit?: number } }>(
+    "/api/bot/free-slots",
+    {
+      config: { access: "credentials" },
+      schema: {
+        querystring: {
+          type: "object",
+          required: ["site"],
+          properties: {
+            site: { type: "string" },
+            kind: { enum: VISIT_KINDS },
+            part: { enum: DAY_PARTS },
+            from: { type: "string", format: "date" },
+            staffId: { type: "integer" },
+            minutes: { type: "integer", minimum: 5, maximum: 240 },
+            limit: { type: "integer", minimum: 1, maximum: 10 },
+          },
+        },
+      },
+    },
+    async (req, reply) => {
+      if (!botOnly(req, reply)) return reply;
+      const site = (await db.query("SELECT name FROM sites WHERE id = $1", [req.query.site])).rows[0];
+      if (!site) return reply.code(404).send({ error: "unknown site" });
+      const slots = await findFreeSlots(db, req.query);
+      return { site: site.name, slots, stale: false };
+    },
+  );
+
+  app.post<{ Body: RequestBody }>(
+    "/api/bot/requests",
+    {
+      config: { access: "credentials", audited: true },
+      schema: {
+        body: {
+          type: "object",
+          required: ["site", "category", "name", "phone"],
+          properties: {
+            site: { type: "string" },
+            category: { enum: CATEGORIES },
+            name: { type: "string", minLength: 1, maxLength: 200 },
+            phone: { type: "string", minLength: 3, maxLength: 40 },
+            returning: { type: ["boolean", "null"] },
+            urgent: { type: "boolean" },
+            preferred: { type: ["string", "null"], maxLength: 200 },
+            start: { type: "string", format: "date-time" },
+            staffId: { type: "integer" },
+            kind: { enum: VISIT_KINDS },
+            minutes: { type: "integer", minimum: 5, maximum: 240 },
+            callId: { type: "string", maxLength: 120 },
+          },
+        },
+      },
+    },
+    async (req, reply) => {
+      if (!botOnly(req, reply)) return reply;
+      const b = req.body;
+      const phone = normalizePhone(b.phone);
+      if (!phone) return reply.code(400).send({ error: "invalid_phone" });
+      const name = oneLine(b.name, NAME_MAX);
+      if (!name) return reply.code(400).send({ error: "invalid_name" });
+      if (!(await db.query("SELECT 1 FROM sites WHERE id = $1", [b.site])).rowCount) return reply.code(404).send({ error: "unknown site" });
+      // The caller's card, when exactly one card has this number (a family sharing a phone: reception picks).
+      const cards = await db.query<{ id: number }>("SELECT id FROM patients WHERE phone = $1 LIMIT 2", [phone]);
+      const patientId = cards.rows.length === 1 ? cards.rows[0].id : null;
+
+      let appointmentId: number | null = null;
+      let slotTaken = false;
+      if (b.category === "book" && b.start && b.staffId) {
+        const kind = b.kind ?? "wizyta";
+        const start = Date.parse(b.start);
+        const end = start + (b.minutes ?? DEFAULT_MINUTES[kind]) * MINUTE;
+        if (start > Date.now() && (await stillFree(db, b.site, kind, b.staffId, start, end))) {
+          try {
+            const { rows } = await db.query<{ id: number }>(
+              `INSERT INTO appointments (site_id, staff_id, patient_id, title, starts_at, ends_at, status, source, notes)
+               VALUES ($1, $2, $3, $4, $5, $6, 'tentative', 'bot', $7) RETURNING id`,
+              [b.site, b.staffId, patientId, patientId ? null : `${name}, ${phone}`, new Date(start), new Date(end), kind === "higienizacja" ? "Higienizacja (zgłoszenie od bota)" : "Zgłoszenie od bota"],
+            );
+            appointmentId = rows[0].id;
+            await audit(db, null, "appointment.create", "appointment", appointmentId, {
+              siteId: b.site,
+              staffId: b.staffId,
+              startsAt: new Date(start).toISOString(),
+              endsAt: new Date(end).toISOString(),
+              source: "bot",
+              status: "tentative",
+            });
+          } catch (error) {
+            // Someone booked it a moment ago: the request still goes to the list, without a visit.
+            if ((error as { code?: string }).code !== "23P01") throw error;
+            slotTaken = true;
+          }
+        } else {
+          slotTaken = true;
+        }
+      }
+      const { rows } = await db.query<{ id: number }>(
+        `INSERT INTO bot_requests (site_id, category, urgent, returning_patient, name, phone, preferred, patient_id, appointment_id, call_id)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10) RETURNING id`,
+        [b.site, b.category, b.urgent === true, b.returning ?? null, name, phone, oneLine(b.preferred, PREFERRED_MAX), patientId, appointmentId, b.callId ?? null],
+      );
+      // The change log keeps no name or number: they are on the request itself.
+      await audit(db, null, "bot_request.create", "bot_request", rows[0].id, {
+        siteId: b.site,
+        category: b.category,
+        urgent: b.urgent === true,
+        appointmentId,
+        knownPatient: patientId !== null,
+      });
+      return reply.code(201).send({ ok: true, number: rows[0].id, tentative: appointmentId !== null, slotTaken });
+    },
+  );
+
+  // --- for reception -------------------------------------------------------------------------
+  const REQUEST_SELECT = `
+    SELECT r.*, a.status AS visit_status, a.starts_at AS visit_starts_at, a.staff_id AS visit_staff_id, a.site_id AS visit_site_id,
+           st.name AS visit_staff_name, u.name AS handled_by_name,
+           CASE WHEN p.id IS NULL THEN NULL ELSE p.first_name || ' ' || p.last_name END AS patient_name
+      FROM bot_requests r
+      LEFT JOIN appointments a ON a.id = r.appointment_id
+      LEFT JOIN staff st ON st.id = a.staff_id
+      LEFT JOIN users u ON u.id = r.handled_by
+      LEFT JOIN patients p ON p.id = coalesce(a.patient_id, r.patient_id)`;
+
+  const requestRow = (r: Record<string, unknown>) => ({
+    id: r.id,
+    siteId: r.site_id,
+    category: r.category,
+    urgent: r.urgent,
+    returning: r.returning_patient,
+    name: r.name,
+    phone: r.phone,
+    preferred: r.preferred,
+    patientId: r.patient_id,
+    patientName: r.patient_name ?? null,
+    createdAt: (r.created_at as Date).toISOString(),
+    handledAt: r.handled_at ? (r.handled_at as Date).toISOString() : null,
+    handledBy: r.handled_by_name ?? null,
+    outcome: r.outcome ?? null,
+    visit: r.appointment_id
+      ? {
+          id: r.appointment_id,
+          status: r.visit_status,
+          startsAt: (r.visit_starts_at as Date).toISOString(),
+          staffId: r.visit_staff_id,
+          staffName: r.visit_staff_name,
+          siteId: r.visit_site_id,
+        }
+      : null,
+  });
+
+  app.get("/api/bot-requests", { config: { access: "staff" }, preHandler: opts.desk }, async () => {
+    const { rows } = await db.query(
+      `${REQUEST_SELECT}
+        WHERE r.handled_at IS NULL OR r.handled_at > now() - interval '${HANDLED_DAYS} days'
+        ORDER BY r.handled_at IS NOT NULL, r.urgent DESC, r.created_at DESC`,
+    );
+    const all = rows.map(requestRow);
+    return { open: all.filter((r) => !r.handledAt), handled: all.filter((r) => r.handledAt) };
+  });
+
+  app.get("/api/bot-requests/count", { config: { access: "staff" }, preHandler: opts.desk }, async () => {
+    const { rows } = await db.query<{ open: number; urgent: number }>(
+      "SELECT count(*)::int AS open, count(*) FILTER (WHERE urgent)::int AS urgent FROM bot_requests WHERE handled_at IS NULL",
+    );
+    return rows[0];
+  });
+
+  // "Załatwione" (reception called back, or booked it some other way) or "Odrzuć" (not needed). Dismissing a
+  // request also cancels its visit if it is still waiting for confirmation, so the slot is free again.
+  app.post<{ Params: { id: number }; Body: { outcome: "called" | "dismissed" | "open" } }>(
+    "/api/bot-requests/:id/handle",
+    {
+      config: { access: "staff", audited: true },
+      preHandler: opts.desk,
+      schema: {
+        params: { type: "object", properties: { id: { type: "integer" } } },
+        body: { type: "object", required: ["outcome"], properties: { outcome: { enum: ["called", "dismissed", "open"] } } },
+      },
+    },
+    async (req, reply) => {
+      const current = (await db.query("SELECT * FROM bot_requests WHERE id = $1", [req.params.id])).rows[0];
+      if (!current) return reply.code(404).send({ error: "Nie ma takiego zgłoszenia." });
+      const userId = req.user!.id;
+      if (req.body.outcome === "open") {
+        await db.query("UPDATE bot_requests SET handled_at = NULL, handled_by = NULL, outcome = NULL WHERE id = $1", [req.params.id]);
+        await audit(db, userId, "bot_request.reopen", "bot_request", req.params.id);
+        return { ok: true };
+      }
+      await db.query("UPDATE bot_requests SET handled_at = now(), handled_by = $2, outcome = $3 WHERE id = $1", [req.params.id, userId, req.body.outcome]);
+      await audit(db, userId, "bot_request.handle", "bot_request", req.params.id, { outcome: req.body.outcome });
+      if (req.body.outcome === "dismissed" && current.appointment_id) {
+        const cancelled = await db.query(
+          "UPDATE appointments SET status = 'cancelled', updated_at = now() WHERE id = $1 AND status = 'tentative'",
+          [current.appointment_id],
+        );
+        if (cancelled.rowCount) {
+          await audit(db, userId, "appointment.update", "appointment", current.appointment_id, {
+            fields: ["status"],
+            status: "cancelled",
+            before: { status: "tentative" },
+            after: { status: "cancelled" },
+          });
+        }
+      }
+      return { ok: true };
+    },
+  );
+}
+
+/** A tentative visit confirmed at the desk: its request is done. Called from the visit's PATCH. */
+export async function markBooked(db: Db, appointmentId: number, userId: number): Promise<void> {
+  const { rows } = await db.query<{ id: number }>(
+    "UPDATE bot_requests SET handled_at = now(), handled_by = $2, outcome = 'booked' WHERE appointment_id = $1 AND handled_at IS NULL RETURNING id",
+    [appointmentId, userId],
+  );
+  for (const r of rows) await audit(db, userId, "bot_request.handle", "bot_request", r.id, { outcome: "booked", appointmentId });
+}

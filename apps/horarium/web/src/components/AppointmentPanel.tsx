@@ -19,6 +19,7 @@ import { AppointmentHistory, createdLine } from "./AppointmentHistory.tsx";
 import { AttentionSymbol } from "./AttentionMark.tsx";
 import { MedicalPanel } from "./MedicalPanel.tsx";
 import { siteName } from "../lib/sites.ts";
+import { BotConfirm } from "./BotConfirm.tsx";
 import { CheckoutDialog } from "./CheckoutDialog.tsx";
 import { PatientPicker } from "./BookingDialog.tsx";
 import { MoveDialog, OVERLAP_MOVE } from "./MoveDialog.tsx";
@@ -233,7 +234,7 @@ function VisitPanel({
   // "Zakończ wizytę": a visit that is booked, confirmed or under way. A cancelled or no-show one is brought back
   // ("Przywróć") first, so it is not closed by mistake.
   const canFinish =
-    !!a.patientId && canClose && a.status !== "done" && a.status !== "cancelled" && a.status !== "no_show" &&
+    !!a.patientId && canClose && a.status !== "done" && a.status !== "cancelled" && a.status !== "no_show" && a.status !== "tentative" &&
     (!canEdit || actions.includes("done"));
   // A closed visit: its services and payment can be looked at and corrected.
   const canCorrect = !!a.patientId && canClose && a.status === "done";
@@ -333,7 +334,8 @@ function VisitPanel({
               {formatMinutes(start.minutes)}–{formatMinutes(end.minutes)} · {doctor} · {siteName(sites, a.siteId)}
             </p>
             <p className="text-muted-foreground">
-              {a.serviceName ?? a.title ?? "Usługa spoza cennika"} ·{" "}
+              {/* Without a card the title is already the heading (a block, or the caller from the bot): not twice. */}
+              {a.serviceName || a.patientName ? <>{a.serviceName ?? a.title ?? "Usługa spoza cennika"} · </> : null}
               <StatusBadge status={a.status} className="align-middle" />
               {a.source === "bot" ? " · umówione przez bota" : ""}
               {a.smsReminder ? ` · ${SMS_REMINDER_LABEL[a.smsReminder]}` : ""}
@@ -427,6 +429,8 @@ function VisitPanel({
           />
         )}
 
+        {canEdit && a.status === "tentative" && <BotConfirm key={a.id} appointment={a} busy={busy} run={run} />}
+
         {canEdit && (
           <>
             <section className="flex flex-wrap gap-1.5">
@@ -459,7 +463,7 @@ function VisitPanel({
         {canEdit && (
           <>
 
-            {a.patientId && a.status !== "done" && (
+            {a.patientId && a.status !== "done" && a.status !== "tentative" && (
               <section data-testid="swap-patient">
                 {!swapping ? (
                   <Button size="sm" variant="outline" disabled={busy} onClick={() => setSwapping(true)}>

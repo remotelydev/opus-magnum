@@ -12,7 +12,7 @@ import {
 import { findLocation, loadConfig } from "../src/config.js";
 import { toVoiceLocation } from "../src/script.js";
 import { loadLocalEnv } from "../src/env.js";
-import { NAME_MAX_LENGTH, SLOT_MAX_LENGTH } from "../src/whatsapp.js";
+import { NAME_MAX_LENGTH, SLOT_MAX_LENGTH } from "../src/ticket.js";
 
 loadLocalEnv();
 
@@ -93,7 +93,7 @@ const availabilityTool = {
   type: "webhook",
   name: AVAILABILITY_TOOL,
   description:
-    "Podaje najbliższe wolne terminy u dentystów albo higienistek w tym gabinecie, z kopii kalendarza. To propozycje; recepcja potwierdza termin.",
+    "Podaje najbliższe wolne terminy u dentystów albo higienistek w tym gabinecie, prosto z kalendarza kliniki. Każdy termin ma label (dzień i godzina), staff (osoba), start i staffId. Recepcja potwierdza termin.",
   response_timeout_secs: 10,
   api_schema: {
     url: `${publicUrl}/agent/availability/${location.id}`,
@@ -117,7 +117,7 @@ const availabilityTool = {
         },
         doctor: {
           type: "string",
-          description: "employeeId lekarza z poprzedniej odpowiedzi, jeśli pacjent chce konkretnego lekarza.",
+          description: "staffId lekarza z poprzedniej odpowiedzi, jeśli pacjent chce konkretnego lekarza.",
         },
       },
     },
@@ -128,7 +128,7 @@ const ticketTool = {
   type: "webhook",
   name: TICKET_TOOL,
   description:
-    "Wysyła zgłoszenie do recepcji na WhatsApp. Użyj dopiero po zebraniu wszystkich danych i potwierdzeniu numeru telefonu.",
+    "Przekazuje zgłoszenie recepcji (lista w kalendarzu kliniki). Wybrany wolny termin zostaje wstępnie zarezerwowany do potwierdzenia przez recepcję. Użyj dopiero po zebraniu wszystkich danych i potwierdzeniu numeru telefonu.",
   response_timeout_secs: 20,
   api_schema: {
     url: `${publicUrl}/agent/ticket/${location.id}`,
@@ -157,6 +157,19 @@ const ticketTool = {
         returning: {
           type: "boolean",
           description: "Czy pacjent był już w gabinecie. Pomiń, jeśli nie wiadomo.",
+        },
+        start: {
+          type: "string",
+          description: "Pole start wybranego terminu z sprawdz_wolne_terminy, przepisane dokładnie. Pomiń, jeśli nie wybrano terminu.",
+        },
+        staffId: {
+          type: "number",
+          description: "Pole staffId wybranego terminu z sprawdz_wolne_terminy. Pomiń, jeśli nie wybrano terminu.",
+        },
+        kind: {
+          type: "string",
+          enum: ["wizyta", "higienizacja"],
+          description: "Rodzaj wizyty, ten sam co w zapytaniu o wolne terminy.",
         },
       },
     },

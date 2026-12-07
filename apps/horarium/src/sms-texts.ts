@@ -5,6 +5,7 @@
 export type SmsTextKey =
   | "reminder"
   | "moved"
+  | "booked"
   | "confirmed"
   | "cancelled"
   | "noReplyCancelled"
@@ -15,6 +16,7 @@ export type SmsTextKey =
 export const SMS_TEXT_KEYS: SmsTextKey[] = [
   "reminder",
   "moved",
+  "booked",
   "confirmed",
   "cancelled",
   "noReplyCancelled",
@@ -35,6 +37,11 @@ export const SMS_TEXT_INFO: Record<SmsTextKey, { label: string; when: string; va
   moved: {
     label: "Przeniesienie wizyty",
     when: "Gdy recepcja przeniesie wizytę i wybierze „Powiadom pacjenta”.",
+    vars: ["data", "godzina", "placówka", "telefon"],
+  },
+  booked: {
+    label: "Potwierdzenie wizyty od bota",
+    when: "Gdy recepcja potwierdzi wizytę zgłoszoną przez Recepcję AI i zostawi zaznaczone „Wyślij SMS”.",
     vars: ["data", "godzina", "placówka", "telefon"],
   },
   confirmed: { label: "Po odpowiedzi TAK", when: "Gdy pacjent potwierdzi wizytę.", vars: ["data", "godzina"] },
@@ -69,6 +76,7 @@ export const SMS_TEXT_DEFAULTS: SmsTexts = {
     "W razie pytań zadzwoń: {telefon} ({placówka}).\n\n" +
     "Pozdrawiamy!",
   moved: "DentaPlus+: Państwa wizyta została przeniesiona na {data} godz. {godzina}, {placówka}. W razie pytań zadzwoń: {telefon}.",
+  booked: "DentaPlus+: potwierdzamy wizytę {data} godz. {godzina}, {placówka}. W razie zmiany prosimy o telefon: {telefon}.",
   confirmed: "DentaPlus+: dziękujemy, wizyta {data} godz. {godzina} jest potwierdzona. Do zobaczenia!",
   cancelled: "DentaPlus+: wizyta {data} godz. {godzina} została odwołana. Aby umówić nowy termin, prosimy o kontakt z rejestracją.",
   noReplyCancelled:

@@ -140,6 +140,8 @@ export interface Staff {
   sortOrder: number;
   /** Column colour, "#rrggbb"; null only for rows saved before colours existed. */
   color: string | null;
+  /** The reception bot may offer this person's free times ("Bot proponuje terminy"). */
+  botOffers?: boolean;
   sites: string[];
 }
 export type StaffInput = Omit<Staff, "id">;
@@ -355,7 +357,7 @@ export interface VisitHistoryData {
   events: VisitEvent[];
 }
 /** "deleted": in "Kosz" (deleted in Horarium), or removed in Versum before the move (history only). */
-export type AppointmentStatus = "booked" | "confirmed" | "arrived" | "cancelled" | "no_show" | "done" | "deleted";
+export type AppointmentStatus = "tentative" | "booked" | "confirmed" | "arrived" | "cancelled" | "no_show" | "done" | "deleted";
 export interface Payment {
   method: string;
   methodLabel: string | null;
@@ -402,6 +404,35 @@ export interface Appointment {
   payments?: Payment[];
   /** Services entered when the visit was closed, by name; present in the patient card. */
   services?: string[];
+  /** Put in by the reception bot ("Do potwierdzenia"): the caller as they introduced themselves. */
+  botRequest?: BotCaller | null;
+}
+export interface BotCaller {
+  id: number;
+  name: string;
+  phone: string;
+  urgent: boolean;
+  returning: boolean | null;
+  preferred: string | null;
+  createdAt: string;
+}
+/** A call the reception bot took, on reception's "Od bota" list. */
+export interface BotRequest {
+  id: number;
+  siteId: string;
+  category: "book" | "callback" | "other";
+  urgent: boolean;
+  returning: boolean | null;
+  name: string;
+  phone: string;
+  preferred: string | null;
+  patientId: number | null;
+  patientName: string | null;
+  createdAt: string;
+  handledAt: string | null;
+  handledBy: string | null;
+  outcome: "booked" | "called" | "dismissed" | null;
+  visit: { id: number; status: AppointmentStatus; startsAt: string; staffId: number; staffName: string; siteId: string } | null;
 }
 /** A visit in "Kosz": who deleted it, when, and what it was before (it comes back as that). */
 export interface TrashedAppointment extends Appointment {
@@ -748,6 +779,10 @@ export const api = {
   acceptIntake: (id: number, patientId?: number) =>
     request<{ ok: true; patientId: number }>("POST", `/api/intake/${id}/accept`, patientId ? { patientId } : {}),
   deleteIntake: (id: number) => request<{ ok: true }>("DELETE", `/api/intake/${id}`),
+  botRequests: () => request<{ open: BotRequest[]; handled: BotRequest[] }>("GET", "/api/bot-requests"),
+  botRequestCount: () => request<{ open: number; urgent: number }>("GET", "/api/bot-requests/count"),
+  handleBotRequest: (id: number, outcome: "called" | "dismissed" | "open") =>
+    request<{ ok: true }>("POST", `/api/bot-requests/${id}/handle`, { outcome }),
   kioskDevices: () => request<KioskDevice[]>("GET", "/api/kiosk-devices"),
   revokeKioskDevice: (id: number) => request<{ ok: true }>("DELETE", `/api/kiosk-devices/${id}`),
   kioskState: () => request<KioskState>("GET", "/api/kiosk/state"),

@@ -20,6 +20,7 @@ import { audit, type Db } from "./db.js";
 import { visitHistory } from "./visit-history.js";
 import { registerHiddenReports } from "./hidden-reports.js";
 import { registerIntake } from "./intake.js";
+import { markBooked, registerBot } from "./bot.js";
 import { createLoginLimiter, type LoginLimiter } from "./login-limit.js";
 import { normalizePhone } from "./phone.js";
 import { loadSmsTexts, registerReminders, sendLogged, type SmsGatewayStatus } from "./reminders.js";
@@ -58,7 +59,7 @@ const MAX_RANGE_DAYS = 42;
 /** "Kosz" shows visits deleted in the last this many days (they stay in the database for good). */
 const TRASH_DAYS = 90;
 /** Statuses that hold a slot in the calendar (the no-overlap rule's exceptions are the others). */
-const LIVE_STATUSES = new Set(["booked", "confirmed", "arrived", "done"]);
+const LIVE_STATUSES = new Set(["tentative", "booked", "confirmed", "arrived", "done"]);
 /** `site=all` in the calendar's reads: both clinics at once ("Wszystkie" in the site switcher). */
 const ALL_SITES = "all";
 /** The discreet mark's reasons; the reception UI words them (web/src/lib/attention.ts). */
@@ -246,6 +247,8 @@ function appointmentRow(r: Record<string, unknown>) {
     kind: r.kind ?? "visit",
     // "Bez SMS" on this visit: no SMS reminder goes out for it (e.g. confirmed by phone).
     noSms: r.no_sms ?? false,
+    // A visit the reception bot put in ("do potwierdzenia"): who called, as they said it.
+    botRequest: r.bot_request ?? null,
   };
 }
 
@@ -260,7 +263,10 @@ const APPOINTMENT_SELECT = `
          (a.patient_id IS NOT NULL AND NOT EXISTS (
             SELECT 1 FROM appointments e
              WHERE e.patient_id = a.patient_id AND e.id <> a.id AND e.starts_at < a.starts_at
-               AND e.status IN ('done', 'arrived'))) AS first_visit
+               AND e.status IN ('done', 'arrived'))) AS first_visit,
+         (SELECT json_build_object('id', b.id, 'name', b.name, 'phone', b.phone, 'urgent', b.urgent, 'returning', b.returning_patient,
+                                   'preferred', b.preferred, 'createdAt', b.created_at)
+            FROM bot_requests b WHERE b.appointment_id = a.id ORDER BY b.id DESC LIMIT 1) AS bot_request
     FROM appointments a
     LEFT JOIN services s ON s.id = a.service_id
     LEFT JOIN patients p ON p.id = a.patient_id`;
@@ -278,6 +284,8 @@ export interface AppOptions {
   sendSms?: SendSms;
   /** Whether the SMS gateway can send and is listening for answers, for the reminders page. */
   smsGateway?: () => SmsGatewayStatus;
+  /** Shared key the reception bot sends to /api/bot/* (BOT_API_KEY); without it the bot is refused. */
+  botKey?: string | null;
   /**
    * Second factor after the password (authenticator app, backup codes, trusted clinic computers).
    * Always on in the clinic; `false` only in tests that are not about logging in.
@@ -449,6 +457,7 @@ export function buildApp(db: Db, opts: AppOptions = {}): FastifyInstance {
   if (twoFactor) registerTwoFactor(app, db, { limiter, config: twoFactor, admin: guard(ADMIN) });
   registerAccounts(app, db, { admin: guard(ADMIN), limiter: signupLimiter, twoFactor });
   // Plans are written and ticked off by doctors and hygienists; everyone reads them and records contacts.
+  registerBot(app, db, { key: opts.botKey ?? null, desk: guard(WRITE_ROLES) });
   registerTreatmentPlans(app, db, { read: guard(ALL), plan: guard(["admin", "doctor", "hygienist"]), contact: guard(ALL) }, opts.sendSms);
 
   // --- patients ---------------------------------------------------------------------------
@@ -1184,6 +1193,7 @@ export function buildApp(db: Db, opts: AppOptions = {}): FastifyInstance {
     appointmentId: number,
     patientId: number | null,
     next: { startsAt: string; siteId: string },
+    kind: "moved" | "booked" = "moved",
   ): Promise<string> {
     const fail = async (reason: string) => {
       await audit(db, userId, "appointment.notify", "appointment", appointmentId, { channel: "sms", sent: false, reason });
@@ -1196,8 +1206,8 @@ export function buildApp(db: Db, opts: AppOptions = {}): FastifyInstance {
       [patientId, next.siteId],
     );
     if (!rows[0]?.phone) return fail("pacjent nie ma numeru telefonu");
-    const text = movedVisitText(new Date(next.startsAt), rows[0].site_name, (await loadSmsTexts(db)).moved, rows[0].site_phone ?? "");
-    const result = await sendLogged(db, opts.sendSms, rows[0].phone, text, { kind: "moved", appointmentId, patientId, userId });
+    const text = movedVisitText(new Date(next.startsAt), rows[0].site_name, (await loadSmsTexts(db))[kind], rows[0].site_phone ?? "");
+    const result = await sendLogged(db, opts.sendSms, rows[0].phone, text, { kind, appointmentId, patientId, userId });
     if (!result.sent) return fail(result.reason ?? "nieznany błąd bramki");
     await audit(db, userId, "appointment.notify", "appointment", appointmentId, { channel: "sms", sent: true });
     return `Wysłano SMS do pacjenta (${rows[0].phone}).`;
@@ -1371,7 +1381,8 @@ export function buildApp(db: Db, opts: AppOptions = {}): FastifyInstance {
       // since a closed one carries the services and the payment of the patient who came.
       const newPatient = b.patientId !== undefined && b.patientId !== current.patient_id;
       if (b.patientId !== undefined) {
-        if (note || !current.patient_id) return reply.code(400).send({ error: "Tu nie ma pacjenta do zamiany." });
+        // A visit from the bot may have no card yet: reception picks or creates it while confirming.
+        if (note || (!current.patient_id && current.status !== "tentative")) return reply.code(400).send({ error: "Tu nie ma pacjenta do zamiany." });
         if (newPatient && current.status === "done") {
           return reply.code(400).send({ error: "Wizyta jest zakończona (usługi i płatność są zapisane na tego pacjenta). Pacjenta nie można już zamienić." });
         }
@@ -1391,6 +1402,12 @@ export function buildApp(db: Db, opts: AppOptions = {}): FastifyInstance {
         title: b.title === undefined ? current.title : b.title,
         patientId: (b.patientId ?? current.patient_id) as number | null,
       };
+      // Confirming a visit the bot put in: it needs a patient's card, and the caller's name in the title goes.
+      const confirming = current.status === "tentative" && next.status !== "tentative" && LIVE_STATUSES.has(next.status);
+      if (confirming && !next.patientId) {
+        return reply.code(400).send({ error: "Najpierw wybierz albo załóż kartę pacjenta, potem potwierdź wizytę." });
+      }
+      if (confirming && b.title === undefined && current.source === "bot" && !current.patient_id) next.title = null;
       // Moving keeps the visit length unless a new end is given.
       if (b.startsAt && !b.endsAt) {
         const length = current.ends_at.getTime() - current.starts_at.getTime();
@@ -1452,7 +1469,8 @@ export function buildApp(db: Db, opts: AppOptions = {}): FastifyInstance {
         ...(changed.includes("notes") ? { notesChanged: true } : {}),
         ...(allowOverlap && !current.overlap_allowed ? { allowOverlap: true } : {}),
       });
-      const sms = notifyPatient && !note ? await notifyMoved(req.user!.id, req.params.id, next.patientId, next) : undefined;
+      if (confirming) await markBooked(db, req.params.id, req.user!.id);
+      const sms = notifyPatient && !note ? await notifyMoved(req.user!.id, req.params.id, next.patientId, next, confirming ? "booked" : "moved") : undefined;
       return { ok: true, endsAt: next.endsAt, siteId: next.siteId, warnings, ...(sms ? { sms } : {}) };
     },
   );
@@ -1527,7 +1545,7 @@ export function buildApp(db: Db, opts: AppOptions = {}): FastifyInstance {
     async (req, reply) => {
       const current = (await db.query("SELECT * FROM appointments WHERE id = $1", [req.params.id])).rows[0];
       if (!current || current.status !== "deleted" || !current.deleted_at) return reply.code(404).send({ error: "Tej wizyty nie ma w koszu." });
-      const status: string = (APPOINTMENT_STATUSES as readonly string[]).includes(current.deleted_from_status) ? current.deleted_from_status : "booked";
+      const status: string = [...APPOINTMENT_STATUSES, "tentative"].includes(current.deleted_from_status) ? current.deleted_from_status : "booked";
       const allowOverlap = req.body?.allowOverlap === true;
       if (LIVE_STATUSES.has(status) && current.kind === "visit" && !allowOverlap) {
         await assertFree(current.staff_id, current.starts_at.toISOString(), current.ends_at.toISOString(), current.id);

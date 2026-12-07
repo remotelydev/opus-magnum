@@ -174,6 +174,7 @@ function StaffForm({
     title: start.title ?? "",
     phone: start.phone ?? "",
     email: start.email ?? "",
+    botOffers: start.botOffers ?? false,
   });
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -193,6 +194,7 @@ function StaffForm({
       active: form.active,
       sortOrder: form.sortOrder,
       sites: form.sites,
+      botOffers: form.botOffers,
       ...(form.color ? { color: form.color } : {}),
     };
     setBusy(true);
@@ -282,6 +284,10 @@ function StaffForm({
           <label className="flex items-center gap-2">
             <input type="checkbox" checked={form.active} onChange={(e) => set("active", e.target.checked)} />
             Aktywny (widoczny w terminarzu)
+          </label>
+          <label className="flex items-center gap-2" title="Recepcja AI może proponować dzwoniącym wolne terminy tej osoby (lekarz albo higienizacja)">
+            <input type="checkbox" checked={form.botOffers} onChange={(e) => set("botOffers", e.target.checked)} data-testid="staff-bot-offers" />
+            Bot proponuje terminy
           </label>
           <label className="ml-auto flex items-center gap-2 text-xs text-muted-foreground">
             Kolejność kolumn

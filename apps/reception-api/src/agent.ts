@@ -1,12 +1,6 @@
 import { timingSafeEqual } from "node:crypto";
 import type { AppConfig } from "./config.js";
-import {
-  DAY_PARTS,
-  VISIT_KINDS,
-  type AvailabilityQuery,
-  type DayPart,
-  type VisitKind,
-} from "./availability.js";
+import type { FreeSlotQuery } from "./horarium.js";
 import { isClosedDate } from "./holidays.js";
 import {
   hoursSummary,
@@ -16,13 +10,13 @@ import {
   toVoiceLocation,
   type VoiceLocation,
 } from "./script.js";
-import { SLOT_MAX_LENGTH, TICKET_CATEGORIES, type DevTicketBody } from "./whatsapp.js";
+import { SLOT_MAX_LENGTH, TICKET_CATEGORIES, VISIT_KINDS, type TicketInput } from "./ticket.js";
+
+export const DAY_PARTS = ["rano", "poludnie", "popoludnie"] as const;
 
 export const HOURS_TOOL = "sprawdz_godziny";
 export const TICKET_TOOL = "wyslij_zgloszenie";
 export const AVAILABILITY_TOOL = "sprawdz_wolne_terminy";
-export const DEFAULT_VISIT_MINUTES = 30;
-export const DEFAULT_HYGIENE_MINUTES = 60;
 
 export function isValidToolSecret(header: unknown, secret: string): boolean {
   if (typeof header !== "string") {
@@ -83,7 +77,7 @@ export function hoursAnswer(
   };
 }
 
-export function agentTicketBody(locationId: string, body: unknown): DevTicketBody {
+export function agentTicketBody(locationId: string, body: unknown): TicketInput {
   const input = (body ?? {}) as Record<string, unknown>;
   const text = (key: string) => {
     const value = input[key];
@@ -100,21 +94,21 @@ export function agentTicketBody(locationId: string, body: unknown): DevTicketBod
     category: typeof input.category === "string" ? input.category : "book",
     urgent: input.urgent === true,
     returning: typeof input.returning === "boolean" ? input.returning : null,
+    // The free time the caller agreed to, copied from the availability tool's answer.
+    start: typeof input.start === "string" ? input.start : undefined,
+    staffId: typeof input.staffId === "number" ? input.staffId : typeof input.staffId === "string" && /^\d+$/.test(input.staffId) ? Number(input.staffId) : undefined,
+    kind: typeof input.kind === "string" ? input.kind : undefined,
   };
 }
 
-export function agentAvailabilityQuery(
-  query: Record<string, string | undefined>,
-  minutes: Record<VisitKind, number> = {
-    wizyta: Number(process.env.VISIT_MINUTES) || DEFAULT_VISIT_MINUTES,
-    higienizacja: Number(process.env.HYGIENE_MINUTES) || DEFAULT_HYGIENE_MINUTES,
-  },
-): AvailabilityQuery {
+/** The agent's query for free times, as Horarium takes it; anything unknown is dropped. */
+export function agentAvailabilityQuery(query: Record<string, string | undefined>): FreeSlotQuery {
   const kind = VISIT_KINDS.find((item) => item === query.kind) ?? "wizyta";
-  const part = DAY_PARTS.find((item) => item === query.part) as DayPart | undefined;
-  const fromDate = query.from && /^\d{4}-\d{2}-\d{2}$/.test(query.from) ? query.from : undefined;
-  const employeeId = query.doctor && /^\d+$/.test(query.doctor) ? Number(query.doctor) : undefined;
-  return { durationMinutes: minutes[kind], kind, part, fromDate, employeeId };
+  const part = DAY_PARTS.find((item) => item === query.part);
+  const from = query.from && /^\d{4}-\d{2}-\d{2}$/.test(query.from) ? query.from : undefined;
+  const doctor = query.doctor ?? query.staffId;
+  const staffId = doctor && /^\d+$/.test(doctor) ? Number(doctor) : undefined;
+  return { kind, part, from, staffId };
 }
 
 export function agentFirstMessage(location: VoiceLocation): string {
@@ -134,14 +128,15 @@ export function agentPrompt(config: AppConfig, location: VoiceLocation): string 
 - Godziny: ${hoursSummary(location.hours)}. W święta państwowe gabinet jest nieczynny.
 ${others ? `\nInne gabinety:\n${others}\n` : ""}
 # Zasady
-- Nie umawiasz wizyt w kalendarzu. Możesz zaproponować wolny termin z narzędzia ${AVAILABILITY_TOOL}, ale zawsze mów, że to propozycja, a recepcja potwierdzi termin SMS-em.
+- Nie umawiasz wizyt na pewno. Możesz zaproponować wolny termin z narzędzia ${AVAILABILITY_TOOL}. Wybrany termin zostaje wstępnie zarezerwowany, ale zawsze mów, że recepcja go potwierdzi SMS-em.
 - Nie stawiasz diagnoz i nie udzielasz porad medycznych. Nie pytasz o powód wizyty ani o objawy. Jeśli rozmówca sam je opisze, nie powtarzaj ich i nie zapisuj w zgłoszeniu.
 - Zanim powiesz, czy gabinet jest teraz otwarty albo kiedy będzie otwarty, zawsze użyj narzędzia ${HOURS_TOOL}. Nie zgaduj dat ani godzin.
-- Jeśli rozmówca powie "nie zgadzam się" na nagrywanie, potwierdź to jednym zdaniem i rozmawiaj dalej.
+- Rozmowa nie jest nagrywana, tylko zapisywana w formie tekstu przez 32 dni. Jeśli rozmówca powie "nie zgadzam się" albo "nie zapisuj", potwierdź jednym zdaniem, że rozmowa nie zostanie zapisana, i rozmawiaj dalej normalnie.
+- Na pytanie, co z jego danymi, odpowiedz, że szczegóły są na stronie dentaplus kropka pl ukośnik rodo i w recepcji.
 
 # Zgłoszenie wizyty
-Ustal, czy to zwykła wizyta u dentysty, czy higienizacja (skaling, piaskowanie, czyszczenie zębów). Zapytaj o preferowany dzień i porę dnia (rano, południe, popołudnie), a potem użyj ${AVAILABILITY_TOOL} z kind = "wizyta" albo "higienizacja". Jeśli podajesz "from", najpierw sprawdź dzisiejszą datę narzędziem ${HOURS_TOOL}. Zaproponuj najwyżej dwa najbliższe terminy z odpowiedzi, podając dzień, godzinę i osobę (lekarza albo higienistkę). Jeśli "stale" = true albo lista jest pusta, nie podawaj godzin, tylko zapisz preferowany dzień i porę.
-Potem zbierz po kolei: imię i nazwisko, numer telefonu, czy był(a) już u nas, czy sprawa jest pilna (tak lub nie). Powtórz numer telefonu cyfra po cyfrze i poproś o potwierdzenie. Potem użyj narzędzia ${TICKET_TOOL} z kategorią "book". W polu slot wpisz wybrany termin z lekarzem, np. "wt 27.10 10:30, Anna Nowak", albo preferowany dzień i porę. Przy higienizacji zacznij slot od słowa "higienizacja". Pole slot ma najwyżej ${SLOT_MAX_LENGTH} znaków. Jeśli narzędzie zwróci błąd invalid_slot, skróć pole slot (skrót dnia, bez tytułów) i spróbuj jeszcze raz. Gdy narzędzie odpowie, powiedz, że zgłoszenie zostało przekazane i recepcja potwierdzi termin SMS-em.
+Ustal, czy to zwykła wizyta u dentysty, czy higienizacja (skaling, piaskowanie, czyszczenie zębów). Zapytaj o preferowany dzień i porę dnia (rano, południe, popołudnie), a potem użyj ${AVAILABILITY_TOOL} z kind = "wizyta" albo "higienizacja". Jeśli podajesz "from", najpierw sprawdź dzisiejszą datę narzędziem ${HOURS_TOOL}. Zaproponuj najwyżej dwa najbliższe terminy z odpowiedzi, podając "label" (dzień i godzinę) i "staff" (lekarza albo higienistkę). Jeśli lista jest pusta albo narzędzie zwróci błąd, nie podawaj godzin, tylko zapisz preferowany dzień i porę.
+Potem zbierz po kolei: imię i nazwisko, numer telefonu, czy był(a) już u nas, czy sprawa jest pilna (tak lub nie). Powtórz numer telefonu cyfra po cyfrze i poproś o potwierdzenie. Potem użyj narzędzia ${TICKET_TOOL} z kategorią "book". W polu slot wpisz wybrany termin z lekarzem, np. "wt 27.10 10:30, Anna Nowak", albo preferowany dzień i porę. Jeśli rozmówca wybrał termin z ${AVAILABILITY_TOOL}, przepisz też dokładnie jego "start" i "staffId" oraz kind. Przy higienizacji zacznij slot od słowa "higienizacja". Pole slot ma najwyżej ${SLOT_MAX_LENGTH} znaków. Jeśli narzędzie zwróci błąd invalid_slot, skróć pole slot (skrót dnia, bez tytułów) i spróbuj jeszcze raz. Gdy narzędzie odpowie, powiedz, że zgłoszenie zostało przekazane i recepcja potwierdzi termin SMS-em. Jeśli odpowiedź ma "slotTaken" = true, powiedz, że ten termin ktoś właśnie zajął i recepcja oddzwoni z innym.
 
 # Prośba o kontakt z człowiekiem
 W tej wersji nie łączysz rozmów. Zbierz imię i nazwisko, numer telefonu i dogodną porę na telefon, a potem użyj ${TICKET_TOOL} z kategorią "callback". Powiedz, że recepcja oddzwoni.
