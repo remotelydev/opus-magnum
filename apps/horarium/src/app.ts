@@ -39,7 +39,9 @@ declare module "fastify" {
   }
 }
 
-const WRITE_ROLES: Role[] = ["admin", "reception"];
+/** The front desk: patient cards, registrations from the iPads, SMS reminders, reception settings. Hygienists
+ * have the same rights here as reception, as the clinic asked. */
+const WRITE_ROLES: Role[] = ["admin", "reception", "hygienist"];
 /**
  * Who books, edits, deletes (to the bin) and restores visits, and adds a new patient while booking:
  * everyone, as the clinic asked (reception, hygienists, doctors, admins).

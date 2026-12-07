@@ -395,7 +395,7 @@ export interface SmsGatewayStatus {
 export function registerReminders(
   app: FastifyInstance,
   db: Db,
-  /** all: anyone (one patient's "Łączność" on their card); desk: reception and admins (everyone's texts). */
+  /** all: anyone (one patient's "Łączność" on their card); desk: reception, hygienists and admins (everyone's texts). */
   guards: { desk: Guard; admin: Guard; all: Guard },
   gateway: () => SmsGatewayStatus,
 ) {
@@ -475,8 +475,8 @@ export function registerReminders(
     },
     async (req, reply) => {
       const patient = req.query.patient ?? null;
-      // One patient's texts: anyone who has the card open. Everyone's: the reminders page, reception and admins.
-      if (patient === null && req.user!.role !== "admin" && req.user!.role !== "reception") {
+      // One patient's texts: anyone who has the card open. Everyone's: the reminders page, front desk only.
+      if (patient === null && req.user!.role === "doctor") {
         return reply.code(403).send({ error: "Brak uprawnień." });
       }
       const { rows } = await db.query(

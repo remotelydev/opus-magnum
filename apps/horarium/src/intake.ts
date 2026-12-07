@@ -16,7 +16,7 @@ const KIOSK_COOKIE = "kiosk";
 const KIOSK_MAX_AGE = 400 * 24 * 3600;
 /** Sending more than this from one tablet in an hour is not patients filling in a form. */
 export const KIOSK_HOURLY_LIMIT = 30;
-const PAIR_ROLES = ["admin", "reception"];
+const PAIR_ROLES = ["admin", "reception", "hygienist"];
 
 interface Device {
   id: number;
@@ -103,7 +103,7 @@ export function registerIntake(
     }
     limiter.succeed(req.ip, login);
     if (!PAIR_ROLES.includes(user.role)) {
-      reply.code(403).send({ error: "Tablet może uruchomić recepcja albo administrator." });
+      reply.code(403).send({ error: "Tablet może uruchomić recepcja, higienistka albo administrator." });
       return null;
     }
     return user;

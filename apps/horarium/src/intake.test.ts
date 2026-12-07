@@ -29,6 +29,7 @@ describe("patient registration on the iPad", { skip: TEST_DATABASE_URL ? false :
   let app: FastifyInstance;
   let desk = "";
   let doctor = "";
+  let hygienist = "";
   let kiosk = "";
 
   async function call(method: string, url: string, auth: { bearer?: string; kiosk?: string }, payload?: unknown) {
@@ -46,6 +47,8 @@ describe("patient registration on the iPad", { skip: TEST_DATABASE_URL ? false :
     await createUser(db, { login: "dr.nowak", name: "Dr Nowak", role: "doctor", password: PASSWORD });
     desk = (await call("POST", "/api/auth/login", {}, { login: "recepcja", password: PASSWORD })).body.token;
     doctor = (await call("POST", "/api/auth/login", {}, { login: "dr.nowak", password: PASSWORD })).body.token;
+    await createUser(db, { login: "higienistka", name: "Higienistka", role: "hygienist", password: PASSWORD });
+    hygienist = (await call("POST", "/api/auth/login", {}, { login: "higienistka", password: PASSWORD })).body.token;
   });
 
   after(async () => {
@@ -93,6 +96,8 @@ describe("patient registration on the iPad", { skip: TEST_DATABASE_URL ? false :
 
   test("reception sees the registration and creates a card from it", async () => {
     assert.equal((await call("GET", "/api/intake", { bearer: doctor })).status, 403);
+    // Hygienists have reception's rights: they see the registrations too.
+    assert.equal((await call("GET", "/api/intake", { bearer: hygienist })).body.length, 1);
     const list = await call("GET", "/api/intake", { bearer: desk });
     assert.equal(list.body.length, 1);
     const item = list.body[0];

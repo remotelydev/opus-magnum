@@ -107,7 +107,8 @@ describe("SMS reminders", { skip: TEST_DATABASE_URL ? false : "TEST_DATABASE_URL
     await createUser(db, { login: "admin", name: "Admin", role: "admin", password: "correct-horse-battery" });
     await createUser(db, { login: "recepcja", name: "Recepcja", role: "reception", password: "correct-horse-battery" });
     await createUser(db, { login: "lekarz", name: "Lekarz", role: "doctor", password: "correct-horse-battery" });
-    for (const login of ["admin", "recepcja", "lekarz"]) {
+    await createUser(db, { login: "higienistka", name: "Higienistka", role: "hygienist", password: "correct-horse-battery" });
+    for (const login of ["admin", "recepcja", "lekarz", "higienistka"]) {
       const res = await app.inject({ method: "POST", url: "/api/auth/login", payload: { login, password: "correct-horse-battery" } });
       tokens[login] = res.json().token;
     }
@@ -358,6 +359,9 @@ describe("SMS reminders", { skip: TEST_DATABASE_URL ? false : "TEST_DATABASE_URL
     const body = { enabled: true, hoursBefore: 48, windowStart: "08:30", windowEnd: "19:00", replyHours: 4, noReply: "cancel" };
     assert.equal((await call("PUT", "/api/sms-reminders/settings", "recepcja", body)).status, 403);
     assert.equal((await call("GET", "/api/sms-reminders", "lekarz")).status, 403);
+    // Hygienists have reception's rights: they work the reminders list, but do not change the settings.
+    assert.equal((await call("GET", "/api/sms-reminders", "higienistka")).status, 200);
+    assert.equal((await call("PUT", "/api/sms-reminders/settings", "higienistka", body)).status, 403);
     const saved = await call("PUT", "/api/sms-reminders/settings", "admin", body);
     assert.equal(saved.status, 200);
     assert.deepEqual(saved.body, { ...body, testPhones: [] });
@@ -406,9 +410,10 @@ describe("SMS reminders", { skip: TEST_DATABASE_URL ? false : "TEST_DATABASE_URL
     await handleIncomingSms(db, send, { from: "+48600100200", text: "Tak, dziękuję" }, hours(0.5));
     await handleIncomingSms(db, send, { from: "+48600100200", text: "Do zobaczenia" }, hours(0.6));
 
-    // One patient's texts: anyone with the card open. Everyone's: reception and admins only.
+    // One patient's texts: anyone with the card open. Everyone's: the front desk (reception, hygienists, admins).
     assert.equal((await call("GET", `/api/sms-log?patient=${patientId}`, "lekarz")).status, 200);
     assert.equal((await call("GET", "/api/sms-log", "lekarz")).status, 403);
+    assert.equal((await call("GET", "/api/sms-log", "higienistka")).status, 200);
     const mine = await call("GET", `/api/sms-log?patient=${patientId}`, "recepcja");
     assert.equal(mine.status, 200);
     assert.deepEqual(

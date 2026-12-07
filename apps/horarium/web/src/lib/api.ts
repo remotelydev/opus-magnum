@@ -37,8 +37,13 @@ export interface Account {
   lastLoginAt: string | null;
 }
 export type RequestableRole = "reception" | "doctor" | "hygienist";
-/** Doctors and hygienists: they treat, they do not book. */
+/** Doctors and hygienists: they treat (dental chart, treatment plans) and are tied to a staff card. */
 export const isClinical = (role: User["role"]) => role === "doctor" || role === "hygienist";
+/**
+ * The front desk: edits patient cards, takes iPad registrations, works the SMS reminders. Reception and admins,
+ * and hygienists too (the same rights as reception, as the clinic asked); not doctors.
+ */
+export const worksAtDesk = (role: User["role"]) => role !== "doctor";
 /** Who books, edits and deletes visits in the calendar: everyone (as the clinic asked), hygienists too. */
 export const canBook = (_role: User["role"]) => true;
 
