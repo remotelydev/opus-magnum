@@ -19,7 +19,7 @@ import { StaffPage } from "./components/StaffPage.tsx";
 import { StatisticsPage } from "./components/StatisticsPage.tsx";
 import { ChangePassword, Login } from "./components/Login.tsx";
 import { BottomNav, Sidebar, type View } from "./components/Sidebar.tsx";
-import { api, ApiError, canBook, closesVisitsOf, isClinical, seesHiddenReports, type Appointment, type Service, type Site, type Staff, type User } from "./lib/api.ts";
+import { api, ApiError, canBook, closesVisitsOf, seesHiddenReports, worksAtDesk, type Appointment, type Service, type Site, type Staff, type User } from "./lib/api.ts";
 import { only, readChoice, saveChoice, selectedIds, showAll, workHours, workingIds, type ColumnChoice } from "./lib/columns.ts";
 import { readCollapsed, saveCollapsed } from "./lib/sidebar.ts";
 import { ALL_SITES, calendarColumns, siteColor } from "./lib/sites.ts";
@@ -485,7 +485,7 @@ function Workspace({ user, onLogout }: { user: User; onLogout: () => void }) {
             services={services}
             site={site}
             staff={staff}
-            canEdit={!isClinical(user.role)}
+            canEdit={worksAtDesk(user.role)}
             canBook={canBook(user.role)}
             canSeeHistory={user.role === "admin"}
             canSetOrigin={seesHiddenReports(user)}

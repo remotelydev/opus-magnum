@@ -20,7 +20,7 @@ import {
   XMarkIcon,
 } from "@heroicons/react/24/outline";
 import type { ComponentType, ReactNode, SVGProps } from "react";
-import { isClinical, type User } from "../lib/api.ts";
+import { worksAtDesk, type User } from "../lib/api.ts";
 import { useTheme } from "./ThemeToggle.tsx";
 
 export type View = "calendar" | "patients" | "plans" | "intake" | "sms" | "stats" | "trash" | "services" | "staff" | "schedule" | "opening" | "accounts";
@@ -63,8 +63,8 @@ export function Sidebar({
     { id: "calendar", label: "Terminarz", icon: CalendarDaysIcon },
     { id: "patients", label: "Pacjenci", icon: UsersIcon },
     { id: "plans", label: "Plany leczenia", icon: ClipboardDocumentCheckIcon },
-    ...(!isClinical(user.role) ? [{ id: "intake" as const, label: "Rejestracje", icon: ClipboardDocumentListIcon }] : []),
-    ...(!isClinical(user.role) ? [{ id: "sms" as const, label: "Przypomnienia SMS", icon: ChatBubbleLeftRightIcon }] : []),
+    ...(worksAtDesk(user.role) ? [{ id: "intake" as const, label: "Rejestracje", icon: ClipboardDocumentListIcon }] : []),
+    ...(worksAtDesk(user.role) ? [{ id: "sms" as const, label: "Przypomnienia SMS", icon: ChatBubbleLeftRightIcon }] : []),
     // Admins see the whole clinic, a doctor their own numbers; reception and hygienists do not see it.
     ...(user.role === "admin" || user.role === "doctor" ? [{ id: "stats" as const, label: "Statystyki", icon: ChartBarIcon }] : []),
     // Deleted visits, for everyone: anyone deletes a visit, so anyone brings one back.

@@ -161,6 +161,8 @@ describe("horarium API", { skip: TEST_DATABASE_URL ? false : "TEST_DATABASE_URL 
     });
     assert.equal(created.status, 201);
     assert.equal((await call("PATCH", `/api/patients/${created.body.id}`, "dr.kowalska", { notes: "x" })).status, 403);
+    // Hygienists have reception's rights, so they edit the card too.
+    assert.equal((await call("PATCH", `/api/patients/${created.body.id}`, "higienistka", { notes: "x" })).status, 200);
     assert.equal(
       (await call("POST", "/api/patients", "recepcja.turek", { firstName: "A", lastName: "B", phone: "12" })).status,
       400,
