@@ -26,6 +26,6 @@ if [[ "${1:-}" == "--check" ]]; then
 fi
 
 docker compose exec -T db pg_dump -U horarium -Fc horarium \
-  | "${RESTIC[@]}" backup --stdin --stdin-filename horarium.dump --tag horarium
-"${RESTIC[@]}" forget --tag horarium --keep-daily 14 --keep-weekly 8 --keep-monthly 12 --prune
+  | "${RESTIC[@]}" backup --stdin --stdin-filename horarium.dump --tag horarium --host horarium
+"${RESTIC[@]}" forget --tag horarium --group-by tags --keep-daily 14 --keep-weekly 8 --keep-monthly 12 --prune
 echo "Backup done $(date -Is)"
