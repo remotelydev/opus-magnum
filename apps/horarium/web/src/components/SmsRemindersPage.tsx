@@ -34,8 +34,11 @@ export function SmsRemindersPage({
   sites,
   onOpenVisit,
   onOpenPatient,
+  onCountChanged,
 }: {
   canChangeSettings: boolean;
+  /** Something was marked done: the number on "Przypomnienia SMS" in the menu goes down at once. */
+  onCountChanged?: () => void;
   sites: Site[];
   onOpenVisit: (siteId: string, day: string, appointmentId: number) => void;
   onOpenPatient: (patientId: number) => void;
@@ -53,6 +56,18 @@ export function SmsRemindersPage({
       .catch((e: Error) => setError(e.message));
   }, []);
   useEffect(load, [load]);
+  // New answers and unanswered reminders arrive while the page is open: refresh the lists every half
+  // minute, like the number in the menu, so reception does not have to reload. Settings and texts keep
+  // their objects, so an admin's unsaved edits in those forms are not reset.
+  useEffect(() => {
+    const timer = setInterval(() => {
+      api
+        .smsReminders()
+        .then((fresh) => setData((prev) => (prev ? { ...fresh, settings: prev.settings, texts: prev.texts, preview: prev.preview } : fresh)))
+        .catch(() => {});
+    }, 30_000);
+    return () => clearInterval(timer);
+  }, []);
 
   const siteName = (id: string) => sites.find((s) => s.id === id)?.name ?? id;
   const open = (siteId: string, startsAt: string, id: number) => onOpenVisit(siteId, toClinicTime(startsAt).date, id);
@@ -60,6 +75,7 @@ export function SmsRemindersPage({
     try {
       await fn();
       load();
+      onCountChanged?.();
     } catch (e) {
       setError((e as Error).message);
     }

@@ -299,8 +299,13 @@ describe("SMS reminders", { skip: TEST_DATABASE_URL ? false : "TEST_DATABASE_URL
     const list = await call("GET", "/api/sms-reminders", "recepcja");
     assert.equal(list.body.attention[0].status, "unclear");
     assert.equal(list.body.inbox.length, 2);
+    // The number in the menu agrees with the lists: one visit to call, plus the unread unclear answers.
+    const unread = list.body.inbox.filter((m: { handled: boolean; outcome: string }) => !m.handled && ["unclear", "unmatched"].includes(m.outcome)).length;
+    const count = (await call("GET", "/api/sms-reminders/count", "recepcja")).body;
+    assert.deepEqual(count, { open: 1 + unread, attention: 1, inbox: unread });
     assert.equal((await call("POST", `/api/sms-reminders/${list.body.attention[0].reminderId}/done`, "recepcja")).status, 200);
     assert.equal((await call("GET", "/api/sms-reminders", "recepcja")).body.attention.length, 0);
+    assert.equal((await call("GET", "/api/sms-reminders/count", "recepcja")).body.attention, 0);
     // A later clear answer still counts.
     assert.equal(await handleIncomingSms(db, send, { from: "+48600100200", text: "tak" }, hours(2)), "confirmed");
     assert.equal(await statusOf(id), "confirmed");
@@ -321,7 +326,9 @@ describe("SMS reminders", { skip: TEST_DATABASE_URL ? false : "TEST_DATABASE_URL
     assert.equal(outbox.length, 0);
     const inbox = (await call("GET", "/api/sms-reminders", "recepcja")).body.inbox;
     assert.equal(inbox[0].outcome, "unmatched");
+    assert.equal((await call("GET", "/api/sms-reminders/count", "recepcja")).body.inbox, 1);
     assert.equal((await call("POST", `/api/sms-inbox/${inbox[0].id}/done`, "recepcja")).status, 200);
+    assert.equal((await call("GET", "/api/sms-reminders/count", "recepcja")).body.open, 0);
     assert.equal((await call("GET", "/api/sms-reminders", "recepcja")).body.inbox[0].handled, true);
   });
 
@@ -359,6 +366,7 @@ describe("SMS reminders", { skip: TEST_DATABASE_URL ? false : "TEST_DATABASE_URL
     const body = { enabled: true, hoursBefore: 48, windowStart: "08:30", windowEnd: "19:00", replyHours: 4, noReply: "cancel" };
     assert.equal((await call("PUT", "/api/sms-reminders/settings", "recepcja", body)).status, 403);
     assert.equal((await call("GET", "/api/sms-reminders", "lekarz")).status, 403);
+    assert.equal((await call("GET", "/api/sms-reminders/count", "lekarz")).status, 403);
     // Hygienists have reception's rights: they work the reminders list, but do not change the settings.
     assert.equal((await call("GET", "/api/sms-reminders", "higienistka")).status, 200);
     assert.equal((await call("PUT", "/api/sms-reminders/settings", "higienistka", body)).status, 403);

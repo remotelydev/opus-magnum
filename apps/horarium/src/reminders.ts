@@ -391,6 +391,14 @@ export interface SmsGatewayStatus {
   receiving: boolean;
 }
 
+// Reception's "Do obsłużenia" list and the number on "Przypomnienia SMS" in the menu: one definition, so
+// the two always agree. ATTENTION_WHERE reads `sms_reminders r` joined with its visit `a`.
+const ATTENTION_WHERE = `r.status IN ('no_reply', 'unclear', 'failed') AND r.handled_at IS NULL
+          AND a.starts_at > now() - interval '1 day'
+          AND a.status IN ('booked', 'confirmed')`;
+// Patients' texts Horarium could not act on and nobody has read yet ("Przeczytane"), from the last 14 days.
+const UNREAD_INBOX_WHERE = `i.received_at > now() - interval '14 days' AND i.handled_at IS NULL AND i.outcome IN ('unclear', 'unmatched')`;
+
 /** Settings page and reception's lists: reminders to call about, and answers Horarium could not act on. */
 export function registerReminders(
   app: FastifyInstance,
@@ -411,9 +419,7 @@ export function registerReminders(
          FROM sms_reminders r
          JOIN appointments a ON a.id = r.appointment_id AND a.starts_at = r.starts_at
          LEFT JOIN patients p ON p.id = a.patient_id
-        WHERE r.status IN ('no_reply', 'unclear', 'failed') AND r.handled_at IS NULL
-          AND a.starts_at > now() - interval '1 day'
-          AND a.status IN ('booked', 'confirmed')
+        WHERE ${ATTENTION_WHERE}
         ORDER BY a.starts_at
         LIMIT 200`,
     );
@@ -462,6 +468,18 @@ export function registerReminders(
       preview: reminderText(new Date(Date.now() + settings.hoursBefore * 3_600_000), settings.noReply, texts, firstSite[0]?.name ?? "", firstSite[0]?.phone ?? ""),
       texts: SMS_TEXT_KEYS.map((key) => ({ key, body: texts[key], default: SMS_TEXT_DEFAULTS[key], ...SMS_TEXT_INFO[key] })),
     };
+  });
+
+  // The red number on "Przypomnienia SMS": visits to call about plus unread texts. Polled by every desk screen.
+  app.get("/api/sms-reminders/count", { config: { access: "staff" }, preHandler: guards.desk }, async () => {
+    const { rows } = await db.query<{ attention: number; inbox: number }>(
+      `SELECT (SELECT count(*)::int FROM sms_reminders r
+                 JOIN appointments a ON a.id = r.appointment_id AND a.starts_at = r.starts_at
+                WHERE ${ATTENTION_WHERE}) AS attention,
+              (SELECT count(*)::int FROM sms_inbox i WHERE ${UNREAD_INBOX_WHERE}) AS inbox`,
+    );
+    const { attention, inbox } = rows[0];
+    return { open: attention + inbox, attention, inbox };
   });
 
   // "Łączność": texts sent to patients and their answers, newest first. Without `patient`, everyone's
