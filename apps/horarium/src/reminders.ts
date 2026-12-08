@@ -1,5 +1,6 @@
-// SMS visit reminders. About a day before a visit the patient gets a text; an answer of TAK confirms
-// the visit, NIE cancels it, and the clinic chooses what happens when nobody answers ("brak odpowiedzi").
+// SMS visit reminders. The day before a visit, at a set hour (08:00), the patient gets a text; an answer
+// of TAK confirms the visit, NIE cancels it, and the clinic chooses what happens when nobody has answered
+// by a second set hour that day (18:00, "brak odpowiedzi").
 // A loop in the server (every few minutes) sends what is due; the gateway listener hands answers to
 // `handleIncomingSms`. Logs never carry phone numbers or message text.
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
@@ -23,10 +24,12 @@ export type NoReplyPolicy = "keep" | "cancel";
 
 export interface ReminderSettings {
   enabled: boolean;
-  hoursBefore: number;
+  /** Clinic-local time, the day before the visit, from which the reminder goes out ("08:00"). */
+  remindAt: string;
+  /** Clinic-local time, the day before the visit, when an unanswered reminder counts as "brak odpowiedzi" ("18:00"). */
+  cancelAt: string;
   windowStart: string;
   windowEnd: string;
-  replyHours: number;
   noReply: NoReplyPolicy;
   /** Test mode: when not empty, reminders go only to these numbers (E.164); other visits wait untouched. */
   testPhones: string[];
@@ -47,6 +50,11 @@ const MAX_ATTEMPTS = 3;
 const RETRY_AFTER_MINUTES = 15;
 /** A visit closer than this is never cancelled for lack of an answer: too short a notice. */
 const MIN_CANCEL_NOTICE_MS = 2 * 3_600_000;
+/**
+ * A reminder sent later than this before the "brak odpowiedzi" hour (a visit booked late in the day) is
+ * never cancelled for lack of an answer: the patient had no fair time to reply. Reception sees it instead.
+ */
+const MIN_REPLY_MINUTES = 60;
 const BATCH = 50;
 
 const CLINIC_TZ = "Europe/Warsaw";
@@ -138,10 +146,10 @@ export async function loadReminderSettings(db: Pick<Db, "query">): Promise<Remin
   const r = rows[0];
   return {
     enabled: r.enabled,
-    hoursBefore: r.hours_before,
+    remindAt: hhmm(r.remind_at),
+    cancelAt: hhmm(r.cancel_at),
     windowStart: hhmm(r.window_start),
     windowEnd: hhmm(r.window_end),
-    replyHours: r.reply_hours,
     noReply: r.no_reply,
     testPhones: r.test_phones ?? [],
   };
@@ -167,6 +175,10 @@ export async function sendLogged(
   return result;
 }
 
+/** SQL: `clock` (a time parameter) on the clinic-local day before the visit `startsAt`, as a timestamptz. */
+const dayBeforeAt = (startsAt: string, clock: string) =>
+  `((((${startsAt}) AT TIME ZONE '${CLINIC_TZ}')::date - 1 + ${clock}::time) AT TIME ZONE '${CLINIC_TZ}')`;
+
 export interface TickResult {
   sent: number;
   failed: number;
@@ -186,7 +198,8 @@ export async function remindersTick(db: Db, send: SendSms, now = new Date()): Pr
   const texts = await loadSmsTexts(db);
 
   if (daytime) {
-    // Due: a booked (not yet confirmed) patient visit within `hoursBefore`, far enough ahead to answer,
+    // Due: a booked (not yet confirmed) patient visit from `remindAt` the day before it (a visit booked
+    // later than that, also for the same day, gets its reminder right away), far enough ahead to answer,
     // of a patient without "brak przypomnienia", not marked "bez SMS" on the visit itself,
     // with no reminder for this start time yet, or one whose send failed and may be retried.
     const { rows: due } = await db.query(
@@ -197,14 +210,14 @@ export async function remindersTick(db: Db, send: SendSms, now = new Date()): Pr
          LEFT JOIN sms_reminders r ON r.appointment_id = a.id AND r.starts_at = a.starts_at
         WHERE a.status = 'booked' AND a.kind = 'visit' AND coalesce(p.phone, '') <> '' AND NOT p.no_reminders AND NOT a.no_sms
           AND a.starts_at > $1::timestamptz + interval '2 hours'
-          AND a.starts_at <= $1::timestamptz + make_interval(hours => $2)
+          AND $1::timestamptz >= ${dayBeforeAt("a.starts_at", "$2")}
           AND (r.id IS NULL OR (r.status = 'failed' AND r.attempts < $3
                                 AND r.updated_at < $1::timestamptz - make_interval(mins => $4)))
           AND (cardinality($5::text[]) = 0 OR right(regexp_replace(p.phone, '\\D', '', 'g'), 9) = ANY($5::text[]))
         ORDER BY a.starts_at
         LIMIT ${BATCH}`,
       // Compared by the last 9 digits, however the card spells the number.
-      [now, settings.hoursBefore, MAX_ATTEMPTS, RETRY_AFTER_MINUTES, settings.testPhones.map((n) => n.replace(/\D/g, "").slice(-9))],
+      [now, settings.remindAt, MAX_ATTEMPTS, RETRY_AFTER_MINUTES, settings.testPhones.map((n) => n.replace(/\D/g, "").slice(-9))],
     );
     for (const visit of due) {
       const phone = normalizePhone(visit.phone);
@@ -238,19 +251,23 @@ export async function remindersTick(db: Db, send: SendSms, now = new Date()): Pr
     }
   }
 
-  // "Brak odpowiedzi": reminders sent at least `replyHours` ago, or visits about to start, still unanswered.
-  // A visit switched to "bez SMS" after its reminder went out (confirmed by phone) is left alone.
+  // "Brak odpowiedzi": reminders still unanswered at `cancelAt` the day before the visit (when they went
+  // out at least an hour before it), or visits about to start. A visit switched to "bez SMS" after its
+  // reminder went out (confirmed by phone) is left alone.
   const { rows: silent } = await db.query(
-    `SELECT r.id, r.appointment_id, r.phone, a.starts_at
+    `SELECT r.id, r.appointment_id, r.phone, a.starts_at,
+            ($1::timestamptz >= d.at AND r.sent_at <= d.at - make_interval(mins => $3)) AS past_deadline
        FROM sms_reminders r
        JOIN appointments a ON a.id = r.appointment_id AND a.starts_at = r.starts_at
+       CROSS JOIN LATERAL (SELECT ${dayBeforeAt("a.starts_at", "$2")} AS at) d
       WHERE r.status = 'sent' AND a.status = 'booked' AND NOT a.no_sms AND a.starts_at > $1
-        AND (r.sent_at <= $1::timestamptz - make_interval(hours => $2) OR a.starts_at <= $1::timestamptz + interval '2 hours')`,
-    [now, settings.replyHours],
+        AND (($1::timestamptz >= d.at AND r.sent_at <= d.at - make_interval(mins => $3))
+             OR a.starts_at <= $1::timestamptz + interval '2 hours')`,
+    [now, settings.cancelAt, MIN_REPLY_MINUTES],
   );
   for (const r of silent) {
     const canCancel =
-      settings.noReply === "cancel" && daytime && r.starts_at.getTime() - now.getTime() >= MIN_CANCEL_NOTICE_MS;
+      settings.noReply === "cancel" && r.past_deadline && daytime && r.starts_at.getTime() - now.getTime() >= MIN_CANCEL_NOTICE_MS;
     if (!canCancel) {
       // Too late to cancel fairly, or at night: keep the visit and leave it to reception.
       const overdue = r.starts_at.getTime() - now.getTime() < MIN_CANCEL_NOTICE_MS;
@@ -459,7 +476,7 @@ export function registerReminders(
         siteId: i.site_id ?? null,
         patientName: i.patient_name,
       })),
-      preview: reminderText(new Date(Date.now() + settings.hoursBefore * 3_600_000), settings.noReply, texts, firstSite[0]?.name ?? "", firstSite[0]?.phone ?? ""),
+      preview: reminderText(new Date(Date.now() + 24 * 3_600_000), settings.noReply, texts, firstSite[0]?.name ?? "", firstSite[0]?.phone ?? ""),
       texts: SMS_TEXT_KEYS.map((key) => ({ key, body: texts[key], default: SMS_TEXT_DEFAULTS[key], ...SMS_TEXT_INFO[key] })),
     };
   });
@@ -579,13 +596,13 @@ export function registerReminders(
         body: {
           type: "object",
           additionalProperties: false,
-          required: ["enabled", "hoursBefore", "windowStart", "windowEnd", "replyHours", "noReply"],
+          required: ["enabled", "remindAt", "cancelAt", "windowStart", "windowEnd", "noReply"],
           properties: {
             enabled: { type: "boolean" },
-            hoursBefore: { type: "integer", minimum: 3, maximum: 72 },
+            remindAt: TIME,
+            cancelAt: TIME,
             windowStart: TIME,
             windowEnd: TIME,
-            replyHours: { type: "integer", minimum: 1, maximum: 24 },
             noReply: { enum: ["keep", "cancel"] },
             testPhones: { type: "array", maxItems: 10, items: { type: "string", maxLength: 30 } },
           },
@@ -597,13 +614,19 @@ export function registerReminders(
       if (toMinutes(b.windowEnd) <= toMinutes(b.windowStart)) {
         return reply.code(400).send({ error: "Koniec godzin wysyłki musi być po początku." });
       }
+      if (toMinutes(b.cancelAt) <= toMinutes(b.remindAt)) {
+        return reply.code(400).send({ error: "Godzina odwołania musi być po godzinie przypomnienia." });
+      }
+      if (toMinutes(b.remindAt) < toMinutes(b.windowStart) || toMinutes(b.cancelAt) >= toMinutes(b.windowEnd)) {
+        return reply.code(400).send({ error: "Godziny przypomnienia i odwołania muszą mieścić się w godzinach wysyłki." });
+      }
       const testPhones = b.testPhones?.map((n) => n.trim()).filter(Boolean) ?? null;
       const normalized = testPhones?.map((n) => normalizePhone(n));
       if (normalized?.some((n) => !n)) return reply.code(400).send({ error: "Nieprawidłowy numer w trybie testowym." });
       await db.query(
-        `UPDATE sms_reminder_settings SET enabled = $1, hours_before = $2, window_start = $3, window_end = $4,
-                reply_hours = $5, no_reply = $6, test_phones = coalesce($7, test_phones), updated_at = now() WHERE id`,
-        [b.enabled, b.hoursBefore, b.windowStart, b.windowEnd, b.replyHours, b.noReply, normalized ?? null],
+        `UPDATE sms_reminder_settings SET enabled = $1, remind_at = $2, cancel_at = $3, window_start = $4, window_end = $5,
+                no_reply = $6, test_phones = coalesce($7, test_phones), updated_at = now() WHERE id`,
+        [b.enabled, b.remindAt, b.cancelAt, b.windowStart, b.windowEnd, b.noReply, normalized ?? null],
       );
       await audit(db, req.user!.id, "settings.sms_reminders", "settings", "sms_reminders", b);
       return loadReminderSettings(db);

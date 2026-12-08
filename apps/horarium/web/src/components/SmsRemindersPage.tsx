@@ -170,7 +170,7 @@ function Status({ data }: { data: SmsRemindersOverview }) {
           {dot(settings.enabled)} Przypomnienia {settings.enabled ? (settings.testPhones.length ? "włączone (tryb testowy)" : "włączone") : "wyłączone"}
         </div>
         <div className="text-xs text-muted-foreground">
-          {settings.hoursBefore} h przed wizytą, wysyłka {settings.windowStart}–{settings.windowEnd}
+          dzień przed wizytą o {settings.remindAt}, brak odpowiedzi o {settings.cancelAt}
         </div>
       </div>
       <div className="rounded-lg border border-border bg-surface px-4 py-2.5">
@@ -240,15 +240,12 @@ function SettingsCard({
           </label>
           <div className="grid gap-3 sm:grid-cols-3">
             <div>
-              <Label htmlFor="sms-hours">Ile godzin przed wizytą</Label>
-              <Input
-                id="sms-hours"
-                type="number"
-                min={3}
-                max={72}
-                value={form.hoursBefore}
-                onChange={(e) => set({ hoursBefore: Number(e.target.value) })}
-              />
+              <Label htmlFor="sms-remind-at">Przypomnienie dzień przed wizytą o</Label>
+              <TimeInput id="sms-remind-at" value={form.remindAt} onChange={(e) => set({ remindAt: e.target.value })} required />
+            </div>
+            <div>
+              <Label htmlFor="sms-cancel-at">Brak odpowiedzi tego dnia o</Label>
+              <TimeInput id="sms-cancel-at" value={form.cancelAt} onChange={(e) => set({ cancelAt: e.target.value })} required />
             </div>
             <div>
               <Label>Godziny wysyłki</Label>
@@ -257,17 +254,6 @@ function SettingsCard({
                 <span className="text-muted-foreground">–</span>
                 <TimeInput value={form.windowEnd} onChange={(e) => set({ windowEnd: e.target.value })} aria-label="Wysyłka do" required />
               </div>
-            </div>
-            <div>
-              <Label htmlFor="sms-reply">Czas na odpowiedź (godziny)</Label>
-              <Input
-                id="sms-reply"
-                type="number"
-                min={1}
-                max={24}
-                value={form.replyHours}
-                onChange={(e) => set({ replyHours: Number(e.target.value) })}
-              />
             </div>
           </div>
           <div>
@@ -293,7 +279,9 @@ function SettingsCard({
               <option value="cancel">Odwołaj wizytę i wyślij pacjentowi SMS</option>
             </Select>
             <p className="mt-1 text-xs text-muted-foreground">
-              Odwołanie następuje tylko w godzinach wysyłki i co najmniej 2 h przed wizytą. Gdy się nie da, wizyta zostaje i trafia na listę „Do obsłużenia”.
+              Dzieje się to o godzinie „Brak odpowiedzi” dzień przed wizytą. Wizyta umówiona później (np. na ten sam dzień) dostaje przypomnienie od razu, ale nie jest
+              odwoływana: gdy pacjent nie odpowie, trafia na listę „Do obsłużenia” na 2 h przed wizytą. Tak samo, gdy przypomnienie wyszło mniej niż godzinę przed
+              godziną „Brak odpowiedzi”.
             </p>
           </div>
         </fieldset>
