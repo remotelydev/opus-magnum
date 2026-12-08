@@ -23,7 +23,7 @@ import { registerIntake } from "./intake.js";
 import { markBooked, registerBot } from "./bot.js";
 import { createLoginLimiter, type LoginLimiter } from "./login-limit.js";
 import { normalizePhone } from "./phone.js";
-import { loadSmsTexts, registerReminders, sendLogged, type SmsGatewayStatus } from "./reminders.js";
+import { loadSmsTexts, registerReminders, sendLogged, SMS_HOLD_MINUTES, type SmsGatewayStatus } from "./reminders.js";
 import { movedVisitText, type SendSms } from "./sms.js";
 import { SMS_TEXT_MAX } from "./sms-texts.js";
 import { registerServices } from "./services.js";
@@ -1214,6 +1214,24 @@ export function buildApp(db: Db, opts: AppOptions = {}): FastifyInstance {
   }
 
   /**
+   * "Wyślij SMS" when confirming a visit from the bot: the confirmation waits SMS_HOLD_MINUTES (heldSmsTick in
+   * the SMS loop sends it), so a visit confirmed by mistake and deleted or cancelled at once costs no text.
+   * What can be told now (no gateway, no number) is told now. Returns the line reception sees.
+   */
+  async function holdBookedSms(userId: number, appointmentId: number, patientId: number | null): Promise<string> {
+    const fail = async (reason: string) => {
+      await audit(db, userId, "appointment.notify", "appointment", appointmentId, { channel: "sms", sent: false, reason });
+      return `SMS nie został wysłany: ${reason}.`;
+    };
+    if (!opts.sendSms) return fail("wysyłka SMS nie jest skonfigurowana");
+    if (!patientId) return fail("to nie jest wizyta pacjenta");
+    const { rows } = await db.query("SELECT phone FROM patients WHERE id = $1", [patientId]);
+    if (!rows[0]?.phone) return fail("pacjent nie ma numeru telefonu");
+    await db.query("UPDATE appointments SET booked_sms_by = $2 WHERE id = $1", [appointmentId, userId]);
+    return `SMS do pacjenta (${rows[0].phone}) wyjdzie za ${SMS_HOLD_MINUTES} minut. Jeśli wizyta zostanie w tym czasie usunięta lub odwołana, SMS nie zostanie wysłany.`;
+  }
+
+  /**
    * Refuses a visit that would sit on another live visit of the same person. The database rule does the same,
    * but skips double bookings (overlap_allowed), so without this a third visit could slip in beside a pair.
    */
@@ -1296,8 +1314,10 @@ export function buildApp(db: Db, opts: AppOptions = {}): FastifyInstance {
       // A note never holds the slot, so it is not checked against the doctor's visits.
       if (!b.allowOverlap && !note) await assertFree(b.staffId, b.startsAt, endsAt);
       const { rows } = await db.query<{ id: number }>(
-        `INSERT INTO appointments (site_id, staff_id, patient_id, service_id, title, starts_at, ends_at, notes, source, created_by, overlap_allowed, kind, no_sms)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13) RETURNING id`,
+        // No SMS about it for the first SMS_HOLD_MINUTES: a visit booked by mistake can still be deleted quietly.
+        `INSERT INTO appointments (site_id, staff_id, patient_id, service_id, title, starts_at, ends_at, notes, source, created_by, overlap_allowed, kind, no_sms,
+                                   sms_hold_until)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, now() + make_interval(mins => ${SMS_HOLD_MINUTES})) RETURNING id`,
         [
           b.siteId,
           b.staffId,
@@ -1440,8 +1460,15 @@ export function buildApp(db: Db, opts: AppOptions = {}): FastifyInstance {
                 service_id = $8, title = $9, overlap_allowed = $10, patient_id = $11, updated_at = now() WHERE id = $1`,
         [req.params.id, next.staffId, next.siteId, next.startsAt, next.endsAt, next.status, next.notes, next.serviceId, next.title, overlapAllowed, next.patientId],
       );
-      // The reminder and its answer belonged to the previous patient: the new one gets their own.
+      // The reminder and its answer belonged to the previous patient: the new one gets their own, after the
+      // same SMS_HOLD_MINUTES as a new visit (and so does a visit from the bot that reception just confirmed).
       if (newPatient) await db.query("DELETE FROM sms_reminders WHERE appointment_id = $1", [req.params.id]);
+      if (newPatient || confirming) {
+        await db.query(
+          `UPDATE appointments SET sms_hold_until = greatest(sms_hold_until, now() + make_interval(mins => ${SMS_HOLD_MINUTES})) WHERE id = $1`,
+          [req.params.id],
+        );
+      }
       // Old and new value of what really changed, for the visit's history. Notes are only named, never copied.
       const was: typeof next = {
         staffId: current.staff_id,
@@ -1470,7 +1497,9 @@ export function buildApp(db: Db, opts: AppOptions = {}): FastifyInstance {
         ...(allowOverlap && !current.overlap_allowed ? { allowOverlap: true } : {}),
       });
       if (confirming) await markBooked(db, req.params.id, req.user!.id);
-      const sms = notifyPatient && !note ? await notifyMoved(req.user!.id, req.params.id, next.patientId, next, confirming ? "booked" : "moved") : undefined;
+      const sms = !notifyPatient || note ? undefined
+        : confirming ? await holdBookedSms(req.user!.id, req.params.id, next.patientId)
+        : await notifyMoved(req.user!.id, req.params.id, next.patientId, next, "moved");
       return { ok: true, endsAt: next.endsAt, siteId: next.siteId, warnings, ...(sms ? { sms } : {}) };
     },
   );
