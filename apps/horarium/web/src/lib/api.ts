@@ -473,10 +473,12 @@ export const SMS_REMINDER_MARK: Record<SmsReminderStatus, string> = {
 };
 export interface SmsReminderSettings {
   enabled: boolean;
-  hoursBefore: number;
+  /** The day before the visit, from this clinic-local time ("08:00"). */
+  remindAt: string;
+  /** The day before the visit, at this time an unanswered reminder counts as "brak odpowiedzi" ("18:00"). */
+  cancelAt: string;
   windowStart: string;
   windowEnd: string;
-  replyHours: number;
   noReply: "keep" | "cancel";
   /** Test mode: reminders only to these numbers while the list is not empty. */
   testPhones: string[];

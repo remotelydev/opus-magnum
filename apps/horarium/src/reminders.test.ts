@@ -73,7 +73,7 @@ describe("SMS reminders", { skip: TEST_DATABASE_URL ? false : "TEST_DATABASE_URL
     const [h, m] = hhmm.split(":").map(Number);
     return new Date(today.getFullYear(), today.getMonth(), today.getDate() + dayOffset, h, m);
   };
-  // 10:30 in Warsaw, inside the default sending hours (09:00-20:00).
+  // 10:30 in Warsaw, after the 08:00 reminders and inside the sending hours (08:00-20:00).
   const NOW = at(0, "10:30");
   const hours = (h: number) => new Date(NOW.getTime() + h * 3_600_000);
 
@@ -121,7 +121,7 @@ describe("SMS reminders", { skip: TEST_DATABASE_URL ? false : "TEST_DATABASE_URL
     outbox = [];
     gatewayUp = true;
     await db.query("DELETE FROM sms_outbox; DELETE FROM sms_inbox; DELETE FROM sms_reminders; DELETE FROM appointments; DELETE FROM patients; DELETE FROM sms_texts;");
-    await db.query("UPDATE sms_reminder_settings SET enabled = true, no_reply = 'keep', hours_before = 24, reply_hours = 6, window_start = '09:00', window_end = '20:00', test_phones = '{}'");
+    await db.query("UPDATE sms_reminder_settings SET enabled = true, no_reply = 'keep', remind_at = '08:00', cancel_at = '18:00', window_start = '08:00', window_end = '20:00', test_phones = '{}'");
   });
 
   test("off by default: nothing is sent until an admin switches reminders on", async () => {
@@ -131,9 +131,9 @@ describe("SMS reminders", { skip: TEST_DATABASE_URL ? false : "TEST_DATABASE_URL
     assert.equal(outbox.length, 0);
   });
 
-  test("sends once to visits within 24 h, not to later, confirmed, too close or phoneless ones", async () => {
+  test("sends once to tomorrow's visits from 08:00, not to later, confirmed, too close or phoneless ones", async () => {
     const due = await visit(hours(22));
-    await visit(hours(30));
+    const dayAfter = await visit(at(2, "09:00"));
     await visit(hours(20), "600100201", "confirmed");
     await visit(hours(1));
     await visit(hours(20), null);
@@ -142,6 +142,18 @@ describe("SMS reminders", { skip: TEST_DATABASE_URL ? false : "TEST_DATABASE_URL
     assert.equal((await reminderOf(due)).status, "sent");
     assert.equal((await remindersTick(db, send, hours(0.1))).sent, 0, "the next pass does not send it again");
     assert.equal(outbox.length, 1);
+    // The visit the day after tomorrow: not at 07:55 tomorrow, from 08:00 tomorrow (not 24 h before it).
+    assert.equal((await remindersTick(db, send, at(1, "07:55"))).sent, 0);
+    assert.equal((await remindersTick(db, send, at(1, "08:00"))).sent, 1);
+    assert.equal((await reminderOf(dayAfter)).status, "sent");
+  });
+
+  test("a visit booked after 08:00 for tomorrow, or for later today, gets its reminder right away", async () => {
+    const tomorrowEvening = await visit(at(1, "19:00"));
+    const today = await visit(at(0, "16:00"));
+    assert.equal((await remindersTick(db, send, NOW)).sent, 2);
+    assert.ok(await reminderOf(tomorrowEvening));
+    assert.ok(await reminderOf(today));
   });
 
   // The hold is stamped with the database clock, so these two tests tick at times counted from it, with
@@ -151,7 +163,7 @@ describe("SMS reminders", { skip: TEST_DATABASE_URL ? false : "TEST_DATABASE_URL
   const minutesAfter = (d: Date, m: number) => new Date(d.getTime() + m * 60_000);
 
   test("15 minutes' hold: a visit booked at the desk gets its reminder only after 15 minutes, and never if deleted by then", async () => {
-    await db.query("UPDATE sms_reminder_settings SET window_start = '00:00', window_end = '23:59', hours_before = 72");
+    await db.query("UPDATE sms_reminder_settings SET window_start = '00:00', window_end = '23:59', remind_at = '00:00'");
     const staffId = (await db.query<{ id: number }>("INSERT INTO staff (name) VALUES ('Dr Hold') RETURNING id")).rows[0].id;
     const book = async (phone: string, offsetHours: number) => {
       const patientId = (await db.query<{ id: number }>("INSERT INTO patients (first_name, last_name, phone) VALUES ('Ewa', 'Lis', $1) RETURNING id", [phone])).rows[0].id;
@@ -399,38 +411,58 @@ describe("SMS reminders", { skip: TEST_DATABASE_URL ? false : "TEST_DATABASE_URL
     assert.equal((await call("GET", "/api/sms-reminders", "recepcja")).body.inbox[0].handled, true);
   });
 
-  test("brak odpowiedzi, keep: the visit stays and lands on reception's list", async () => {
-    const id = await visit(hours(22));
+  test("brak odpowiedzi, keep: at 18:00 the day before, the visit stays and lands on reception's list", async () => {
+    const id = await visit(at(1, "12:00"));
     await remindersTick(db, send, NOW);
-    assert.equal((await remindersTick(db, send, hours(5))).noReply, 0, "still within the 6 hours to answer");
-    assert.equal((await remindersTick(db, send, hours(6))).noReply, 1);
+    assert.equal((await remindersTick(db, send, at(0, "17:55"))).noReply, 0, "still time to answer until 18:00");
+    assert.equal((await remindersTick(db, send, at(0, "18:00"))).noReply, 1);
     assert.equal(await statusOf(id), "booked");
     assert.equal((await reminderOf(id)).status, "no_reply");
     // A late TAK still confirms.
-    assert.equal(await handleIncomingSms(db, send, { from: "+48600100200", text: "TAK" }, hours(7)), "confirmed");
+    assert.equal(await handleIncomingSms(db, send, { from: "+48600100200", text: "TAK" }, at(0, "19:00")), "confirmed");
   });
 
-  test("brak odpowiedzi, cancel: cancelled with a text, but never at night or close to the visit", async () => {
+  test("brak odpowiedzi, cancel: at 18:00 the day before, whatever the visit's hour; a late reminder is never cancelled", async () => {
     await settings({ noReply: "cancel" });
-    const id = await visit(hours(22));
+    const morning = await visit(at(1, "08:30"));
+    const evening = await visit(at(1, "19:00"), "600100201");
     await remindersTick(db, send, NOW);
-    assert.equal((await remindersTick(db, send, hours(6))).cancelled, 1);
-    assert.equal(await statusOf(id), "cancelled");
-    assert.equal((await reminderOf(id)).status, "no_reply_cancelled");
+    assert.equal((await remindersTick(db, send, at(0, "17:55"))).cancelled, 0);
+    assert.equal((await remindersTick(db, send, at(0, "18:00"))).cancelled, 2);
+    for (const id of [morning, evening]) {
+      assert.equal(await statusOf(id), "cancelled");
+      assert.equal((await reminderOf(id)).status, "no_reply_cancelled");
+    }
     assert.match(outbox.at(-1)!.text, /braku potwierdzenia/);
 
-    // Sent at 19:30; the 6 hours run out at night, and the visit (08:00) is too close by 09:00: kept.
-    const evening = at(0, "19:30");
-    const early = await visit(at(1, "08:00"));
-    assert.equal((await remindersTick(db, send, evening)).sent, 1);
-    assert.equal((await remindersTick(db, send, at(1, "01:30"))).cancelled, 0);
-    await remindersTick(db, send, at(1, "06:30"));
-    assert.equal(await statusOf(early), "booked");
-    assert.equal((await reminderOf(early)).status, "no_reply");
+    // Booked at 17:30 for tomorrow: the reminder goes at once, but half an hour is no fair time to answer.
+    const late = await visit(at(1, "12:00"), "600100202");
+    assert.equal((await remindersTick(db, send, at(0, "17:30"))).sent, 1);
+    assert.equal((await remindersTick(db, send, at(0, "18:00"))).cancelled, 0);
+    // Booked for later today: no day before at all. Both stay and reach reception 2 h before the visit.
+    const today = await visit(at(0, "16:00"), "600100203");
+    await remindersTick(db, send, at(0, "11:00"));
+    await remindersTick(db, send, at(0, "14:05"));
+    assert.equal(await statusOf(today), "booked");
+    assert.equal((await reminderOf(today)).status, "no_reply");
+    await remindersTick(db, send, at(1, "10:05"));
+    assert.equal(await statusOf(late), "booked");
+    assert.equal((await reminderOf(late)).status, "no_reply");
+  });
+
+  test("brak odpowiedzi, cancel: never at night", async () => {
+    await settings({ noReply: "cancel" });
+    await db.query("UPDATE sms_reminder_settings SET window_end = '18:30'");
+    const id = await visit(at(1, "12:00"));
+    await remindersTick(db, send, NOW);
+    // The loop missed 18:00-18:30 (server down): it waits for the morning, 4 h before the visit is still fair.
+    assert.equal((await remindersTick(db, send, at(0, "21:00"))).cancelled, 0);
+    assert.equal(await statusOf(id), "booked");
+    assert.equal((await remindersTick(db, send, at(1, "08:00"))).cancelled, 1);
   });
 
   test("settings: admins change them, reception reads, doctors see nothing", async () => {
-    const body = { enabled: true, hoursBefore: 48, windowStart: "08:30", windowEnd: "19:00", replyHours: 4, noReply: "cancel" };
+    const body = { enabled: true, remindAt: "09:00", cancelAt: "17:30", windowStart: "08:30", windowEnd: "19:00", noReply: "cancel" };
     assert.equal((await call("PUT", "/api/sms-reminders/settings", "recepcja", body)).status, 403);
     assert.equal((await call("GET", "/api/sms-reminders", "lekarz")).status, 403);
     assert.equal((await call("GET", "/api/sms-reminders/count", "lekarz")).status, 403);
@@ -441,6 +473,9 @@ describe("SMS reminders", { skip: TEST_DATABASE_URL ? false : "TEST_DATABASE_URL
     assert.equal(saved.status, 200);
     assert.deepEqual(saved.body, { ...body, testPhones: [] });
     assert.equal((await call("PUT", "/api/sms-reminders/settings", "admin", { ...body, windowEnd: "08:00" })).status, 400);
+    assert.equal((await call("PUT", "/api/sms-reminders/settings", "admin", { ...body, cancelAt: "08:45" })).status, 400, "cancel before the reminder");
+    assert.equal((await call("PUT", "/api/sms-reminders/settings", "admin", { ...body, remindAt: "08:00" })).status, 400, "outside the sending hours");
+    assert.equal((await call("PUT", "/api/sms-reminders/settings", "admin", { ...body, cancelAt: "19:00" })).status, 400, "outside the sending hours");
     const read = await call("GET", "/api/sms-reminders", "recepcja");
     assert.deepEqual(read.body.settings, { ...body, testPhones: [] });
     const test = await call("PUT", "/api/sms-reminders/settings", "admin", { ...body, testPhones: ["501 655 027"] });
