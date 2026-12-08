@@ -112,17 +112,34 @@ function Workspace({ user, onLogout }: { user: User; onLogout: () => void }) {
   // Links between the calendar and the patient card: the visit to open, the card to open.
   const [focusVisit, setFocusVisit] = useState<number | null>(null);
   const all = site === ALL_SITES;
-  // Unhandled calls from the reception bot, for the number on "Od bota"; checked every half minute.
+  // The numbers in the menu: unhandled calls from the reception bot ("Od bota") and texts reception still has
+  // to deal with ("Przypomnienia SMS"). Checked every 20 seconds and whenever the window comes back to front,
+  // so they change without reloading the page.
   const [botCount, setBotCount] = useState(0);
+  const [smsCount, setSmsCount] = useState(0);
   const desk = worksAtDesk(user.role);
   const refreshBotCount = () => {
     if (desk) api.botRequestCount().then((c) => setBotCount(c.open)).catch(() => {});
   };
+  const refreshSmsCount = () => {
+    if (desk) api.smsReminderCount().then((c) => setSmsCount(c.open)).catch(() => {});
+  };
   useEffect(() => {
-    refreshBotCount();
+    const refresh = () => {
+      if (document.visibilityState === "hidden") return;
+      refreshBotCount();
+      refreshSmsCount();
+    };
+    refresh();
     if (!desk) return;
-    const timer = setInterval(refreshBotCount, 30_000);
-    return () => clearInterval(timer);
+    const timer = setInterval(refresh, 20_000);
+    document.addEventListener("visibilitychange", refresh);
+    window.addEventListener("focus", refresh);
+    return () => {
+      clearInterval(timer);
+      document.removeEventListener("visibilitychange", refresh);
+      window.removeEventListener("focus", refresh);
+    };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [desk, view]);
 
@@ -331,6 +348,7 @@ function Workspace({ user, onLogout }: { user: User; onLogout: () => void }) {
           onToggleCollapsed={toggleCollapsed}
           onLogout={logout}
           botCount={botCount}
+          smsCount={smsCount}
         />
       </div>
       {menuOpen && (
@@ -345,6 +363,7 @@ function Workspace({ user, onLogout }: { user: User; onLogout: () => void }) {
             onLogout={logout}
             onClose={() => setMenuOpen(false)}
             botCount={botCount}
+            smsCount={smsCount}
           />
         </div>
       )}
@@ -485,7 +504,7 @@ function Workspace({ user, onLogout }: { user: User; onLogout: () => void }) {
         ) : view === "trash" ? (
           <TrashPage site={site} sites={sites} staff={staff} onOpenVisit={openVisit} />
         ) : view === "sms" ? (
-          <SmsRemindersPage canChangeSettings={user.role === "admin"} sites={sites} onOpenVisit={openVisit} onOpenPatient={(id) => openPatientCard(id)} />
+          <SmsRemindersPage canChangeSettings={user.role === "admin"} sites={sites} onOpenVisit={openVisit} onOpenPatient={(id) => openPatientCard(id)} onCountChanged={refreshSmsCount} />
         ) : view === "bot" ? (
           <BotRequestsPage sites={sites} onOpenVisit={openVisit} onOpenPatient={(id) => openPatientCard(id)} onCountChanged={refreshBotCount} />
         ) : view === "intake" ? (

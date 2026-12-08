@@ -391,6 +391,14 @@ export interface SmsGatewayStatus {
   receiving: boolean;
 }
 
+/** Reminders reception acts on (see the reminders page). */
+const ATTENTION_FROM = `FROM sms_reminders r
+         JOIN appointments a ON a.id = r.appointment_id AND a.starts_at = r.starts_at
+         LEFT JOIN patients p ON p.id = a.patient_id
+        WHERE r.status IN ('no_reply', 'unclear', 'failed') AND r.handled_at IS NULL
+          AND a.starts_at > now() - interval '1 day'
+          AND a.status IN ('booked', 'confirmed')`;
+
 /** Settings page and reception's lists: reminders to call about, and answers Horarium could not act on. */
 export function registerReminders(
   app: FastifyInstance,
@@ -399,6 +407,18 @@ export function registerReminders(
   guards: { desk: Guard; admin: Guard; all: Guard },
   gateway: () => SmsGatewayStatus,
 ) {
+  // The number on "Przypomnienia SMS" in the menu: reminders to act on plus answers still to read, as listed
+  // on the page (an unclear or unmatched answer from the last 14 days that nobody marked done).
+  app.get("/api/sms-reminders/count", { config: { access: "staff" }, preHandler: guards.desk }, async () => {
+    const { rows } = await db.query<{ open: number }>(
+      `SELECT (SELECT least(count(*), 200) FROM (SELECT 1 ${ATTENTION_FROM}) x)::int
+            + (SELECT count(*) FROM sms_inbox
+                WHERE handled_at IS NULL AND outcome IN ('unclear', 'unmatched')
+                  AND received_at > now() - interval '14 days')::int AS open`,
+    );
+    return rows[0];
+  });
+
   app.get("/api/sms-reminders", { config: { access: "staff" }, preHandler: guards.desk }, async () => {
     const settings = await loadReminderSettings(db);
     const texts = await loadSmsTexts(db);
@@ -408,12 +428,7 @@ export function registerReminders(
     const { rows: attention } = await db.query(
       `SELECT r.id, r.status, r.reason, r.phone, r.sent_at, a.id AS appointment_id, a.starts_at, a.site_id,
               p.first_name || ' ' || p.last_name AS patient_name
-         FROM sms_reminders r
-         JOIN appointments a ON a.id = r.appointment_id AND a.starts_at = r.starts_at
-         LEFT JOIN patients p ON p.id = a.patient_id
-        WHERE r.status IN ('no_reply', 'unclear', 'failed') AND r.handled_at IS NULL
-          AND a.starts_at > now() - interval '1 day'
-          AND a.status IN ('booked', 'confirmed')
+         ${ATTENTION_FROM}
         ORDER BY a.starts_at
         LIMIT 200`,
     );

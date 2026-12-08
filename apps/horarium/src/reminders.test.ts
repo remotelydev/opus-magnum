@@ -299,8 +299,13 @@ describe("SMS reminders", { skip: TEST_DATABASE_URL ? false : "TEST_DATABASE_URL
     const list = await call("GET", "/api/sms-reminders", "recepcja");
     assert.equal(list.body.attention[0].status, "unclear");
     assert.equal(list.body.inbox.length, 2);
+    // The number in the menu: this reminder, plus both unclear answers once they are recent (real clock too).
+    await db.query("UPDATE sms_inbox SET received_at = now() - interval '1 hour'");
+    assert.equal((await call("GET", "/api/sms-reminders/count", "recepcja")).body.open, 3);
+    assert.equal((await call("GET", "/api/sms-reminders/count", "lekarz")).status, 403);
     assert.equal((await call("POST", `/api/sms-reminders/${list.body.attention[0].reminderId}/done`, "recepcja")).status, 200);
     assert.equal((await call("GET", "/api/sms-reminders", "recepcja")).body.attention.length, 0);
+    assert.equal((await call("GET", "/api/sms-reminders/count", "recepcja")).body.open, 2);
     // A later clear answer still counts.
     assert.equal(await handleIncomingSms(db, send, { from: "+48600100200", text: "tak" }, hours(2)), "confirmed");
     assert.equal(await statusOf(id), "confirmed");
@@ -323,6 +328,7 @@ describe("SMS reminders", { skip: TEST_DATABASE_URL ? false : "TEST_DATABASE_URL
     assert.equal(inbox[0].outcome, "unmatched");
     assert.equal((await call("POST", `/api/sms-inbox/${inbox[0].id}/done`, "recepcja")).status, 200);
     assert.equal((await call("GET", "/api/sms-reminders", "recepcja")).body.inbox[0].handled, true);
+    assert.equal((await call("GET", "/api/sms-reminders/count", "recepcja")).body.open, 0);
   });
 
   test("brak odpowiedzi, keep: the visit stays and lands on reception's list", async () => {

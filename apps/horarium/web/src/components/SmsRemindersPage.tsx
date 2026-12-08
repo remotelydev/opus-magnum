@@ -34,11 +34,14 @@ export function SmsRemindersPage({
   sites,
   onOpenVisit,
   onOpenPatient,
+  onCountChanged,
 }: {
   canChangeSettings: boolean;
   sites: Site[];
   onOpenVisit: (siteId: string, day: string, appointmentId: number) => void;
   onOpenPatient: (patientId: number) => void;
+  /** Reception marked something done: the number in the menu changes. */
+  onCountChanged?: () => void;
 }) {
   const [logOpen, setLogOpen] = useRemembered("sms.logOpen", false);
   const [data, setData] = useState<SmsRemindersOverview | null>(null);
@@ -52,7 +55,14 @@ export function SmsRemindersPage({
       .then(setData)
       .catch((e: Error) => setError(e.message));
   }, []);
-  useEffect(load, [load]);
+  // New answers come in while the page is open: reload every 20 seconds.
+  useEffect(() => {
+    load();
+    const timer = setInterval(() => {
+      if (document.visibilityState !== "hidden") load();
+    }, 20_000);
+    return () => clearInterval(timer);
+  }, [load]);
 
   const siteName = (id: string) => sites.find((s) => s.id === id)?.name ?? id;
   const open = (siteId: string, startsAt: string, id: number) => onOpenVisit(siteId, toClinicTime(startsAt).date, id);
@@ -60,6 +70,7 @@ export function SmsRemindersPage({
     try {
       await fn();
       load();
+      onCountChanged?.();
     } catch (e) {
       setError((e as Error).message);
     }

@@ -48,9 +48,11 @@ export function Sidebar({
   onClose,
   className,
   botCount = 0,
+  smsCount = 0,
 }: {
   /** Requests from the reception bot nobody has handled yet: a number on "Od bota". */
   botCount?: number;
+  smsCount?: number;
   user: User;
   view: View;
   onView: (view: View) => void;
@@ -69,7 +71,7 @@ export function Sidebar({
     { id: "plans", label: "Plany leczenia", icon: ClipboardDocumentCheckIcon },
     ...(worksAtDesk(user.role) ? [{ id: "bot" as const, label: "Od bota", icon: PhoneArrowDownLeftIcon, badge: botCount }] : []),
     ...(worksAtDesk(user.role) ? [{ id: "intake" as const, label: "Rejestracje", icon: ClipboardDocumentListIcon }] : []),
-    ...(worksAtDesk(user.role) ? [{ id: "sms" as const, label: "Przypomnienia SMS", icon: ChatBubbleLeftRightIcon }] : []),
+    ...(worksAtDesk(user.role) ? [{ id: "sms" as const, label: "Przypomnienia SMS", icon: ChatBubbleLeftRightIcon, badge: smsCount }] : []),
     // Admins see the whole clinic, a doctor their own numbers; reception and hygienists do not see it.
     ...(user.role === "admin" || user.role === "doctor" ? [{ id: "stats" as const, label: "Statystyki", icon: ChartBarIcon }] : []),
     // Deleted visits, for everyone: anyone deletes a visit, so anyone brings one back.
