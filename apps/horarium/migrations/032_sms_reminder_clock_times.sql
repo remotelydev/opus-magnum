@@ -12,6 +12,8 @@ UPDATE sms_reminder_settings SET window_start = least(window_start, remind_at), 
 ALTER TABLE sms_reminder_settings
   DROP COLUMN IF EXISTS hours_before,
   DROP COLUMN IF EXISTS reply_hours,
+  -- Safe to run twice (a test copy may have applied this under its earlier name, 031_...).
+  DROP CONSTRAINT IF EXISTS sms_reminder_clock_times,
   ADD CONSTRAINT sms_reminder_clock_times CHECK (
     remind_at >= window_start AND remind_at < cancel_at AND cancel_at < window_end
   );
