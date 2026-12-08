@@ -4,7 +4,7 @@ import type { FastifyInstance } from "fastify";
 import { buildApp } from "./app.js";
 import { createUser } from "./auth.js";
 import type { Db } from "./db.js";
-import { handleIncomingSms, inSendingHours, parseReply, reminderText, remindersTick } from "./reminders.js";
+import { handleIncomingSms, heldSmsTick, inSendingHours, parseReply, reminderText, remindersTick } from "./reminders.js";
 import type { SendSms } from "./sms.js";
 import { renderSmsText, SMS_TEXT_DEFAULTS, smsLength, unknownSmsVars } from "./sms-texts.js";
 import { freshDb, TEST_DATABASE_URL } from "./test-db.js";
@@ -154,6 +154,73 @@ describe("SMS reminders", { skip: TEST_DATABASE_URL ? false : "TEST_DATABASE_URL
     assert.equal((await remindersTick(db, send, NOW)).sent, 2);
     assert.ok(await reminderOf(tomorrowEvening));
     assert.ok(await reminderOf(today));
+  });
+
+  // The hold is stamped with the database clock, so these two tests tick at times counted from it, with
+  // sending hours over the whole day. Nothing is kept in memory: the next pass of a restarted server sends it.
+  const holdOf = async (id: number): Promise<Date> =>
+    (await db.query("SELECT sms_hold_until FROM appointments WHERE id = $1", [id])).rows[0].sms_hold_until;
+  const minutesAfter = (d: Date, m: number) => new Date(d.getTime() + m * 60_000);
+
+  test("15 minutes' hold: a visit booked at the desk gets its reminder only after 15 minutes, and never if deleted by then", async () => {
+    await db.query("UPDATE sms_reminder_settings SET window_start = '00:00', window_end = '23:59', remind_at = '00:00'");
+    const staffId = (await db.query<{ id: number }>("INSERT INTO staff (name) VALUES ('Dr Hold') RETURNING id")).rows[0].id;
+    const book = async (phone: string, offsetHours: number) => {
+      const patientId = (await db.query<{ id: number }>("INSERT INTO patients (first_name, last_name, phone) VALUES ('Ewa', 'Lis', $1) RETURNING id", [phone])).rows[0].id;
+      const startsAt = new Date(Date.now() + offsetHours * 3_600_000);
+      const res = await call("POST", "/api/appointments", "recepcja", {
+        siteId: "turek", staffId, patientId, startsAt: startsAt.toISOString(), endsAt: minutesAfter(startsAt, 30).toISOString(),
+      });
+      assert.equal(res.status, 201);
+      return res.body.id as number;
+    };
+    const kept = await book("600100200", 20);
+    const mistake = await book("600100201", 21);
+    const hold = await holdOf(kept);
+    const fromNow = hold.getTime() - Date.now();
+    assert.ok(fromNow > 14 * 60_000 && fromNow <= 15 * 60_000 + 5_000, `hold ${fromNow} ms from now`);
+
+    assert.equal((await remindersTick(db, send, minutesAfter(hold, -1))).sent, 0, "nothing within the 15 minutes");
+    assert.equal((await call("DELETE", `/api/appointments/${mistake}`, "recepcja")).status, 200);
+    assert.equal((await remindersTick(db, send, minutesAfter(hold, 1))).sent, 1);
+    assert.deepEqual(outbox.map((m) => m.to), ["+48600100200"]);
+    assert.equal(await reminderOf(mistake), undefined, "the deleted visit never got a text");
+  });
+
+  test("15 minutes' hold: the SMS when confirming a visit from the bot waits, and is dropped if the visit goes", async () => {
+    const staffId = (await db.query<{ id: number }>("INSERT INTO staff (name) VALUES ('Dr Bot') RETURNING id")).rows[0].id;
+    const tentative = async (phone: string, offsetHours: number) => {
+      const patientId = (await db.query<{ id: number }>("INSERT INTO patients (first_name, last_name, phone) VALUES ('Karol', 'Nowak', $1) RETURNING id", [phone])).rows[0].id;
+      const startsAt = new Date(Date.now() + offsetHours * 3_600_000);
+      const id = (await db.query<{ id: number }>(
+        `INSERT INTO appointments (site_id, staff_id, starts_at, ends_at, status, source, title)
+         VALUES ('turek', $1, $2, $3, 'tentative', 'bot', 'Karol Nowak') RETURNING id`,
+        [staffId, startsAt, minutesAfter(startsAt, 30)],
+      )).rows[0].id;
+      const res = await call("PATCH", `/api/appointments/${id}`, "recepcja", { status: "booked", patientId, notifyPatient: true });
+      assert.equal(res.status, 200);
+      assert.match(res.body.sms, /wyjdzie za 15 minut/);
+      return { id, startsAt };
+    };
+    const kept = await tentative("600100200", 50);
+    const mistake = await tentative("600100201", 51);
+    const cancelled = await tentative("600100202", 52);
+    const quiet = await tentative("600100203", 53);
+    assert.equal(outbox.length, 0, "nothing goes out at once");
+    const hold = await holdOf(kept.id);
+
+    assert.deepEqual(await heldSmsTick(db, send, minutesAfter(hold, -1)), { sent: 0, dropped: 0 });
+    assert.equal((await call("DELETE", `/api/appointments/${mistake.id}`, "recepcja")).status, 200);
+    assert.equal((await call("PATCH", `/api/appointments/${cancelled.id}`, "recepcja", { status: "cancelled" })).status, 200);
+    assert.equal((await call("PATCH", `/api/appointments/${quiet.id}`, "recepcja", { noSms: true })).status, 200);
+
+    assert.deepEqual(await heldSmsTick(db, send, minutesAfter(hold, 1)), { sent: 1, dropped: 3 });
+    assert.equal(outbox.length, 1);
+    assert.equal(outbox[0].to, "+48600100200");
+    assert.match(outbox[0].text, /potwierdzamy wizytę/);
+    assert.deepEqual(await heldSmsTick(db, send, minutesAfter(hold, 2)), { sent: 0, dropped: 0 }, "sent once");
+    const logged = (await db.query("SELECT kind, appointment_id FROM sms_outbox")).rows;
+    assert.deepEqual(logged, [{ kind: "booked", appointment_id: kept.id }]);
   });
 
   test("notatka w grafiku: a note booked through the API gets no reminder", async () => {
@@ -311,8 +378,13 @@ describe("SMS reminders", { skip: TEST_DATABASE_URL ? false : "TEST_DATABASE_URL
     const list = await call("GET", "/api/sms-reminders", "recepcja");
     assert.equal(list.body.attention[0].status, "unclear");
     assert.equal(list.body.inbox.length, 2);
+    // The number in the menu agrees with the lists: one visit to call, plus the unread unclear answers.
+    const unread = list.body.inbox.filter((m: { handled: boolean; outcome: string }) => !m.handled && ["unclear", "unmatched"].includes(m.outcome)).length;
+    const count = (await call("GET", "/api/sms-reminders/count", "recepcja")).body;
+    assert.deepEqual(count, { open: 1 + unread, attention: 1, inbox: unread });
     assert.equal((await call("POST", `/api/sms-reminders/${list.body.attention[0].reminderId}/done`, "recepcja")).status, 200);
     assert.equal((await call("GET", "/api/sms-reminders", "recepcja")).body.attention.length, 0);
+    assert.equal((await call("GET", "/api/sms-reminders/count", "recepcja")).body.attention, 0);
     // A later clear answer still counts.
     assert.equal(await handleIncomingSms(db, send, { from: "+48600100200", text: "tak" }, hours(2)), "confirmed");
     assert.equal(await statusOf(id), "confirmed");
@@ -333,7 +405,9 @@ describe("SMS reminders", { skip: TEST_DATABASE_URL ? false : "TEST_DATABASE_URL
     assert.equal(outbox.length, 0);
     const inbox = (await call("GET", "/api/sms-reminders", "recepcja")).body.inbox;
     assert.equal(inbox[0].outcome, "unmatched");
+    assert.equal((await call("GET", "/api/sms-reminders/count", "recepcja")).body.inbox, 1);
     assert.equal((await call("POST", `/api/sms-inbox/${inbox[0].id}/done`, "recepcja")).status, 200);
+    assert.equal((await call("GET", "/api/sms-reminders/count", "recepcja")).body.open, 0);
     assert.equal((await call("GET", "/api/sms-reminders", "recepcja")).body.inbox[0].handled, true);
   });
 
@@ -391,6 +465,7 @@ describe("SMS reminders", { skip: TEST_DATABASE_URL ? false : "TEST_DATABASE_URL
     const body = { enabled: true, remindAt: "09:00", cancelAt: "17:30", windowStart: "08:30", windowEnd: "19:00", noReply: "cancel" };
     assert.equal((await call("PUT", "/api/sms-reminders/settings", "recepcja", body)).status, 403);
     assert.equal((await call("GET", "/api/sms-reminders", "lekarz")).status, 403);
+    assert.equal((await call("GET", "/api/sms-reminders/count", "lekarz")).status, 403);
     // Hygienists have reception's rights: they work the reminders list, but do not change the settings.
     assert.equal((await call("GET", "/api/sms-reminders", "higienistka")).status, 200);
     assert.equal((await call("PUT", "/api/sms-reminders/settings", "higienistka", body)).status, 403);

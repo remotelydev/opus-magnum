@@ -48,9 +48,12 @@ export function Sidebar({
   onClose,
   className,
   botCount = 0,
+  smsCount = 0,
 }: {
   /** Requests from the reception bot nobody has handled yet: a number on "Od bota". */
   botCount?: number;
+  /** SMS reminders reception still has to deal with (visits to call, unread texts): a number on "Przypomnienia SMS". */
+  smsCount?: number;
   user: User;
   view: View;
   onView: (view: View) => void;
@@ -63,13 +66,13 @@ export function Sidebar({
   className?: string;
 }) {
   const theme = useTheme();
-  const items: Array<{ id: View; label: string; icon: Icon; badge?: number }> = [
+  const items: Array<{ id: View; label: string; icon: Icon; badge?: number; badgeLabel?: string }> = [
     { id: "calendar", label: "Terminarz", icon: CalendarDaysIcon },
     { id: "patients", label: "Pacjenci", icon: UsersIcon },
     { id: "plans", label: "Plany leczenia", icon: ClipboardDocumentCheckIcon },
     ...(worksAtDesk(user.role) ? [{ id: "bot" as const, label: "Od bota", icon: PhoneArrowDownLeftIcon, badge: botCount }] : []),
     ...(worksAtDesk(user.role) ? [{ id: "intake" as const, label: "Rejestracje", icon: ClipboardDocumentListIcon }] : []),
-    ...(worksAtDesk(user.role) ? [{ id: "sms" as const, label: "Przypomnienia SMS", icon: ChatBubbleLeftRightIcon }] : []),
+    ...(worksAtDesk(user.role) ? [{ id: "sms" as const, label: "Przypomnienia SMS", icon: ChatBubbleLeftRightIcon, badge: smsCount, badgeLabel: "do obsłużenia" }] : []),
     // Admins see the whole clinic, a doctor their own numbers; reception and hygienists do not see it.
     ...(user.role === "admin" || user.role === "doctor" ? [{ id: "stats" as const, label: "Statystyki", icon: ChartBarIcon }] : []),
     // Deleted visits, for everyone: anyone deletes a visit, so anyone brings one back.
@@ -136,6 +139,7 @@ export function Sidebar({
             active={view === item.id}
             onClick={() => onView(item.id)}
             badge={item.badge}
+            badgeLabel={item.badgeLabel}
           />
         ))}
         {settings.length > 0 &&
@@ -205,8 +209,11 @@ function Item({
   onClick,
   ariaExpanded,
   badge,
+  badgeLabel = "nowych",
 }: {
   badge?: number;
+  /** Read out after the number by screen readers: "3 nowych", "3 do obsłużenia". */
+  badgeLabel?: string;
   icon: Icon;
   label: string;
   title?: string;
@@ -240,7 +247,7 @@ function Item({
       {!!badge && (
         <span
           className={cx("rounded-full bg-destructive px-1.5 text-[11px] font-semibold leading-5 text-white", collapsed ? "sr-only" : "ml-auto")}
-          aria-label={`${badge} nowych`}
+          aria-label={`${badge} ${badgeLabel}`}
           data-badge
         >
           {badge}

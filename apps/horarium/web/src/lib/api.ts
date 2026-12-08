@@ -857,6 +857,7 @@ export const api = {
   addCash: (body: { siteId: string; kind: CashKind; amount: number; note?: string | null }) =>
     request<{ id: number }>("POST", "/api/cash", body),
   smsReminders: () => request<SmsRemindersOverview>("GET", "/api/sms-reminders"),
+  smsReminderCount: () => request<{ open: number; attention: number; inbox: number }>("GET", "/api/sms-reminders/count"),
   saveSmsReminderSettings: (body: SmsReminderSettings) => request<SmsReminderSettings>("PUT", "/api/sms-reminders/settings", body),
   sendPatientSms: (patientId: number, text: string) => request<{ ok: true; phone: string }>("POST", `/api/patients/${patientId}/sms`, { text }),
   smsLog: (patientId?: number) => request<SmsLogEntry[]>("GET", patientId ? `/api/sms-log?patient=${patientId}` : "/api/sms-log"),
