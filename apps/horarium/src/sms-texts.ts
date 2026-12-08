@@ -31,7 +31,7 @@ export type SmsTexts = Record<SmsTextKey, string>;
 export const SMS_TEXT_INFO: Record<SmsTextKey, { label: string; when: string; vars: string[] }> = {
   reminder: {
     label: "Przypomnienie o wizycie",
-    when: "Przed wizytą, zgodnie z ustawieniami powyżej.",
+    when: "Przed wizytą, zgodnie z ustawieniami powyżej, nie wcześniej niż 15 minut po umówieniu wizyty.",
     vars: ["data", "godzina", "placówka", "telefon", "brak_potwierdzenia"],
   },
   moved: {
@@ -41,7 +41,7 @@ export const SMS_TEXT_INFO: Record<SmsTextKey, { label: string; when: string; va
   },
   booked: {
     label: "Potwierdzenie wizyty od bota",
-    when: "Gdy recepcja potwierdzi wizytę zgłoszoną przez Recepcję AI i zostawi zaznaczone „Wyślij SMS”.",
+    when: "15 minut po tym, jak recepcja potwierdzi wizytę zgłoszoną przez Recepcję AI z zaznaczonym „Wyślij SMS” (nie wychodzi, jeśli wizytę w tym czasie usunięto lub odwołano).",
     vars: ["data", "godzina", "placówka", "telefon"],
   },
   confirmed: { label: "Po odpowiedzi TAK", when: "Gdy pacjent potwierdzi wizytę.", vars: ["data", "godzina"] },

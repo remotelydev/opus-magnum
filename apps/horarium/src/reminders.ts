@@ -5,7 +5,7 @@
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { audit, type Db } from "./db.js";
 import { normalizePhone } from "./phone.js";
-import type { IncomingSms, SendSms } from "./sms.js";
+import { movedVisitText, type IncomingSms, type SendSms } from "./sms.js";
 import {
   renderSmsText,
   SMS_TEXT_DEFAULTS,
@@ -48,6 +48,11 @@ const RETRY_AFTER_MINUTES = 15;
 /** A visit closer than this is never cancelled for lack of an answer: too short a notice. */
 const MIN_CANCEL_NOTICE_MS = 2 * 3_600_000;
 const BATCH = 50;
+/**
+ * No SMS about a visit goes out in the first minutes after reception books it (appointments.sms_hold_until):
+ * a visit booked by mistake and deleted at once never reaches the patient.
+ */
+export const SMS_HOLD_MINUTES = 15;
 
 const CLINIC_TZ = "Europe/Warsaw";
 const clockFmt = new Intl.DateTimeFormat("en-GB", { timeZone: CLINIC_TZ, hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
@@ -167,6 +172,56 @@ export async function sendLogged(
   return result;
 }
 
+/**
+ * Booking confirmations ("Wyślij SMS" when reception confirms a visit from the bot) whose SMS_HOLD_MINUTES
+ * have passed: sent if the visit is still booked, still a patient's and not marked "bez SMS"; dropped if it
+ * was deleted, cancelled or switched to "bez SMS" in the meantime. Each one is claimed before sending, so it
+ * goes out once even if two passes overlap. Returns how many were sent and dropped.
+ */
+export async function heldSmsTick(db: Db, send: SendSms, now = new Date()): Promise<{ sent: number; dropped: number }> {
+  const result = { sent: 0, dropped: 0 };
+  const { rows: due } = await db.query<{ id: number }>(
+    `SELECT id FROM appointments WHERE booked_sms_by IS NOT NULL AND sms_hold_until <= $1 ORDER BY sms_hold_until LIMIT ${BATCH}`,
+    [now],
+  );
+  if (!due.length) return result;
+  const texts = await loadSmsTexts(db);
+  for (const { id } of due) {
+    const { rows: claimed } = await db.query(
+      `WITH c AS (SELECT id, booked_sms_by FROM appointments WHERE id = $1 AND booked_sms_by IS NOT NULL FOR UPDATE)
+       UPDATE appointments a SET booked_sms_by = NULL FROM c WHERE a.id = c.id RETURNING c.booked_sms_by AS user_id`,
+      [id],
+    );
+    if (!claimed[0]) continue;
+    const userId: number | null = claimed[0].user_id;
+    const { rows } = await db.query(
+      `SELECT a.status, a.no_sms, a.starts_at, a.patient_id, p.phone, s.name AS site_name, s.phone AS site_phone
+         FROM appointments a JOIN sites s ON s.id = a.site_id LEFT JOIN patients p ON p.id = a.patient_id
+        WHERE a.id = $1`,
+      [id],
+    );
+    const v = rows[0];
+    const phone = v?.phone ? normalizePhone(v.phone) : null;
+    const drop = !v || !["booked", "confirmed"].includes(v.status) ? "wizyta usunięta lub odwołana przed wysłaniem"
+      : v.no_sms ? "wizyta oznaczona „Bez SMS” przed wysłaniem"
+      : !v.patient_id ? "to nie jest wizyta pacjenta"
+      : !v.phone ? "pacjent nie ma numeru telefonu"
+      : !phone ? "nieprawidłowy numer telefonu pacjenta"
+      : null;
+    if (drop) {
+      result.dropped++;
+      await audit(db, userId, "appointment.notify", "appointment", id, { channel: "sms", sent: false, reason: drop, held: true });
+      continue;
+    }
+    const text = movedVisitText(v.starts_at, v.site_name, texts.booked, v.site_phone ?? "");
+    const outcome = await sendLogged(db, send, phone!, text, { kind: "booked", appointmentId: id, patientId: v.patient_id, userId, now });
+    if (outcome.sent) result.sent++;
+    else result.dropped++;
+    await audit(db, userId, "appointment.notify", "appointment", id, { channel: "sms", sent: outcome.sent, reason: outcome.reason, held: true });
+  }
+  return result;
+}
+
 export interface TickResult {
   sent: number;
   failed: number;
@@ -187,7 +242,8 @@ export async function remindersTick(db: Db, send: SendSms, now = new Date()): Pr
 
   if (daytime) {
     // Due: a booked (not yet confirmed) patient visit within `hoursBefore`, far enough ahead to answer,
-    // of a patient without "brak przypomnienia", not marked "bez SMS" on the visit itself,
+    // of a patient without "brak przypomnienia", not marked "bez SMS" on the visit itself, booked more than
+    // SMS_HOLD_MINUTES ago (a visit deleted in that time never gets one),
     // with no reminder for this start time yet, or one whose send failed and may be retried.
     const { rows: due } = await db.query(
       `SELECT a.id, a.starts_at, p.phone, s.name AS site_name, s.phone AS site_phone
@@ -196,6 +252,7 @@ export async function remindersTick(db: Db, send: SendSms, now = new Date()): Pr
          JOIN sites s ON s.id = a.site_id
          LEFT JOIN sms_reminders r ON r.appointment_id = a.id AND r.starts_at = a.starts_at
         WHERE a.status = 'booked' AND a.kind = 'visit' AND coalesce(p.phone, '') <> '' AND NOT p.no_reminders AND NOT a.no_sms
+          AND (a.sms_hold_until IS NULL OR a.sms_hold_until <= $1)
           AND a.starts_at > $1::timestamptz + interval '2 hours'
           AND a.starts_at <= $1::timestamptz + make_interval(hours => $2)
           AND (r.id IS NULL OR (r.status = 'failed' AND r.attempts < $3
@@ -350,18 +407,21 @@ export interface ReminderLoop {
   stop(): void;
 }
 
-/** Runs `remindersTick` now and then every `everyMs`, one pass at a time. */
+/** Runs `heldSmsTick` and `remindersTick` now and then every `everyMs`, one pass at a time. */
 export function startReminderLoop(
   db: Db,
   send: SendSms,
   log: { info: (o: object, m: string) => void; error: (o: object, m: string) => void },
-  everyMs = 5 * 60_000,
+  // Every minute, so a held text goes out close to its SMS_HOLD_MINUTES; a pass with nothing due is two queries.
+  everyMs = 60_000,
 ): ReminderLoop {
   let running = false;
   const run = async () => {
     if (running) return;
     running = true;
     try {
+      const held = await heldSmsTick(db, send);
+      if (held.sent || held.dropped) log.info({ ...held }, "sms booking confirmations");
       const r = await remindersTick(db, send);
       if (r.sent || r.failed || r.noReply || r.cancelled) log.info({ ...r }, "sms reminders");
     } catch (error) {
