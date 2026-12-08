@@ -13,6 +13,11 @@ COPY package.json pnpm-lock.yaml pnpm-workspace.yaml ./
 COPY packages/dentaplus-ui ./packages/dentaplus-ui
 COPY apps/horarium ./apps/horarium
 
+# A slow registry (20-50 s a request) must not abort the install: longer timeouts, more retries.
+ENV pnpm_config_fetch_timeout=300000 \
+    pnpm_config_fetch_retries=5 \
+    pnpm_config_network_concurrency=8
+
 RUN pnpm install --frozen-lockfile --filter horarium... \
  && pnpm --filter horarium build
 

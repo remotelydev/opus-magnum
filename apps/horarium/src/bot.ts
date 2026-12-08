@@ -65,6 +65,31 @@ function clinicParts(ms: number) {
   return { date: `${p.year}-${p.month}-${p.day}`, day: p.day, month: p.month, hour: Number(p.hour), minute: Number(p.minute) };
 }
 
+/** Easter Sunday of a year (Gregorian, anonymous algorithm), as [month, day]. */
+function easter(year: number): [number, number] {
+  const a = year % 19, b = Math.floor(year / 100), c = year % 100;
+  const d = Math.floor(b / 4), e = b % 4, f = Math.floor((b + 8) / 25), g = Math.floor((b - f + 1) / 3);
+  const h = (19 * a + b - d - g + 15) % 30, i = Math.floor(c / 4), k = c % 4;
+  const l = (32 + 2 * e + 2 * i - h - k) % 7, m = Math.floor((a + 11 * h + 22 * l) / 451);
+  const month = Math.floor((h + l - 7 * m + 114) / 31);
+  return [month, ((h + l - 7 * m + 114) % 31) + 1];
+}
+
+/** Polish public holidays (days off by law) of a year, as ISO dates. Wigilia is a day off since 2025. */
+export function polishHolidays(year: number): Set<string> {
+  const iso = (m: number, d: number) => `${year}-${String(m).padStart(2, "0")}-${String(d).padStart(2, "0")}`;
+  const fixed: [number, number][] = [[1, 1], [1, 6], [5, 1], [5, 3], [8, 15], [11, 1], [11, 11], [12, 25], [12, 26]];
+  if (year >= 2025) fixed.push([12, 24]);
+  const days = new Set(fixed.map(([m, d]) => iso(m, d)));
+  const [em, ed] = easter(year);
+  const sunday = Date.UTC(year, em - 1, ed);
+  for (const offset of [0, 1, 49, 60]) {
+    const t = new Date(sunday + offset * 86_400_000);
+    days.add(iso(t.getUTCMonth() + 1, t.getUTCDate()));
+  }
+  return days;
+}
+
 const weekdayFmt = new Intl.DateTimeFormat("pl-PL", { timeZone: CLINIC_TZ, weekday: "long" });
 
 /** What the bot says: "wtorek 08.12 10:30". */
@@ -147,7 +172,8 @@ async function offeredStaff(db: Db, site: string, kind: VisitKind, staffId?: num
 
 /**
  * Working blocks of these people at the site in [from, to), minus nothing yet; a chair ("Higienizacja", a
- * calendar column) with no working block that day works the site's opening hours, holidays applied.
+ * calendar column) with no working block that day works the site's opening hours. Nobody is offered on a
+ * closed day: a Polish public holiday (unless hours are entered for it) or a day entered as closed.
  */
 async function workWindows(db: Db, site: string, staff: StaffPick[], from: number, to: number): Promise<Window[]> {
   if (!staff.length) return [];
@@ -173,12 +199,31 @@ async function workWindows(db: Db, site: string, staff: StaffPick[], from: numbe
         )
       : Promise.resolve({ rows: [] as { starts_at: Date; ends_at: Date }[] }),
   ]);
-  const windows: Window[] = work.rows.map((r) => ({ staffId: r.staff_id, start: r.starts_at.getTime(), end: r.ends_at.getTime() }));
+  // Closed days: a public holiday, unless the site has hours entered for it, or a day entered as closed.
+  // A working block left on such a day (a generated schedule) is not offered.
+  const exceptions = await db.query<{ day: string; open: boolean }>(
+    `SELECT to_char(day, 'YYYY-MM-DD') AS day, opens IS NOT NULL AS open FROM opening_exceptions
+      WHERE site_id = $1 AND day BETWEEN ($2::timestamptz AT TIME ZONE '${CLINIC_TZ}')::date - 1
+                                     AND ($3::timestamptz AT TIME ZONE '${CLINIC_TZ}')::date`,
+    [site, new Date(from), new Date(to)],
+  );
+  const entered = new Map(exceptions.rows.map((r) => [r.day, r.open]));
+  const holidays = new Map<number, Set<string>>();
+  const closed = (ms: number) => {
+    const date = clinicParts(ms).date;
+    if (entered.has(date)) return !entered.get(date);
+    const year = Number(date.slice(0, 4));
+    if (!holidays.has(year)) holidays.set(year, polishHolidays(year));
+    return holidays.get(year)!.has(date);
+  };
+  const windows: Window[] = work.rows
+    .map((r) => ({ staffId: r.staff_id, start: r.starts_at.getTime(), end: r.ends_at.getTime() }))
+    .filter((w) => !closed(w.start));
   for (const id of calendars) {
     const ownDays = new Set(windows.filter((w) => w.staffId === id).map((w) => clinicParts(w.start).date));
     for (const r of open.rows) {
       const start = r.starts_at.getTime();
-      if (!ownDays.has(clinicParts(start).date)) windows.push({ staffId: id, start, end: r.ends_at.getTime() });
+      if (!ownDays.has(clinicParts(start).date) && !closed(start)) windows.push({ staffId: id, start, end: r.ends_at.getTime() });
     }
   }
   return windows.filter((w) => w.end > from && w.start < to).sort((a, b) => a.start - b.start);

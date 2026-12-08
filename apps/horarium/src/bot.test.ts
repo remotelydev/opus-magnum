@@ -4,7 +4,7 @@ import { after, before, describe, test } from "node:test";
 import type { FastifyInstance } from "fastify";
 import { buildApp } from "./app.js";
 import { createUser } from "./auth.js";
-import { freeSlots, slotLabel, spokenName } from "./bot.js";
+import { findFreeSlots, freeSlots, polishHolidays, slotLabel, spokenName } from "./bot.js";
 import type { Db } from "./db.js";
 import { freshDb, TEST_DATABASE_URL } from "./test-db.js";
 
@@ -30,6 +30,16 @@ describe("free times (pure)", () => {
     assert.equal(slotLabel(afternoon[0].start), "wtorek 08.12 14:00");
     const morning = freeSlots(windows, [], { minutes: 60, earliest: day + 3 * 60 * MIN + 30 * MIN, part: "rano", limit: 1 });
     assert.deepEqual(morning, []);
+  });
+
+  test("Polish public holidays, Easter-based ones included", () => {
+    const y2026 = polishHolidays(2026);
+    for (const d of ["2026-01-01", "2026-01-06", "2026-04-05", "2026-04-06", "2026-05-03", "2026-05-24", "2026-06-04", "2026-12-24", "2026-12-26"]) {
+      assert.ok(y2026.has(d), d);
+    }
+    assert.ok(!y2026.has("2026-12-28"));
+    assert.ok(polishHolidays(2027).has("2027-03-29")); // Easter Monday 2027
+    assert.ok(!polishHolidays(2024).has("2024-12-24"));
   });
 
   test("the bot says names without titles", () => {
@@ -72,6 +82,9 @@ describe("reception bot", { skip: TEST_DATABASE_URL ? false : "TEST_DATABASE_URL
     // Both work 08:00 to 14:00 (Warsaw) three days from now.
     workStart = new Date(Date.now() + 3 * 86_400_000);
     workStart.setUTCHours(7, 0, 0, 0);
+    while (polishHolidays(workStart.getUTCFullYear()).has(workStart.toISOString().slice(0, 10))) {
+      workStart = new Date(workStart.getTime() + 86_400_000);
+    }
     const workEnd = new Date(workStart.getTime() + 6 * 60 * MIN);
     for (const id of [dentist, specialist]) {
       await db.query("INSERT INTO schedules (staff_id, site_id, starts_at, ends_at) VALUES ($1, 'turek', $2, $3)", [id, workStart, workEnd]);
@@ -170,6 +183,23 @@ describe("reception bot", { skip: TEST_DATABASE_URL ? false : "TEST_DATABASE_URL
     assert.ok(res.body.slots.length > 0);
     assert.ok(res.body.slots.every((s: { start: string }) => s.start.slice(0, 10) !== day));
     assert.equal(res.body.slots[0].staff, "higienistka");
+  });
+
+  test("no times on a public holiday or a day entered as closed, unless hours are entered for it", async () => {
+    const doc = (await db.query("INSERT INTO staff (name, title, bot_offers) VALUES ('lek. dent. Ewa Bór', 'lekarz dentysta', true) RETURNING id")).rows[0].id;
+    await db.query("INSERT INTO staff_sites VALUES ($1, 'poddebice')", [doc]);
+    // Warsaw 08:00 to 14:00 on New Year's Day (a generated block), 4 and 5 January 2027.
+    for (const day of ["2027-01-01", "2027-01-04", "2027-01-05"]) {
+      await db.query("INSERT INTO schedules (staff_id, site_id, starts_at, ends_at) VALUES ($1, 'poddebice', $2, $3)", [doc, `${day}T07:00:00Z`, `${day}T13:00:00Z`]);
+    }
+    await db.query("INSERT INTO opening_exceptions (site_id, day, note) VALUES ('poddebice', '2027-01-04', 'Zamknięte')");
+    const now = Date.parse("2026-12-30T07:00:00Z");
+    const days = async () =>
+      (await findFreeSlots(db, { site: "poddebice", staffId: doc, limit: 50 }, now)).map((s) => s.start.slice(0, 10));
+    assert.deepEqual([...new Set(await days())], ["2027-01-05"]);
+    // The clinic enters hours for New Year's Day: the bot may offer it.
+    await db.query("INSERT INTO opening_exceptions (site_id, day, opens, closes) VALUES ('poddebice', '2027-01-01', '08:00', '14:00')");
+    assert.deepEqual([...new Set(await days())], ["2027-01-01", "2027-01-05"]);
   });
 
   test("a specialist cannot be booked by the bot, and a callback needs no time", async () => {
