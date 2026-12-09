@@ -26,6 +26,8 @@ if [[ ! -f .env ]]; then
     echo "PHONE_DESK_RING=15"
     echo "PHONE_DESK_FALLBACK_RING=25"
     echo "PHONE_BOT_TIMEOUT=20"
+    echo "# A bot call shorter than this counts as not answered (ElevenLabs answers and hangs up when out of credits)."
+    echo "PHONE_BOT_MIN_SECONDS=4"
     echo "# Desk phone (Yealink) SIP login: user recepcja, server = this server's LAN address."
     echo "PHONE_DESK_PASSWORD=$(openssl rand -hex 12)"
     echo "PHONE_API_KEY=$key"
