@@ -112,6 +112,8 @@ describe("reception bot", { skip: TEST_DATABASE_URL ? false : "TEST_DATABASE_URL
     assert.ok(res.body.slots.every((s: { staffId: number }) => s.staffId === dentist));
     assert.equal(res.body.slots[0].start, new Date(workStart.getTime() + 60 * MIN).toISOString());
     assert.equal(res.body.slots[0].staff, "Anna Lis");
+    // The whole list of people the bot may offer comes along, so it can ask for one by name.
+    assert.deepEqual(res.body.staff, [{ staffId: dentist, name: "Anna Lis" }]);
   });
 
   test("a booking at a free time holds it as a tentative visit; reception confirms it with a card", async () => {
