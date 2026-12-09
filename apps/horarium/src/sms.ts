@@ -41,7 +41,9 @@ export function tg200FromEnv(env: NodeJS.ProcessEnv = process.env): Tg200Config 
     span: Number(env.TG200_SPAN || 2),
     onlyTo: onlyTo.length ? onlyTo : null,
     requireAllowlist: env.SMS_REQUIRE_ALLOWLIST === "1",
-    timeoutMs: Number(env.TG200_TIMEOUT_MS || 20_000),
+    // A long reminder is 3-4 SMS parts, and the gateway's one modem confirms it only once every part is out;
+    // with reminders, replies and reception's texts queued, 20 s was too short (8:00 batch, 9 Dec).
+    timeoutMs: Number(env.TG200_TIMEOUT_MS || 90_000),
   };
 }
 
@@ -71,7 +73,30 @@ export function parseBlocks(buffer: string): { blocks: Record<string, string>[];
   return { blocks, rest };
 }
 
+/**
+ * Sends through the gateway one text at a time: the next one starts only after the previous one is confirmed
+ * (or timed out), so the 8:00 reminders, answers to patients and reception's texts never queue up on the
+ * modem at once and each gets the whole wait for its own delivery report.
+ */
 export function createTg200Sender(config: Tg200Config): SendSms {
+  const sendOne = createTg200SendOne(config);
+  let queue: Promise<unknown> = Promise.resolve();
+  return (to, text) => {
+    const next = queue.then(() => sendOne(to, text));
+    queue = next.catch(() => undefined);
+    return next;
+  };
+}
+
+let lastId = 0;
+/** A message id the gateway echoes in its delivery report, unique even for two texts in one millisecond. */
+function nextSmsId(): string {
+  lastId = Math.max(lastId + 1, Date.now() % 1_000_000_000);
+  if (lastId >= 1_000_000_000) lastId = 1;
+  return String(lastId);
+}
+
+function createTg200SendOne(config: Tg200Config): SendSms {
   return (to, text) =>
     new Promise((resolve) => {
       if (config.requireAllowlist && !config.onlyTo) {
@@ -82,7 +107,7 @@ export function createTg200Sender(config: Tg200Config): SendSms {
         resolve({ sent: false, reason: "ten numer nie jest na liście testowej (TG200_ONLY_TO)" });
         return;
       }
-      const id = String(Date.now() % 1_000_000_000);
+      const id = nextSmsId();
       const socket = net.connect({ host: config.host, port: config.port });
       let buffer = "";
       let stage: "login" | "send" | "report" = "login";

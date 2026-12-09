@@ -71,6 +71,39 @@ test("sender logs in, sends and reads the delivery report", async () => {
   }
 });
 
+test("sender sends one text at a time: the next starts after the previous delivery report", async () => {
+  // Texts the modem is busy with at once (from the command until its delivery report).
+  let busy = 0;
+  let most = 0;
+  const server = net.createServer((socket) => {
+    socket.setEncoding("utf8");
+    socket.on("data", (chunk: string) => {
+      if (chunk.startsWith("Action: Login")) socket.write("Response: Success\r\nMessage: Authentication accepted\r\n\r\n");
+      const id = chunk.match(/gsm send sms \d+ \S+ ".*" (\d+)/)?.[1];
+      // The modem takes a while per text.
+      if (id) {
+        busy++;
+        most = Math.max(most, busy);
+        setTimeout(() => {
+          busy--;
+          socket.write(`Event: UpdateSMSSend\r\nID: ${id}\r\nStatus: 1\r\n\r\n`);
+        }, 30);
+      }
+      if (chunk.includes("Action: Logoff")) socket.end();
+    });
+  });
+  await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
+  const port = (server.address() as net.AddressInfo).port;
+  const send = createTg200Sender({ host: "127.0.0.1", port, username: "api", secret: "pw", span: 2, onlyTo: null, requireAllowlist: false, timeoutMs: 2000 });
+  try {
+    const results = await Promise.all(["+48600100201", "+48600100202", "+48600100203"].map((to) => send(to, "Przypomnienie")));
+    assert.deepEqual(results, [{ sent: true }, { sent: true }, { sent: true }]);
+    assert.equal(most, 1);
+  } finally {
+    server.close();
+  }
+});
+
 test("sender reports a failed delivery, and refuses numbers off the test list", async () => {
   const { server, config } = await fakeGateway("0");
   try {
