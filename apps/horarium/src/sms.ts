@@ -78,6 +78,12 @@ export function parseBlocks(buffer: string): { blocks: Record<string, string>[];
  * (or timed out), so the 8:00 reminders, answers to patients and reception's texts never queue up on the
  * modem at once and each gets the whole wait for its own delivery report.
  */
+/**
+ * The reason kept when the gateway gave no delivery report in time. The text may still have gone out (the
+ * gateway works through its queue), so a patient's answer to it still counts.
+ */
+export const GATEWAY_TIMEOUT = "bramka SMS nie odpowiedziała na czas";
+
 export function createTg200Sender(config: Tg200Config): SendSms {
   const sendOne = createTg200SendOne(config);
   let queue: Promise<unknown> = Promise.resolve();
@@ -119,7 +125,7 @@ function createTg200SendOne(config: Tg200Config): SendSms {
         socket.end("Action: Logoff\r\n\r\n");
         resolve(result);
       };
-      const timer = setTimeout(() => finish({ sent: false, reason: "bramka SMS nie odpowiedziała na czas" }), config.timeoutMs);
+      const timer = setTimeout(() => finish({ sent: false, reason: GATEWAY_TIMEOUT }), config.timeoutMs);
       socket.setEncoding("utf8");
       socket.on("error", () => finish({ sent: false, reason: "brak połączenia z bramką SMS" }));
       socket.on("connect", () => {
