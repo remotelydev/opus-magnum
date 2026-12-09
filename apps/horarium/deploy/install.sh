@@ -29,6 +29,8 @@ add_setting HORARIUM_TOTP_KEY "$(openssl rand -hex 32)"
 # The reception bot's key to Horarium, and the key its call transcripts are encrypted with.
 add_setting BOT_API_KEY "$(openssl rand -hex 24)"
 add_setting TRANSCRIPT_KEY "$(openssl rand -hex 32)"
+# The clinic telephone's key to the bot (apps/reception-api/phone reads it from here).
+add_setting PHONE_API_KEY "$(openssl rand -hex 24)"
 mkdir -p import
 set -a; source .env; set +a
 

@@ -2,6 +2,8 @@
 
 Recepcja AI: the clinic's AI receptionist backend. An ElevenLabs voice agent answers the phone and calls this server's tools: opening hours, free times from Horarium, and a request for reception. Requests land on Horarium's "Od bota" list; a time the caller agreed to waits in Horarium's calendar as a dashed visit "do potwierdzenia" until reception confirms it (the patient then gets an SMS from Horarium). On the clinic server it runs next to Horarium (`apps/horarium/deploy/README.md`, "Recepcja AI").
 
+The clinic telephone (Asterisk between the TG200, the bot and the desk phone, with a fallback to reception when the bot does not answer and local transcripts of reception calls) is in `phone/` (`phone/README.md`).
+
 ```bash
 pnpm install
 ```

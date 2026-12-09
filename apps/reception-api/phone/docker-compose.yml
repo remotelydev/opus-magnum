@@ -1,0 +1,34 @@
+# Telephone on the clinic server: Asterisk between the TG200 GSM gateway, the ElevenLabs bot and the desk
+# phone, plus the transcriber for reception calls. Separate from Horarium's compose project, so installing
+# or restarting it never touches Horarium. Set up and update with ./install.sh (see README.md).
+name: phone
+services:
+  asterisk:
+    build: ./asterisk
+    # SIP and RTP straight on the server's LAN address: no Docker NAT in the audio path.
+    network_mode: host
+    restart: always
+    env_file: .env
+    volumes:
+      - recordings:/recordings
+      - sounds:/var/lib/asterisk/sounds/custom:ro
+  transcriber:
+    build: ./transcriber
+    network_mode: host
+    restart: always
+    env_file: .env
+    # Leave the rest of the CPU to Horarium and the database.
+    cpus: 4
+    volumes:
+      - recordings:/recordings
+      - sounds:/sounds
+      - whisper_models:/models
+volumes:
+  # Call audio lives in memory only, never on disk or in backups.
+  recordings:
+    driver_opts:
+      type: tmpfs
+      device: tmpfs
+      o: size=512m
+  sounds:
+  whisper_models:
