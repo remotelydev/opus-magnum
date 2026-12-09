@@ -21,7 +21,8 @@ const apiKey = process.env.ELEVENLABS_API_KEY?.trim();
 const toolSecret = process.env.ELEVENLABS_TOOL_SECRET?.trim();
 const apiBase = process.env.ELEVENLABS_API_BASE?.trim() || "https://api.elevenlabs.io";
 const llm = process.env.ELEVENLABS_LLM?.trim() || "gemini-2.5-flash";
-const voiceId = process.env.ELEVENLABS_VOICE_ID?.trim();
+// Aleksandra, a native Polish voice from the ElevenLabs library (must be added to the account's voices).
+const voiceId = process.env.ELEVENLABS_VOICE_ID?.trim() || "NOWYzprzTwfZQqU76pBX";
 
 if (!publicUrlArg?.startsWith("https://") || !apiKey || !toolSecret) {
   console.error(
@@ -238,7 +239,7 @@ const agent = {
       pronunciation_dictionary_locators: [
         { pronunciation_dictionary_id: pronunciation.id, version_id: pronunciation.versionId },
       ],
-      ...(voiceId ? { voice_id: voiceId } : {}),
+      voice_id: voiceId,
     },
   },
 };

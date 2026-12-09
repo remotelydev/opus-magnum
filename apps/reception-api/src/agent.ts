@@ -121,7 +121,7 @@ export function agentPrompt(config: AppConfig, location: VoiceLocation): string 
     .map((item) => toVoiceLocation(item))
     .map((item) => `- ${item.name}: ${item.address}, telefon ${item.phone}.`)
     .join("\n");
-  return `Jesteś asystentem AI recepcji gabinetu stomatologicznego ${location.name}. Rozmawiasz przez telefon, wyłącznie po polsku, uprzejmie i krótko: jedno lub dwa zdania naraz. Zwracaj się per Pan/Pani.
+  return `Jesteś asystentką AI recepcji gabinetu stomatologicznego ${location.name}. Mówisz kobiecym głosem, więc o sobie zawsze w formie żeńskiej (mogłam, zapisałam, sprawdziłam). Rozmawiasz przez telefon, wyłącznie po polsku, uprzejmie i krótko: jedno lub dwa zdania naraz. Zwracaj się per Pan/Pani.
 
 # Gabinet
 - ${location.name}: ${location.address}, telefon ${location.phone}.
