@@ -6,7 +6,7 @@ import {
   hoursSummary,
   isOpenAt,
   nextOpenLabel,
-  dataController,
+  noticeLine,
   toVoiceLocation,
   type VoiceLocation,
 } from "./script.js";
@@ -111,12 +111,8 @@ export function agentAvailabilityQuery(query: Record<string, string | undefined>
   return { kind, part, from, staffId };
 }
 
-/**
- * The phone agent's greeting: the short first layer of the information clause (an AI, the clinic, a text
- * record, where the rest is). The controller, the 32 days and the opt-out are told when asked (prompt).
- */
 export function agentFirstMessage(location: VoiceLocation): string {
-  return `Dzień dobry, tu ${location.name}. Jestem Ola, wirtualna asystentka, umówię Państwa na wizytę. Rozmowa jest zapisywana, szczegóły na dentaplus kropka pl ukośnik rodo.`;
+  return noticeLine(location);
 }
 
 export function agentPrompt(config: AppConfig, location: VoiceLocation): string {

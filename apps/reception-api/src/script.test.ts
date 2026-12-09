@@ -75,9 +75,9 @@ describe("script fixtures", () => {
       now: mondayOpen,
       consent: "pending",
     });
-    assert.match(result.lines[0] ?? "", /rozmowa jest zapisywana/);
+    assert.match(result.lines[0] ?? "", /Rozmowa jest zapisywana/);
     assert.doesNotMatch(result.lines[0] ?? "", /nagryw/);
-    assert.match(result.lines[0] ?? "", /bot DentaPlus/);
+    assert.match(result.lines[0] ?? "", /wirtualna asystentka/);
     assert.equal(result.transcribe, false);
     assert.equal(result.action, "none");
   });

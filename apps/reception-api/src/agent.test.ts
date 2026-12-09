@@ -44,7 +44,7 @@ describe("agent tools", () => {
   });
 
   it("says the clinic name without the plus sign", () => {
-    assert.match(agentFirstMessage(turek), /tu DentaPlus Turek,/);
+    assert.match(agentFirstMessage(turek), /tu DentaPlus Turek\./);
     assert.doesNotMatch(agentFirstMessage(turek), /DentaPlus\+/);
     assert.doesNotMatch(agentPrompt(config, turek), /DentaPlus\+/);
     assert.equal(hoursAnswer(config, turek).site, "DentaPlus Turek");
@@ -89,7 +89,7 @@ describe("agent tools", () => {
 
 describe("agent prompt", () => {
   it("opens with the AI disclosure and keeps the script rules", () => {
-    assert.match(agentFirstMessage(turek), /Jestem Ola, bot DentaPlus/);
+    assert.match(agentFirstMessage(turek), /Jestem Ola, wirtualna asystentka/);
     const prompt = agentPrompt(config, turek);
     assert.match(prompt, /Łąkowa/);
     assert.match(prompt, /Poddębice/);
@@ -97,7 +97,7 @@ describe("agent prompt", () => {
     assert.match(prompt, /Nie stawiasz diagnoz/);
     assert.match(prompt, /SOR/);
     assert.match(prompt, /nie zapisuj/);
-    assert.match(agentFirstMessage(turek), /rozmowa jest zapisywana/);
+    assert.match(agentFirstMessage(turek), /Rozmowa jest zapisywana, szczegóły na dentaplus kropka pl ukośnik rodo/);
     assert.match(prompt, /32 dni/);
     assert.match(prompt, /Czy wszystko się zgadza/);
   });
