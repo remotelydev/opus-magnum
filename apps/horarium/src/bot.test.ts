@@ -204,6 +204,18 @@ describe("reception bot", { skip: TEST_DATABASE_URL ? false : "TEST_DATABASE_URL
     assert.deepEqual([...new Set(await days())], ["2027-01-01", "2027-01-05"]);
   });
 
+  test("a time the caller asks for is found even when earlier times that day are free", async () => {
+    const doc = (await db.query("INSERT INTO staff (name, title, bot_offers) VALUES ('lek. dent. Jan Wiąz', 'lekarz dentysta', true) RETURNING id")).rows[0].id;
+    await db.query("INSERT INTO staff_sites VALUES ($1, 'poddebice')", [doc]);
+    // Warsaw 08:00 to 16:00 on 7 January 2027.
+    await db.query("INSERT INTO schedules (staff_id, site_id, starts_at, ends_at) VALUES ($1, 'poddebice', '2027-01-07T07:00:00Z', '2027-01-07T15:00:00Z')", [doc]);
+    const now = Date.parse("2026-12-30T07:00:00Z");
+    const first = await findFreeSlots(db, { site: "poddebice", staffId: doc, from: "2027-01-07" }, now);
+    assert.equal(first[0].start, "2027-01-07T07:00:00.000Z");
+    const asked = await findFreeSlots(db, { site: "poddebice", staffId: doc, from: "2027-01-07", at: "13:00" }, now);
+    assert.equal(asked[0].start, "2027-01-07T12:00:00.000Z");
+  });
+
   test("a specialist cannot be booked by the bot, and a callback needs no time", async () => {
     const start = new Date(workStart.getTime() + 5 * 60 * MIN).toISOString();
     const made = await bot("POST", "/api/bot/requests", { site: "turek", category: "book", name: "Ewa", phone: "602000000", start, staffId: specialist });

@@ -117,6 +117,10 @@ const availabilityTool = {
           type: "string",
           description: "Najwcześniejszy dzień w formacie RRRR-MM-DD, jeśli pacjent podał dzień.",
         },
+        at: {
+          type: "string",
+          description: "Godzina GG:MM, jeśli pacjent prosi o konkretną godzinę; tylko razem z from.",
+        },
         doctor: {
           type: "string",
           description: "staffId lekarza z listy staff w poprzedniej odpowiedzi, jeśli pacjent chce konkretnego lekarza.",

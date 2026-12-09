@@ -81,9 +81,14 @@ describe("agent tools", () => {
 
   it("asks Horarium only for what it knows", () => {
     assert.deepEqual(agentAvailabilityQuery({ kind: "higienizacja", part: "rano", from: "2026-12-08", doctor: "12", x: "y" }), {
-      kind: "higienizacja", part: "rano", from: "2026-12-08", staffId: 12,
+      kind: "higienizacja", part: "rano", from: "2026-12-08", at: undefined, staffId: 12,
     });
-    assert.deepEqual(agentAvailabilityQuery({ kind: "zly", from: "jutro" }), { kind: "wizyta", part: undefined, from: undefined, staffId: undefined });
+    assert.deepEqual(agentAvailabilityQuery({ kind: "zly", from: "jutro" }), { kind: "wizyta", part: undefined, from: undefined, at: undefined, staffId: undefined });
+    // A time only with a day, and in the one form Horarium takes.
+    assert.equal(agentAvailabilityQuery({ from: "2027-01-05", at: "13" }).at, "13:00");
+    assert.equal(agentAvailabilityQuery({ from: "2027-01-05", at: "9.15" }).at, "09:15");
+    assert.equal(agentAvailabilityQuery({ at: "13:00" }).at, undefined);
+    assert.equal(agentAvailabilityQuery({ from: "2027-01-05", at: "25:00" }).at, undefined);
   });
 });
 
