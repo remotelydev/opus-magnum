@@ -187,15 +187,11 @@ export function toVoiceLocation(location: LocationConfig): VoiceLocation {
   return { ...location, name, voice: true };
 }
 
-/** Who the notice names as the data controller: `dataController` in the clinic file, else the clinic. */
-function dataController(location: VoiceLocation): string {
-  return location.dataController?.trim() || "klinika DentaPlus";
-}
-
 export function noticeLine(location: VoiceLocation): string {
-  // Voice notice from the clinic's information clause (RODO, December 2026): an AI, not a person; text only,
-  // no recording; 32 days; opt-out by saying "nie zgadzam się".
-  return `Dzień dobry, tu ${location.name}. Jestem asystentką AI, nie człowiekiem. Dane z rozmowy przetwarza ${dataController(location)}, żeby przyjąć zgłoszenie. Więcej o danych na stronie dentaplus kropka pl ukośnik rodo. Rozmowa jest zapisywana w formie tekstu przez 32 dni, żeby wyjaśniać ewentualne skargi. Jeśli się Państwo nie zgadzają, proszę powiedzieć: nie zgadzam się.`;
+  // Short opening Bartosz chose on 9.12: says it is a bot and that the call is kept. It is kept as text,
+  // not audio (record_voice is off), so it says "zapisywana", not "nagrywana". The rest of the RODO clause
+  // (who processes, 32 days, opt-out) the bot gives when asked.
+  return `Dzień dobry, tu ${location.name}, rozmowa jest zapisywana. Jestem Ola, bot DentaPlus, który umówi Twoją wizytę.`;
 }
 
 function hoursLine(location: VoiceLocation): string {
