@@ -5,7 +5,7 @@ import { buildApp } from "./app.js";
 import { createUser } from "./auth.js";
 import type { Db } from "./db.js";
 import { handleIncomingSms, heldSmsTick, inSendingHours, parseReply, reminderText, remindersTick } from "./reminders.js";
-import type { SendSms } from "./sms.js";
+import { GATEWAY_TIMEOUT, type SendSms } from "./sms.js";
 import { renderSmsText, SMS_TEXT_DEFAULTS, smsLength, unknownSmsVars } from "./sms-texts.js";
 import { freshDb, TEST_DATABASE_URL } from "./test-db.js";
 
@@ -332,6 +332,27 @@ describe("SMS reminders", { skip: TEST_DATABASE_URL ? false : "TEST_DATABASE_URL
     gatewayUp = true;
     assert.equal((await remindersTick(db, send, hours(1.5))).sent, 0, "three attempts used up");
     assert.equal((await reminderOf(id)).attempts, 3);
+  });
+
+  test("an answer to a reminder the gateway did not confirm in time still counts: it went out", async () => {
+    const yes = await visit(hours(20));
+    const timedOut: SendSms = async () => ({ sent: false, reason: GATEWAY_TIMEOUT });
+    assert.equal((await remindersTick(db, timedOut, NOW)).failed, 1);
+    assert.equal(await handleIncomingSms(db, send, { from: "+48600100200", text: "tak" }, hours(0.2)), "confirmed");
+    assert.equal(await statusOf(yes), "confirmed");
+    assert.equal((await reminderOf(yes)).status, "confirmed");
+    // NIE cancels as after any reminder; a reminder that surely failed (no connection) does not match.
+    await db.query("DELETE FROM sms_reminders; DELETE FROM appointments");
+    const no = await visit(hours(20));
+    await remindersTick(db, timedOut, NOW);
+    assert.equal(await handleIncomingSms(db, send, { from: "+48600100200", text: "nie" }, hours(0.2)), "cancelled");
+    assert.equal(await statusOf(no), "cancelled");
+    await db.query("DELETE FROM sms_reminders; DELETE FROM appointments");
+    await visit(hours(20));
+    gatewayUp = false;
+    await remindersTick(db, send, NOW);
+    gatewayUp = true;
+    assert.equal(await handleIncomingSms(db, send, { from: "+48600100200", text: "tak" }, hours(0.2)), "unmatched");
   });
 
   test("a moved visit gets a new reminder for its new time", async () => {

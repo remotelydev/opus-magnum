@@ -6,7 +6,7 @@
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { audit, type Db } from "./db.js";
 import { normalizePhone } from "./phone.js";
-import { movedVisitText, type IncomingSms, type SendSms } from "./sms.js";
+import { GATEWAY_TIMEOUT, movedVisitText, type IncomingSms, type SendSms } from "./sms.js";
 import {
   renderSmsText,
   SMS_TEXT_DEFAULTS,
@@ -361,10 +361,13 @@ export async function handleIncomingSms(db: Db, send: SendSms, sms: IncomingSms,
     `SELECT r.id, r.status, r.appointment_id, a.starts_at, a.status AS visit_status
        FROM sms_reminders r
        JOIN appointments a ON a.id = r.appointment_id AND a.starts_at = r.starts_at
-      WHERE r.phone = $1 AND r.status IN ('sent', 'unclear', 'no_reply', 'confirmed')
+      WHERE r.phone = $1
+        AND (r.status IN ('sent', 'unclear', 'no_reply', 'confirmed')
+             -- No delivery report in time, yet the patient answers: it did go out.
+             OR (r.status = 'failed' AND r.reason = $3))
         AND a.status IN ('booked', 'confirmed') AND a.starts_at > $2
       ORDER BY a.starts_at`,
-    [phone, now],
+    [phone, now, GATEWAY_TIMEOUT],
   );
   const keep = async (outcome: IncomingOutcome, reminderId: number | null) => {
     await db.query("INSERT INTO sms_inbox (phone, body, received_at, reminder_id, outcome) VALUES ($1, $2, $3, $4, $5)", [
