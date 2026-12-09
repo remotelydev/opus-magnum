@@ -93,7 +93,7 @@ const availabilityTool = {
   type: "webhook",
   name: AVAILABILITY_TOOL,
   description:
-    "Podaje najbliższe wolne terminy u dentystów albo higienistek w tym gabinecie, prosto z kalendarza kliniki. Każdy termin ma label (dzień i godzina), staff (osoba), start i staffId. Recepcja potwierdza termin.",
+    "Podaje najbliższe wolne terminy u dentystów albo higienistek w tym gabinecie, prosto z kalendarza kliniki. Każdy termin ma label (dzień i godzina), staff (osoba), start i staffId. Lista staff podaje wszystkich lekarzy, u których można proponować terminy (staffId i imię). Recepcja potwierdza termin.",
   response_timeout_secs: 10,
   api_schema: {
     url: `${publicUrl}/agent/availability/${location.id}`,
@@ -117,7 +117,7 @@ const availabilityTool = {
         },
         doctor: {
           type: "string",
-          description: "staffId lekarza z poprzedniej odpowiedzi, jeśli pacjent chce konkretnego lekarza.",
+          description: "staffId lekarza z listy staff w poprzedniej odpowiedzi, jeśli pacjent chce konkretnego lekarza.",
         },
       },
     },

@@ -66,7 +66,7 @@ export async function horariumFreeSlots(
   site: string,
   query: FreeSlotQuery,
   fetchImpl?: typeof fetch,
-): Promise<{ site: string; slots: FreeSlot[]; stale: boolean }> {
+): Promise<{ site: string; slots: FreeSlot[]; staff?: { staffId: number; name: string }[]; stale: boolean }> {
   const params = new URLSearchParams({ site });
   for (const [key, value] of Object.entries(query)) {
     if (value !== undefined) {

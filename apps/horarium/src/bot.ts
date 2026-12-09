@@ -353,8 +353,11 @@ export function registerBot(app: FastifyInstance, db: Db, opts: BotOptions) {
       if (!botOnly(req, reply)) return reply;
       const site = (await db.query("SELECT name FROM sites WHERE id = $1", [req.query.site])).rows[0];
       if (!site) return reply.code(404).send({ error: "unknown site" });
-      const slots = await findFreeSlots(db, req.query);
-      return { site: site.name, slots, stale: false };
+      const kind = req.query.kind ?? "wizyta";
+      const [slots, people] = await Promise.all([findFreeSlots(db, req.query), offeredStaff(db, req.query.site, kind)]);
+      // Everyone the bot may offer here, so it can ask for a named doctor instead of guessing from the slots.
+      const staff = people.map((p) => ({ staffId: p.id, name: kind === "higienizacja" && p.calendar ? "higienistka" : spokenName(p.name) }));
+      return { site: site.name, slots, staff, stale: false };
     },
   );
 
