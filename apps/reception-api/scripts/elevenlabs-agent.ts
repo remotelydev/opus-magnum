@@ -97,6 +97,8 @@ const availabilityTool = {
   description:
     "Podaje najbliższe wolne terminy u dentystów albo higienistek w tym gabinecie, prosto z kalendarza kliniki. Każdy termin ma label (dzień i godzina), staff (osoba), start i staffId. Lista staff podaje wszystkich lekarzy, u których można proponować terminy (staffId i imię). Recepcja potwierdza termin.",
   response_timeout_secs: 10,
+  // The caller heard 3-5 s of silence on turns with a tool call in the 9.12 tests; speak first.
+  pre_tool_speech: "force",
   api_schema: {
     url: `${publicUrl}/agent/availability/${location.id}`,
     method: "GET",
@@ -117,6 +119,10 @@ const availabilityTool = {
           type: "string",
           description: "Najwcześniejszy dzień w formacie RRRR-MM-DD, jeśli pacjent podał dzień.",
         },
+        time: {
+          type: "string",
+          description: "Razem z from: najwcześniejsza godzina tego dnia w formacie GG:MM, jeśli pacjent podał godzinę (np. 13:00).",
+        },
         doctor: {
           type: "string",
           description: "staffId lekarza z listy staff w poprzedniej odpowiedzi, jeśli pacjent chce konkretnego lekarza.",
@@ -132,6 +138,7 @@ const ticketTool = {
   description:
     "Przekazuje zgłoszenie recepcji (lista w kalendarzu kliniki). Wybrany wolny termin zostaje wstępnie zarezerwowany do potwierdzenia przez recepcję. Użyj dopiero po zebraniu wszystkich danych i potwierdzeniu numeru telefonu.",
   response_timeout_secs: 20,
+  pre_tool_speech: "force",
   api_schema: {
     url: `${publicUrl}/agent/ticket/${location.id}`,
     method: "POST",

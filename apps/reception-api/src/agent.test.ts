@@ -81,9 +81,12 @@ describe("agent tools", () => {
 
   it("asks Horarium only for what it knows", () => {
     assert.deepEqual(agentAvailabilityQuery({ kind: "higienizacja", part: "rano", from: "2026-12-08", doctor: "12", x: "y" }), {
-      kind: "higienizacja", part: "rano", from: "2026-12-08", staffId: 12,
+      kind: "higienizacja", part: "rano", from: "2026-12-08", time: undefined, staffId: 12,
     });
-    assert.deepEqual(agentAvailabilityQuery({ kind: "zly", from: "jutro" }), { kind: "wizyta", part: undefined, from: undefined, staffId: undefined });
+    assert.deepEqual(agentAvailabilityQuery({ kind: "zly", from: "jutro" }), { kind: "wizyta", part: undefined, from: undefined, time: undefined, staffId: undefined });
+    assert.equal(agentAvailabilityQuery({ from: "2027-01-05", time: "13:00" }).time, "13:00");
+    assert.equal(agentAvailabilityQuery({ from: "2027-01-05", time: "13" }).time, undefined);
+    assert.equal(agentAvailabilityQuery({ time: "13:00" }).time, undefined);
   });
 });
 
@@ -100,5 +103,7 @@ describe("agent prompt", () => {
     assert.match(agentFirstMessage(turek), /Rozmowa jest zapisywana, szczegóły na dentaplus kropka pl ukośnik rodo/);
     assert.match(prompt, /32 dni/);
     assert.match(prompt, /Czy wszystko się zgadza/);
+    assert.match(prompt, /Do usłyszenia", nigdy "Do widzenia/);
+    assert.match(prompt, /Chwileczkę, sprawdzam/);
   });
 });

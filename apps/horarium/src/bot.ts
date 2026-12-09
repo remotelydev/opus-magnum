@@ -245,8 +245,8 @@ async function busyPeriods(db: Db, ids: number[], from: number, to: number): Pro
 }
 
 /** Midnight in the clinic at the start of an ISO date. */
-async function clinicMidnight(db: Db, date: string): Promise<number> {
-  const { rows } = await db.query<{ at: Date }>(`SELECT ($1::date)::timestamp AT TIME ZONE '${CLINIC_TZ}' AS at`, [date]);
+async function clinicMidnight(db: Db, date: string, time = "00:00"): Promise<number> {
+  const { rows } = await db.query<{ at: Date }>(`SELECT ($1::date + $2::time) AT TIME ZONE '${CLINIC_TZ}' AS at`, [date, time]);
   return rows[0].at.getTime();
 }
 
@@ -255,6 +255,8 @@ export interface FreeSlotQuery {
   kind?: VisitKind;
   part?: DayPart;
   from?: string;
+  /** With `from`: nothing earlier than this clock time that day, so "5 stycznia o 13" finds 13:00 even if 9:15 is free too. */
+  time?: string;
   staffId?: number;
   minutes?: number;
   limit?: number;
@@ -263,7 +265,7 @@ export interface FreeSlotQuery {
 export async function findFreeSlots(db: Db, q: FreeSlotQuery, now = Date.now()) {
   const kind = q.kind ?? "wizyta";
   const minutes = q.minutes ?? DEFAULT_MINUTES[kind];
-  const earliest = Math.max(now + LEAD_MINUTES * MINUTE, q.from ? await clinicMidnight(db, q.from) : 0);
+  const earliest = Math.max(now + LEAD_MINUTES * MINUTE, q.from ? await clinicMidnight(db, q.from, q.time) : 0);
   const until = earliest + HORIZON_DAYS[kind] * 24 * 60 * MINUTE;
   const staff = await offeredStaff(db, q.site, kind, q.staffId);
   const ids = staff.map((s) => s.id);
@@ -329,7 +331,7 @@ export function registerBot(app: FastifyInstance, db: Db, opts: BotOptions) {
   };
 
   // --- for the bot ---------------------------------------------------------------------------
-  app.get<{ Querystring: { site: string; kind?: VisitKind; part?: DayPart; from?: string; staffId?: number; minutes?: number; limit?: number } }>(
+  app.get<{ Querystring: { site: string; kind?: VisitKind; part?: DayPart; from?: string; time?: string; staffId?: number; minutes?: number; limit?: number } }>(
     "/api/bot/free-slots",
     {
       config: { access: "credentials" },
@@ -342,6 +344,7 @@ export function registerBot(app: FastifyInstance, db: Db, opts: BotOptions) {
             kind: { enum: VISIT_KINDS },
             part: { enum: DAY_PARTS },
             from: { type: "string", format: "date" },
+            time: { type: "string", pattern: "^([01]\\d|2[0-3]):[0-5]\\d$" },
             staffId: { type: "integer" },
             minutes: { type: "integer", minimum: 5, maximum: 240 },
             limit: { type: "integer", minimum: 1, maximum: 10 },

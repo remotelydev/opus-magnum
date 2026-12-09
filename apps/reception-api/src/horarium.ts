@@ -58,6 +58,7 @@ export interface FreeSlotQuery {
   kind?: string;
   part?: string;
   from?: string;
+  time?: string;
   staffId?: number;
 }
 
