@@ -12,7 +12,7 @@ What a caller gets (`asterisk/conf/extensions.conf`):
 
 1. `PHONE_DESK_FIRST=on` only: in opening hours the desk phone rings `PHONE_DESK_RING` (15) seconds first.
 2. The bot. Not recorded here: Ola tells callers the call is kept as text only, and ElevenLabs sends that text to reception-api.
-3. The bot does not answer within `PHONE_BOT_TIMEOUT` (20) seconds or refuses the call (no credits, outage): in opening hours the desk phone rings `PHONE_DESK_FALLBACK_RING` (25) seconds.
+3. The bot does not answer within `PHONE_BOT_TIMEOUT` (20) seconds, refuses the call, or hangs up within `PHONE_BOT_MIN_SECONDS` (4), which is what ElevenLabs does when the agent is unavailable (no credits): in opening hours the desk phone rings `PHONE_DESK_FALLBACK_RING` (25) seconds.
 4. Nobody answered: "oddzwonimy" and a "Nieodebrane połączenie" callback request on Horarium's "Od bota" list with the caller's number (a hidden number only hears "prosimy zadzwonić później").
 
 A blind transfer from the bot (SIP REFER) rings the desk phone the same way, then falls back to 4.

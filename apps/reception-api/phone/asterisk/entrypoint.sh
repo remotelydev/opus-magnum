@@ -9,6 +9,7 @@ export PHONE_DESK_FIRST="${PHONE_DESK_FIRST:-off}"
 export PHONE_DESK_RING="${PHONE_DESK_RING:-15}"
 export PHONE_DESK_FALLBACK_RING="${PHONE_DESK_FALLBACK_RING:-25}"
 export PHONE_BOT_TIMEOUT="${PHONE_BOT_TIMEOUT:-20}"
+export PHONE_BOT_MIN_SECONDS="${PHONE_BOT_MIN_SECONDS:-4}"
 export PHONE_LAN="${PHONE_LAN:-192.168.1.0/24}"
 export PHONE_API="${PHONE_API:-http://127.0.0.1:8788}"
 
@@ -37,4 +38,4 @@ fi
 chmod 640 /etc/asterisk/*.conf
 chown -R asterisk:asterisk /etc/asterisk /var/lib/asterisk /var/spool/asterisk /var/log/asterisk /var/run/asterisk 2>/dev/null || true
 mkdir -p /recordings/tmp /recordings/done /recordings/test && chown -R asterisk:asterisk /recordings
-exec asterisk -f -U asterisk -G asterisk -vvv
+exec asterisk -f -U asterisk -G asterisk
