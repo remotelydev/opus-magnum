@@ -44,12 +44,15 @@ if (( ${#missing[@]} )); then
   exit 1
 fi
 
+ls asterisk/sounds/*.ulaw >/dev/null 2>&1 || echo "No prompts in asterisk/sounds yet (pnpm --filter reception-api phone:prompts): callers would hear silence instead of them." >&2
 docker compose build
-docker compose run --rm --no-deps -T transcriber python -I /app/prompts.py /sounds
+docker compose pull whisper
 docker compose up -d --remove-orphans
 for _ in $(seq 1 30); do
   docker compose exec -T asterisk asterisk -rx "core show uptime" >/dev/null 2>&1 && break
   sleep 2
 done
 docker compose exec -T asterisk asterisk -rx "pjsip show endpoints" | grep -E "Endpoint:|Contact:" || true
+for _ in $(seq 1 90); do curl -fs -o /dev/null http://127.0.0.1:8789/ && break; sleep 5; done
+curl -fs -o /dev/null http://127.0.0.1:8789/ && echo "Whisper is up." || echo "Whisper is not up yet (first start downloads about 600 MB): docker compose logs whisper" >&2
 echo "Telephone is up on $(hostname -I | awk '{print $1}'):5060. The TG200 still sends calls wherever it did before."

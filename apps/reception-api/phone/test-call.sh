@@ -9,6 +9,6 @@ docker compose exec -T asterisk asterisk -rx "channel originate Local/s@inbound 
 sleep $((seconds + 5))
 docker compose exec -T asterisk sh -c 'ls -l /recordings/test/last.wav' || { echo "Nothing recorded." >&2; exit 1; }
 echo "--- What the caller heard:"
-docker compose exec -T transcriber python -I /app/transcribe.py /recordings/test/last.wav
+docker compose exec -T transcriber node_modules/.bin/tsx src/phone-transcriber.ts /recordings/test/last.wav
 docker compose exec -T asterisk rm -f /recordings/test/last.wav
 docker compose logs --since 2m asterisk | grep -E "WARNING|NOTICE.*Callback|Bot did not answer" | tail -5 || true
