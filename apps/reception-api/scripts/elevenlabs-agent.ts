@@ -202,6 +202,10 @@ const agent = {
         tool_ids: [state.hoursToolId, state.availabilityToolId, state.ticketToolId],
       },
     },
+    // Phone line through the TG200 gateway (GSM, 8 kHz): wait longer before taking the turn, and do not
+    // treat the caller's quieter voice as background speech (a short "tak" was dropped in the 9.12 test).
+    turn: { turn_eagerness: "patient" },
+    vad: { background_voice_detection: false },
     tts: {
       model_id: "eleven_flash_v2_5",
       ...(voiceId ? { voice_id: voiceId } : {}),
