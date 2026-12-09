@@ -18,6 +18,7 @@ import {
   type TranscriptRecord,
 } from "./transcripts.js";
 import { isValidElevenLabsSignature, postCallTranscript, type PostCallEvent } from "./elevenlabs-webhook.js";
+import { checkPhoneAuth, missedCallTicket, phoneTranscript, siteState, type PhoneTranscriptBody } from "./phone.js";
 loadLocalEnv();
 
 const config = loadConfig();
@@ -318,6 +319,57 @@ await app.register(async (scope) => {
       return written.stored
         ? { ok: true, stored: true }
         : { ok: true, stored: false, reason: written.reason };
+    } catch (error) {
+      requestLog(error);
+      return reply.code(500).send({ error: "transcript_write_failed" });
+    }
+  });
+});
+
+// The clinic's Asterisk (phone/): opening state, a callback request when nobody answered, reception transcripts.
+const phoneKey = process.env.PHONE_API_KEY?.trim();
+await app.register(async (phoneScope) => {
+  phoneScope.addContentTypeParser(
+    "application/x-www-form-urlencoded",
+    { parseAs: "string" },
+    (_request, body, done) => done(null, Object.fromEntries(new URLSearchParams(String(body)))),
+  );
+  phoneScope.addHook("onRequest", async (request, reply) => {
+    const auth = checkPhoneAuth(request.headers, phoneKey);
+    if (!auth.ok) {
+      return reply.code(auth.status).send({ error: auth.error });
+    }
+  });
+
+  phoneScope.get<{ Querystring: { site?: string } }>("/phone/route", async (request, reply) => {
+    const state = siteState(config, request.query.site ?? "");
+    if (!state) {
+      return reply.code(400).type("text/plain").send("unknown_site");
+    }
+    return reply.type("text/plain").send(state);
+  });
+
+  phoneScope.post<{ Body: { site?: string; caller?: string; reason?: string } }>("/phone/missed", async (request, reply) => {
+    let ticket: BookingTicket;
+    try {
+      ticket = missedCallTicket(config, request.body ?? {});
+    } catch (error) {
+      return reply.code(400).send({ error: (error as Error).message });
+    }
+    const delivery = await deliverTicket(ticket);
+    return reply.code(delivery.status).send(delivery.body);
+  });
+
+  phoneScope.post<{ Body: PhoneTranscriptBody }>("/phone/transcripts", async (request, reply) => {
+    let parsed: ReturnType<typeof phoneTranscript>;
+    try {
+      parsed = phoneTranscript(request.body ?? {});
+    } catch (error) {
+      return reply.code(400).send({ error: (error as Error).message });
+    }
+    try {
+      const written = await store.write({ consent: parsed.consent, record: parsed.record });
+      return written.stored ? { ok: true, stored: true } : { ok: true, stored: false, reason: written.reason };
     } catch (error) {
       requestLog(error);
       return reply.code(500).send({ error: "transcript_write_failed" });

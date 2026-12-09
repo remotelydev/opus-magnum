@@ -1,0 +1,62 @@
+# Clinic telephone (Asterisk)
+
+Runs on the clinic server next to Horarium and the bot, as its own compose project (`phone`), so it never restarts Horarium.
+
+```
+GSM (Play SIM) → TG200 (192.168.1.182) → Asterisk (this server) ─┬→ ElevenLabs bot (TCP, sip.rtc.elevenlabs.io)
+                                                                 ├→ desk phone (Yealink, user "recepcja")
+                                                                 └→ "oddzwonimy" + callback request in Horarium
+```
+
+What a caller gets (`asterisk/conf/extensions.conf`):
+
+1. `PHONE_DESK_FIRST=on` only: in opening hours the desk phone rings `PHONE_DESK_RING` (15) seconds first.
+2. The bot. Not recorded here: Ola tells callers the call is kept as text only, and ElevenLabs sends that text to reception-api.
+3. The bot does not answer within `PHONE_BOT_TIMEOUT` (20) seconds or refuses the call (no credits, outage): in opening hours the desk phone rings `PHONE_DESK_FALLBACK_RING` (25) seconds.
+4. Nobody answered: "oddzwonimy" and a "Nieodebrane połączenie" callback request on Horarium's "Od bota" list with the caller's number (a hidden number only hears "prosimy zadzwonić później").
+
+A blind transfer from the bot (SIP REFER) rings the desk phone the same way, then falls back to 4.
+
+Calls with reception start with a notice (`zapis`), are recorded on tmpfs (memory only), transcribed by the `transcriber` container (Node, `src/phone-transcriber.ts`) through whisper.cpp's server in the `whisper` container (`large-v3-turbo`, Polish, Silero VAD, CPU) and the audio is deleted as soon as the text exists. reception-api encrypts the text and deletes it after 32 days like bot transcripts. "Nie zgadzam się" / "nie zapisuj" from the caller means nothing is kept. Opening hours and holidays come from reception-api (`GET /phone/route`).
+
+The prompts (`asterisk/sounds/*.ulaw`) are recorded in the bot's ElevenLabs voice by `pnpm --filter reception-api phone:prompts` (texts in `scripts/phone-prompts.ts`) and committed.
+
+## Install and update
+
+After `apps/horarium/deploy/install.sh` (it creates `PHONE_API_KEY` for the bot):
+
+```bash
+opus-magnum/apps/reception-api/phone/install.sh
+```
+
+The first run creates `phone/.env` and stops until `PHONE_ELEVENLABS_NUMBER` (the number imported in ElevenLabs, with `+48`) is filled in. Running it again rebuilds and restarts. The first start downloads the Whisper model (about 600 MB) into the `phone_whisper_models` volume.
+
+Test the whole path without the TG200 (records 20 s of what a caller would hear and prints it):
+
+```bash
+opus-magnum/apps/reception-api/phone/test-call.sh
+```
+
+## Moving the line to Asterisk (TG200)
+
+Nothing goes through Asterisk until the TG200 sends calls to it. In the TG200 web UI (`https://192.168.1.182`):
+
+1. VoIP Settings → VoIP Trunk → Add: type SIP, name `asterisk`, hostname `<server LAN IP>`, port 5060, transport UDP, no registration, codecs PCMA/PCMU, DTMF RFC2833.
+2. Route Settings → Mobile to IP: for the GSM port, change the destination from the ElevenLabs trunk to `asterisk`.
+3. Route Settings → IP to Mobile: from `asterisk` to the GSM port (reception calling out).
+
+Back: step 2 to the ElevenLabs trunk again. Leave that trunk in the TG200 for that. "Apply" in the TG200 restarts its services and SMS sending times out meanwhile: not around 08:00 and 18:00 (reminders).
+
+## Desk phone (Yealink)
+
+Account → Register: SIP server `<server LAN IP>`, port 5060, user and register name `recepcja`, password `PHONE_DESK_PASSWORD` from `phone/.env`. Calls out go through the TG200; dial `700` to hear what a caller gets.
+
+## Useful
+
+```bash
+cd opus-magnum/apps/reception-api/phone && docker compose exec asterisk asterisk -rvvv
+```
+
+```bash
+cd opus-magnum/apps/reception-api/phone && docker compose logs -f --tail 50
+```

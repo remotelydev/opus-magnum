@@ -1,0 +1,48 @@
+# Telephone on the clinic server: Asterisk between the TG200 GSM gateway, the ElevenLabs bot and the desk
+# phone, plus local transcripts of reception calls (whisper.cpp + a small Node watcher). Separate from
+# Horarium's compose project, so installing or restarting it never touches Horarium. See README.md.
+name: phone
+services:
+  asterisk:
+    build: ./asterisk
+    # SIP and RTP straight on the server's LAN address: no Docker NAT in the audio path.
+    network_mode: host
+    restart: always
+    env_file: .env
+    volumes:
+      - recordings:/recordings
+  whisper:
+    image: ghcr.io/ggml-org/whisper.cpp:main
+    network_mode: host
+    restart: always
+    entrypoint: ["/bin/sh", "/whisper-start.sh"]
+    # Leave the rest of the CPU to Horarium and the database.
+    cpus: 8
+    volumes:
+      - ./whisper-start.sh:/whisper-start.sh:ro
+      - whisper_models:/models
+  transcriber:
+    # The reception-api image, with its own entry point (src/phone-transcriber.ts).
+    build:
+      context: ../../..
+      dockerfile: apps/reception-api/Dockerfile
+    command: ["node_modules/.bin/tsx", "src/phone-transcriber.ts"]
+    network_mode: host
+    restart: always
+    environment:
+      PHONE_API_KEY: ${PHONE_API_KEY}
+      PHONE_API: http://127.0.0.1:8788
+      WHISPER_URL: http://127.0.0.1:8789
+      RECORDINGS_DIR: /recordings
+    volumes:
+      - recordings:/recordings
+    depends_on:
+      - whisper
+volumes:
+  # Call audio lives in memory only, never on disk or in backups.
+  recordings:
+    driver_opts:
+      type: tmpfs
+      device: tmpfs
+      o: size=512m
+  whisper_models:

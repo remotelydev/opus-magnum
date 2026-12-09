@@ -20,6 +20,8 @@ services:
       # The same values the ElevenLabs agent was set up with (agent:sync) and its post-call webhook.
       ELEVENLABS_TOOL_SECRET: ${ELEVENLABS_TOOL_SECRET:-}
       ELEVENLABS_WEBHOOK_SECRET: ${ELEVENLABS_WEBHOOK_SECRET:-}
+      # The clinic telephone (apps/reception-api/phone): Asterisk and the transcriber call /phone/* with it.
+      PHONE_API_KEY: ${PHONE_API_KEY:-}
     volumes:
       - reception_data:/data
     ports:
