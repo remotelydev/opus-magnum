@@ -11,8 +11,8 @@ type Stage =
   | { step: "setup" | "verify"; user: User; canTrustDevice: boolean }
   | { step: "backupCodes"; user: User; codes: string[] };
 
-export function Login({ onLogin }: { onLogin: (user: User) => void }) {
-  const [stage, setStage] = useState<Stage>({ step: "password" });
+export function Login({ onLogin, notice }: { onLogin: (user: User) => void; /** E.g. "Sesja wygasła…" above the form. */ notice?: string }) {
+  const [stage, setStage] = useState<Stage>({ step: "password", notice });
   const restart = () => setStage({ step: "password" });
 
   if (stage.step === "register") {
@@ -58,7 +58,7 @@ export function Login({ onLogin }: { onLogin: (user: User) => void }) {
   );
 }
 
-function Card({ children, onSubmit, wide }: { children: ReactNode; onSubmit?: (e: FormEvent) => void; wide?: boolean }) {
+export function Card({ children, onSubmit, wide }: { children: ReactNode; onSubmit?: (e: FormEvent) => void; wide?: boolean }) {
   return (
     <main className="relative flex h-full overflow-auto bg-background p-4">
       <ThemeToggle className="absolute top-3 right-3 text-muted-foreground print:hidden" />

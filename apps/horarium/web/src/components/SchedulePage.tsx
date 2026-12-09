@@ -2,6 +2,7 @@ import { Button } from "@opus-magnum/dentaplus-ui/components/button";
 import { Input, Label, Select } from "@opus-magnum/dentaplus-ui/components/field";
 import { ChevronLeftIcon, ChevronRightIcon } from "@heroicons/react/20/solid";
 import { useCallback, useEffect, useMemo, useState } from "react";
+import { useOnChange } from "../lib/useOnChange.ts";
 import { api, type PatternDay, type ScheduleBlock, type ScheduleCoverage, type Site, type Staff } from "../lib/api.ts";
 import { endOfMonthAfter, extendRange, mondayOf, WEEKDAY_NAMES, weeklyHours } from "../lib/schedule.ts";
 import { addDays, formatMinutes, fromClinicTime, toClinicTime, todayInClinic } from "../lib/time.ts";
@@ -14,10 +15,18 @@ const fmt = (date: string) => shortDate.format(new Date(`${date}T12:00:00Z`));
  * Settings → work schedule. Set a person's weekly pattern, lay it out over a date range
  * (writes the working hours the calendar shows), check the weeks and add absences.
  */
-export function SchedulePage({ initialStaffId }: { initialStaffId?: number | null }) {
+export function SchedulePage({
+  initialStaffId,
+  onStaffChange,
+}: {
+  initialStaffId?: number | null;
+  /** The person shown changed: the address follows (/ustawienia/grafik/12). */
+  onStaffChange?: (id: number | null) => void;
+}) {
   const [staff, setStaff] = useState<Staff[]>([]);
   const [sites, setSites] = useState<Site[]>([]);
   const [staffId, setStaffId] = useState<number | null>(initialStaffId ?? null);
+  useOnChange(staffId, onStaffChange);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {

@@ -2,7 +2,7 @@ import { Button } from "@opus-magnum/dentaplus-ui/components/button";
 import { StatusBadge } from "@opus-magnum/dentaplus-ui/components/status";
 import { Input, Label } from "@opus-magnum/dentaplus-ui/components/field";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
-import { api, type Appointment, type Patient, type PatientCardDetails, type PatientPage, type Service, type Site, type Staff } from "../lib/api.ts";
+import { api, ApiError, type Appointment, type Patient, type PatientCardDetails, type PatientPage, type Service, type Site, type Staff } from "../lib/api.ts";
 import { ALL_SITES } from "../lib/sites.ts";
 import { formatMinutes, toClinicTime, todayInClinic } from "../lib/time.ts";
 import { BookingDialog } from "./BookingDialog.tsx";
@@ -18,7 +18,8 @@ import { splitVisits } from "../lib/visits.ts";
 import { SmsLog } from "./SmsLog.tsx";
 import { TreatmentPlansTab } from "./TreatmentPlans.tsx";
 import { formatAddress } from "../lib/patient-print.ts";
-import { backLabel as backLabelFor } from "../lib/view-memory.ts";
+import { usePageTitle } from "../lib/usePageTitle.ts";
+import { MissingPage } from "./MissingPage.tsx";
 
 type PatientCard = Patient & PatientCardDetails & { appointments: Appointment[] };
 
@@ -44,17 +45,21 @@ interface Props {
   canChart?: boolean;
   /** Jump to the calendar on the day and site of a visit, with that visit open. */
   onOpenDay: (site: string, date: string, appointmentId: number) => void;
-  /** Card to open straight away, e.g. from "Karta pacjenta" in the calendar's visit panel. */
-  initialPatientId?: number | null;
-  /** Which tab of the card opens first ("plan" from the "Plany leczenia" list). */
+  /** What the address shows: the list (null), a new patient's form, or a card. */
+  selected: number | "new" | null;
+  /** Opens a card or the new patient form (replace: swap the address instead of adding a step to "back"). */
+  onSelect: (selected: number | "new", options?: { replace?: boolean }) => void;
+  /** Which tab of the card is shown ("plan" from the "Plany leczenia" list, or /pacjenci/123/plan). */
   initialTab?: CardTab;
+  /** The user switched the card's tab: the address follows. */
+  onTab?: (tab: CardTab) => void;
   /** Doctors, hygienists and admins write and tick off treatment plans. */
   canPlan?: boolean;
   /** The logged-in doctor's staff card: a new plan is led by them. */
   myStaffId?: number | null;
-  /** The card was opened from another view (calendar, treatment plans…): "Powróć" goes back there. */
-  onBack?: () => void;
-  backLabel?: string;
+  /** "Powróć": back where the card was opened from (calendar, treatment plans, the list…), else the list. */
+  onBack: () => void;
+  backLabel: string;
 }
 
 type CardTab = "card" | "plan";
@@ -78,8 +83,10 @@ export function PatientsPage({
   isAdmin = false,
   canChart = false,
   onOpenDay,
-  initialPatientId = null,
+  selected,
+  onSelect,
   initialTab = "card",
+  onTab,
   canPlan = false,
   myStaffId = null,
   onBack,
@@ -90,7 +97,6 @@ export function PatientsPage({
   const [page, setPage] = useState(1);
   const [result, setResult] = useState<PatientPage | null>(null);
   const [loading, setLoading] = useState(false);
-  const [selected, setSelected] = useState<number | "new" | null>(initialPatientId);
   const [error, setError] = useState<string | null>(null);
   const [reloadKey, setReloadKey] = useState(0);
 
@@ -120,17 +126,12 @@ export function PatientsPage({
     };
   }, [query, page, reloadKey]);
 
-  const backToList = () => {
-    setSelected(null);
-    setReloadKey((k) => k + 1);
-  };
-
   // The list and the card share one scroll area: a card opens at its top, and the list comes back where it was.
   const scroller = useRef<HTMLDivElement>(null);
   const listScroll = useRef(0);
   const openCard = (id: number | "new") => {
     listScroll.current = scroller.current?.scrollTop ?? 0;
-    setSelected(id);
+    onSelect(id);
   };
   useLayoutEffect(() => {
     if (scroller.current) scroller.current.scrollTop = selected === null ? listScroll.current : 0;
@@ -141,12 +142,18 @@ export function PatientsPage({
       <div ref={scroller} className="min-h-0 flex-1 overflow-auto p-3 sm:p-4">
         <div className="mx-auto mb-4 max-w-6xl">
           {/* "Powróć": back where the card was opened from (calendar, treatment plans…), else the patient list. */}
-          <Button size="sm" variant="outline" onClick={onBack && selected !== "new" ? onBack : backToList} data-testid="card-back">
-            ← {onBack && selected !== "new" ? backLabel ?? "Powróć" : backLabelFor("patients")}
+          <Button size="sm" variant="outline" onClick={onBack} data-testid="card-back">
+            ← {backLabel}
           </Button>
         </div>
         {selected === "new" ? (
-          <PatientForm onCancel={backToList} onSaved={(id) => setSelected(id)} />
+          <PatientForm
+            onCancel={onBack}
+            onSaved={(id) => {
+              setReloadKey((k) => k + 1);
+              onSelect(id, { replace: true });
+            }}
+          />
         ) : (
           <PatientCardView
             key={selected}
@@ -165,6 +172,8 @@ export function PatientsPage({
             canChart={canChart}
             onOpenDay={onOpenDay}
             initialTab={initialTab}
+            onTab={onTab}
+            onList={onBack}
             canPlan={canPlan}
             myStaffId={myStaffId}
             onChanged={() => setReloadKey((k) => k + 1)}
@@ -292,12 +301,16 @@ function PatientCardView({
   onOpenDay,
   onChanged,
   initialTab = "card",
+  onTab,
+  onList,
   canPlan = false,
   myStaffId = null,
-}: Omit<Props, "onOpenDay" | "initialPatientId"> & {
+}: Omit<Props, "onOpenDay" | "selected" | "onSelect" | "onBack" | "backLabel"> & {
   id: number;
   onOpenDay: Props["onOpenDay"];
   onChanged: (name: string) => void;
+  /** "Do listy pacjentów" under "Nie ma takiego pacjenta". */
+  onList: () => void;
 }) {
   const [card, setCard] = useState<PatientCard | null>(null);
   const [editing, setEditing] = useState(false);
@@ -310,6 +323,9 @@ function PatientCardView({
   const [notice, setNotice] = useState<string | null>(null);
   const [printing, setPrinting] = useState(false);
   const [tab, setTab] = useState<CardTab>(initialTab);
+  // Back and forward between /pacjenci/123 and /pacjenci/123/plan switch the tab too.
+  useEffect(() => setTab(initialTab), [initialTab]);
+  const [missing, setMissing] = useState(false);
   const [activePlans, setActivePlans] = useState<number | null>(null);
   // The tab shows how many plans are in progress before it is opened.
   useEffect(() => {
@@ -323,10 +339,21 @@ function PatientCardView({
     api
       .patient(id)
       .then(setCard)
-      .catch((e: Error) => setError(e.message));
+      .catch((e: Error) => (e instanceof ApiError && e.status === 404 ? setMissing(true) : setError(e.message)));
   }, [id]);
   useEffect(load, [load]);
+  usePageTitle(card ? `${card.lastName} ${card.firstName}` : missing ? "Nie ma takiego pacjenta" : "Pacjenci");
 
+  if (missing) {
+    return (
+      <MissingPage
+        title="Nie ma takiego pacjenta"
+        text={`W bazie nie ma pacjenta o numerze ${id}. Mógł zostać usunięty albo adres jest błędny.`}
+        action="Do listy pacjentów"
+        onAction={onList}
+      />
+    );
+  }
   if (error) return <p className="text-sm text-destructive">{error}</p>;
   if (!card) return <p className="text-sm text-muted-foreground">Ładowanie…</p>;
 
@@ -420,7 +447,10 @@ function PatientCardView({
             key={t}
             role="tab"
             aria-selected={tab === t}
-            onClick={() => setTab(t)}
+            onClick={() => {
+              setTab(t);
+              onTab?.(t);
+            }}
             className={`-mb-px border-b-2 px-3 py-2 text-sm ${tab === t ? "border-primary font-medium text-foreground" : "border-transparent text-muted-foreground hover:text-foreground"}`}
           >
             {t === "card" ? "Karta pacjenta" : `Plan leczenia${activePlans ? ` (${activePlans})` : ""}`}

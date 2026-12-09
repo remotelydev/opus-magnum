@@ -680,6 +680,9 @@ export interface PlanStageInput {
 }
 export type PlanListState = Exclude<PlanState, "completed" | "cancelled"> | "active" | "completed" | "cancelled";
 
+/** Sent on window when a staff call answers 401: the session is over. */
+export const SESSION_EXPIRED_EVENT = "horarium:session-expired";
+
 async function request<T>(method: string, path: string, body?: unknown): Promise<T> {
   const raw = body instanceof Blob;
   const res = await fetch(path, {
@@ -690,6 +693,10 @@ async function request<T>(method: string, path: string, body?: unknown): Promise
   });
   const data = res.status === 204 ? null : await res.json().catch(() => null);
   if (!res.ok) {
+    // The session ended under the user (12 hours passed, logged out in another tab): the app goes to the login page.
+    if (res.status === 401 && !path.startsWith("/api/auth/") && typeof window !== "undefined") {
+      window.dispatchEvent(new Event(SESSION_EXPIRED_EVENT));
+    }
     const err = data as { error?: string; fields?: Record<string, string>; code?: string } | null;
     throw new ApiError(res.status, err?.error ?? `Błąd ${res.status}`, err?.fields, err?.code);
   }

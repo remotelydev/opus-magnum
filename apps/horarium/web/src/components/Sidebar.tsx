@@ -20,11 +20,12 @@ import {
   UsersIcon,
   XMarkIcon,
 } from "@heroicons/react/24/outline";
-import type { ComponentType, ReactNode, SVGProps } from "react";
+import type { ComponentType, MouseEvent, ReactNode, SVGProps } from "react";
 import { worksAtDesk, type User } from "../lib/api.ts";
 import { useTheme } from "./ThemeToggle.tsx";
+import { VIEW_PATH, type View } from "../lib/routes.ts";
 
-export type View = "calendar" | "patients" | "plans" | "bot" | "intake" | "sms" | "stats" | "trash" | "services" | "staff" | "schedule" | "opening" | "accounts";
+export type { View };
 
 type Icon = ComponentType<SVGProps<SVGSVGElement>>;
 
@@ -55,7 +56,8 @@ export function Sidebar({
   /** SMS reminders reception still has to deal with (visits to call, unread texts): a number on "Przypomnienia SMS". */
   smsCount?: number;
   user: User;
-  view: View;
+  /** The section shown, or null on a page outside the menu ("Nie ma takiej strony"). */
+  view: View | null;
   onView: (view: View) => void;
   collapsed: boolean;
   /** Left out on phones, where the panel opens as a drawer instead of collapsing. */
@@ -137,6 +139,7 @@ export function Sidebar({
             label={item.label}
             collapsed={collapsed}
             active={view === item.id}
+            href={VIEW_PATH[item.id]}
             onClick={() => onView(item.id)}
             badge={item.badge}
             badgeLabel={item.badgeLabel}
@@ -157,6 +160,7 @@ export function Sidebar({
             label={item.label}
             collapsed={collapsed}
             active={view === item.id}
+            href={VIEW_PATH[item.id]}
             onClick={() => onView(item.id)}
           />
         ))}
@@ -210,7 +214,10 @@ function Item({
   ariaExpanded,
   badge,
   badgeLabel = "nowych",
+  href,
 }: {
+  /** A section's address: a real link, so a middle click or Ctrl+click opens it in a new tab. */
+  href?: string;
   badge?: number;
   /** Read out after the number by screen readers: "3 nowych", "3 do obsłużenia". */
   badgeLabel?: string;
@@ -223,10 +230,16 @@ function Item({
   ariaExpanded?: boolean;
 }): ReactNode {
   const name = title ?? label;
+  const Tag = href ? "a" : "button";
   return (
-    <button
-      type="button"
-      onClick={onClick}
+    <Tag
+      type={href ? undefined : "button"}
+      href={href}
+      onClick={(e: MouseEvent) => {
+        if (href && !plainClick(e)) return;
+        e.preventDefault();
+        onClick();
+      }}
       aria-current={active ? "page" : undefined}
       aria-expanded={ariaExpanded}
       aria-label={collapsed || title ? name : undefined}
@@ -253,8 +266,13 @@ function Item({
           {badge}
         </span>
       )}
-    </button>
+    </Tag>
   );
+}
+
+/** A click the app handles itself; a middle click or one with Ctrl, Cmd or Shift is left to the browser (new tab). */
+export function plainClick(e: Pick<MouseEvent, "button" | "metaKey" | "ctrlKey" | "shiftKey" | "altKey">): boolean {
+  return e.button === 0 && !e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey;
 }
 
 /** Phones: the sections people open most, always at the thumb, and the full menu as a drawer. */
@@ -264,7 +282,7 @@ export function BottomNav({
   onMenu,
   menuOpen,
 }: {
-  view: View;
+  view: View | null;
   onView: (view: View) => void;
   onMenu: () => void;
   menuOpen: boolean;
@@ -280,14 +298,32 @@ export function BottomNav({
       className="flex shrink-0 border-t border-border bg-surface pb-[env(safe-area-inset-bottom)] md:hidden"
       aria-label="Nawigacja"
     >
-      <button type="button" className={cx("h-14", tab(view === "calendar"))} onClick={() => onView("calendar")} aria-current={view === "calendar" ? "page" : undefined}>
+      <a
+        href={VIEW_PATH.calendar}
+        className={cx("h-14", tab(view === "calendar"))}
+        onClick={(e) => {
+          if (!plainClick(e)) return;
+          e.preventDefault();
+          onView("calendar");
+        }}
+        aria-current={view === "calendar" ? "page" : undefined}
+      >
         <CalendarDaysIcon className="size-6" aria-hidden="true" />
         Terminarz
-      </button>
-      <button type="button" className={cx("h-14", tab(view === "patients"))} onClick={() => onView("patients")} aria-current={view === "patients" ? "page" : undefined}>
+      </a>
+      <a
+        href={VIEW_PATH.patients}
+        className={cx("h-14", tab(view === "patients"))}
+        onClick={(e) => {
+          if (!plainClick(e)) return;
+          e.preventDefault();
+          onView("patients");
+        }}
+        aria-current={view === "patients" ? "page" : undefined}
+      >
         <UsersIcon className="size-6" aria-hidden="true" />
         Pacjenci
-      </button>
+      </a>
       <button type="button" className={cx("h-14", tab(settingsActive || menuOpen))} onClick={onMenu} aria-expanded={menuOpen} aria-haspopup="dialog">
         <Bars3Icon className="size-6" aria-hidden="true" />
         Menu
