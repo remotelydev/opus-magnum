@@ -247,6 +247,8 @@ const agent = {
         { pronunciation_dictionary_id: pronunciation.id, version_id: pronunciation.versionId },
       ],
       voice_id: voiceId,
+      // Aleksandra at 1.0 sounded rushed on the phone (9.12 test); ElevenLabs allows 0.7-1.2.
+      speed: 0.9,
     },
   },
 };
