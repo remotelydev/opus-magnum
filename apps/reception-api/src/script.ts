@@ -188,7 +188,7 @@ export function toVoiceLocation(location: LocationConfig): VoiceLocation {
 }
 
 /** Who the notice names as the data controller: `dataController` in the clinic file, else the clinic. */
-function dataController(location: VoiceLocation): string {
+export function dataController(location: VoiceLocation): string {
   return location.dataController?.trim() || "klinika DentaPlus";
 }
 
