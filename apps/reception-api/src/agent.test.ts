@@ -100,7 +100,7 @@ describe("agent prompt", () => {
     assert.match(prompt, /Nie stawiasz diagnoz/);
     assert.match(prompt, /SOR/);
     assert.match(prompt, /nie zapisuj/);
-    assert.match(agentFirstMessage(turek), /Rozmowa jest zapisywana, szczegóły na dentaplus kropka pl ukośnik rodo/);
+    assert.match(agentFirstMessage(turek), /Rozmowa jest zapisywana, szczegóły na dentaplus kropka pl ukośnik rodo\. Jaki termin Państwa interesuje\?$/);
     assert.match(prompt, /32 dni/);
     assert.match(prompt, /Czy wszystko się zgadza/);
     assert.match(prompt, /Do usłyszenia", nigdy "Do widzenia/);
