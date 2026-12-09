@@ -51,6 +51,7 @@ interface AgentState {
   hoursToolId?: string;
   availabilityToolId?: string;
   ticketToolId?: string;
+  pronunciationDictionaryId?: string;
 }
 
 async function loadState(): Promise<AgentState> {
@@ -190,6 +191,29 @@ state.hoursToolId = await upsertTool(state.hoursToolId, hoursTool);
 state.ticketToolId = await upsertTool(state.ticketToolId, ticketTool);
 state.availabilityToolId = await upsertTool(state.availabilityToolId, availabilityTool);
 
+// How the voice says the doctors' and staff names. word_boundaries is off so the Polish forms
+// ("Trumpusa", "Matusiakiem") keep their ending after the alias.
+const pronunciationRules = [
+  { string_to_replace: "Trumpus", type: "alias", alias: "Trum-pus", word_boundaries: false },
+  { string_to_replace: "Trzos", type: "alias", alias: "Tszos", word_boundaries: false },
+  { string_to_replace: "Matusiak", type: "alias", alias: "Matuśak", word_boundaries: false },
+];
+
+async function upsertPronunciation(id: string | undefined): Promise<{ id: string; versionId: string }> {
+  if (id) {
+    const set = await api("POST", `/v1/pronunciation-dictionaries/${id}/set-rules`, { rules: pronunciationRules });
+    return { id, versionId: set.version_id as string };
+  }
+  const created = await api("POST", "/v1/pronunciation-dictionaries/add-from-rules", {
+    name: `${location!.name} nazwiska`,
+    rules: pronunciationRules,
+  });
+  return { id: created.id as string, versionId: created.version_id as string };
+}
+
+const pronunciation = await upsertPronunciation(state.pronunciationDictionaryId);
+state.pronunciationDictionaryId = pronunciation.id;
+
 const agent = {
   name: `${location.name} (test)`,
   conversation_config: {
@@ -204,10 +228,16 @@ const agent = {
     },
     // Phone line through the TG200 gateway (GSM, 8 kHz): wait longer before taking the turn, and do not
     // treat the caller's quieter voice as background speech (a short "tak" was dropped in the 9.12 test).
-    turn: { turn_eagerness: "patient" },
+    // When the turn times out on silence, transcribe that audio again before asking "czy jest Pan tam?"
+    // (two answers to yes/no questions came back empty in the 9.12 11:37 test).
+    turn: { turn_eagerness: "patient", retranscribe_on_turn_timeout: true },
     vad: { background_voice_detection: false },
     tts: {
-      model_id: "eleven_flash_v2_5",
+      // turbo: better Polish than flash, ~0.1-0.2 s slower.
+      model_id: "eleven_turbo_v2_5",
+      pronunciation_dictionary_locators: [
+        { pronunciation_dictionary_id: pronunciation.id, version_id: pronunciation.versionId },
+      ],
       ...(voiceId ? { voice_id: voiceId } : {}),
     },
   },
