@@ -114,6 +114,13 @@ describe("reception bot", { skip: TEST_DATABASE_URL ? false : "TEST_DATABASE_URL
     assert.equal(res.body.slots[0].staff, "Anna Lis");
     // The whole list of people the bot may offer comes along, so it can ask for one by name.
     assert.deepEqual(res.body.staff, [{ staffId: dentist, name: "Anna Lis" }]);
+    // A clock time on that day skips the earlier free times: "5 stycznia o 13".
+    const day = workStart.toISOString().slice(0, 10);
+    const later = new Date(workStart.getTime() + 3 * 60 * MIN);
+    const hhmm = new Intl.DateTimeFormat("en-GB", { timeZone: "Europe/Warsaw", hour: "2-digit", minute: "2-digit" }).format(later);
+    const at = await bot("GET", `/api/bot/free-slots?site=turek&from=${day}&time=${hhmm}`);
+    assert.equal(at.body.slots[0].start, later.toISOString());
+    assert.equal((await bot("GET", `/api/bot/free-slots?site=turek&from=${day}&time=25:00`)).status, 400);
   });
 
   test("a booking at a free time holds it as a tentative visit; reception confirms it with a card", async () => {
