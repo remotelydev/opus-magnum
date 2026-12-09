@@ -94,6 +94,14 @@ describe("agent prompt", () => {
   it("opens with the AI disclosure and keeps the script rules", () => {
     assert.match(agentFirstMessage(turek), /Jestem Ola, wirtualna asystentka/);
     const prompt = agentPrompt(config, turek);
+    assert.match(prompt, /nie łączysz rozmów/);
+    assert.doesNotMatch(prompt, /transfer_to_number/);
+    // Through the clinic's Asterisk: the bot transfers on request, and only when the clinic is open.
+    const transferring = agentPrompt(config, turek, { transfer: true });
+    assert.match(transferring, /Łączę z recepcją/);
+    assert.match(transferring, /transfer_to_number/);
+    assert.match(transferring, /czy gabinet jest teraz otwarty/);
+    assert.doesNotMatch(transferring, /nie łączysz rozmów/);
     assert.match(prompt, /Łąkowa/);
     assert.match(prompt, /Poddębice/);
     assert.match(prompt, /sprawdz_godziny/);

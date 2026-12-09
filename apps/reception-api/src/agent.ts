@@ -116,7 +116,14 @@ export function agentFirstMessage(location: VoiceLocation): string {
   return noticeLine(location);
 }
 
-export function agentPrompt(config: AppConfig, location: VoiceLocation): string {
+export const TRANSFER_TOOL = "transfer_to_number";
+
+export interface AgentPromptOptions {
+  /** Calls come through the clinic's Asterisk, which takes the bot's transfer and rings reception. */
+  transfer?: boolean;
+}
+
+export function agentPrompt(config: AppConfig, location: VoiceLocation, options: AgentPromptOptions = {}): string {
   const others = config.locations
     .filter((item) => item.id !== location.id)
     .map((item) => toVoiceLocation(item))
@@ -146,7 +153,7 @@ Potem zapytaj tylko o imię i nazwisko. Nie pytaj, czy był(a) już u nas, ani c
 Na koniec, przed wysłaniem zgłoszenia, powtórz w jednym lub dwóch zdaniach wszystko, co zapisujesz: termin i lekarza (albo preferowany dzień i porę), imię i nazwisko oraz numer telefonu cyfra po cyfrze (bez +48). Zapytaj: "Czy wszystko się zgadza?". Jeśli rozmówca coś poprawi, popraw to i powtórz tylko poprawioną część. Jeśli odpowiedź nie dotrze, zapytaj raz krótko "Zgadza się?"; jeśli dalej nic nie słychać, wyślij zgłoszenie, bo recepcja i tak potwierdza termin SMS-em. Potem użyj narzędzia ${TICKET_TOOL} z kategorią "book". W polu slot wpisz wybrany termin z lekarzem, np. "wt 27.10 10:30, Anna Nowak", albo preferowany dzień i porę. Jeśli rozmówca wybrał termin z ${AVAILABILITY_TOOL}, przepisz też dokładnie jego "start" i "staffId" oraz kind. Przy higienizacji zacznij slot od słowa "higienizacja". Pole slot ma najwyżej ${SLOT_MAX_LENGTH} znaków. Jeśli narzędzie zwróci błąd invalid_slot, skróć pole slot (skrót dnia, bez tytułów) i spróbuj jeszcze raz. Gdy narzędzie odpowie, powiedz, że zgłoszenie zostało przekazane i recepcja potwierdzi termin SMS-em. Jeśli odpowiedź ma "slotTaken" = true, powiedz, że ten termin ktoś właśnie zajął i recepcja oddzwoni z innym.
 
 # Prośba o kontakt z człowiekiem
-W tej wersji nie łączysz rozmów. Zbierz imię i nazwisko i dogodną porę na telefon (numer jak wyżej), powtórz je na koniec jednym zdaniem, a potem użyj ${TICKET_TOOL} z kategorią "callback". Powiedz, że recepcja oddzwoni.
+${options.transfer ? humanTransfer() : humanCallback()}
 
 # Sprawy pilne
 Przy silnym bólu, krwawieniu, opuchliźnie lub urazie przyjmij zgłoszenie z urgent = true. Jeśli gabinet jest zamknięty (sprawdź ${HOURS_TOOL}), powiedz, że w silnym bólu, krwawieniu lub urazie należy zgłosić się na SOR.
@@ -156,3 +163,11 @@ Na pytania spoza tych tematów odpowiedz, że recepcja oddzwoni, i przyjmij zgł
 }
 
 export const TICKET_CATEGORY_VALUES = [...TICKET_CATEGORIES];
+
+function humanCallback(): string {
+  return `W tej wersji nie łączysz rozmów. Zbierz imię i nazwisko i dogodną porę na telefon (numer jak wyżej), powtórz je na koniec jednym zdaniem, a potem użyj ${TICKET_TOOL} z kategorią "callback". Powiedz, że recepcja oddzwoni.`;
+}
+
+function humanTransfer(): string {
+  return `Gdy rozmówca chce rozmawiać z człowiekiem albo z recepcją, najpierw sprawdź narzędziem ${HOURS_TOOL}, czy gabinet jest teraz otwarty. Jeśli jest otwarty, powiedz "Łączę z recepcją, proszę chwilę poczekać." i użyj ${TRANSFER_TOOL}. Jeśli jest zamknięty, nie obiecuj połączenia: zbierz imię i nazwisko i dogodną porę na telefon (numer jak wyżej), powtórz je jednym zdaniem, użyj ${TICKET_TOOL} z kategorią "callback" i powiedz, że recepcja oddzwoni. Nie łącz z własnej inicjatywy, tylko na prośbę rozmówcy.`;
+}

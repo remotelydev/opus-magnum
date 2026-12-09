@@ -8,6 +8,7 @@ import {
   HOURS_TOOL,
   TICKET_CATEGORY_VALUES,
   TICKET_TOOL,
+  TRANSFER_TOOL,
 } from "../src/agent.js";
 import { findLocation, loadConfig } from "../src/config.js";
 import { toVoiceLocation } from "../src/script.js";
@@ -23,6 +24,9 @@ const apiBase = process.env.ELEVENLABS_API_BASE?.trim() || "https://api.elevenla
 const llm = process.env.ELEVENLABS_LLM?.trim() || "gemini-2.5-flash";
 // Aleksandra, a native Polish voice from the ElevenLabs library (must be added to the account's voices).
 const voiceId = process.env.ELEVENLABS_VOICE_ID?.trim() || "NOWYzprzTwfZQqU76pBX";
+// Turn on only once TG200 sends the calls through the clinic's Asterisk: it takes the bot's SIP REFER
+// (whatever the target) and rings reception in opening hours. A REFER straight to TG200 would drop the call.
+const transfer = process.env.ELEVENLABS_TRANSFER?.trim() === "on";
 
 if (!publicUrlArg?.startsWith("https://") || !apiKey || !toolSecret) {
   console.error(
@@ -229,9 +233,29 @@ const agent = {
       first_message: agentFirstMessage(toVoiceLocation(location)),
       language: "pl",
       prompt: {
-        prompt: agentPrompt(config, toVoiceLocation(location)),
+        prompt: agentPrompt(config, toVoiceLocation(location), { transfer }),
         llm,
         tool_ids: [state.hoursToolId, state.availabilityToolId, state.ticketToolId],
+        built_in_tools: {
+          transfer_to_number: transfer
+            ? {
+                type: "system",
+                name: TRANSFER_TOOL,
+                description: "Przełącza rozmowę do recepcji. Tylko na prośbę rozmówcy i tylko gdy gabinet jest otwarty.",
+                params: {
+                  system_tool_type: "transfer_to_number",
+                  transfers: [
+                    {
+                      transfer_destination: { type: "sip_uri", sip_uri: "sip:recepcja@sip.rtc.elevenlabs.io" },
+                      condition: "Rozmówca prosi o rozmowę z człowiekiem albo z recepcją, a gabinet jest teraz otwarty.",
+                      transfer_type: "sip_refer",
+                    },
+                  ],
+                  enable_client_message: true,
+                },
+              }
+            : null,
+        },
       },
     },
     // Phone line through the TG200 gateway (GSM, 8 kHz): wait longer before taking the turn, and do not
