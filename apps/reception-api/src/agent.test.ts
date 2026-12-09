@@ -89,7 +89,7 @@ describe("agent tools", () => {
 
 describe("agent prompt", () => {
   it("opens with the AI disclosure and keeps the script rules", () => {
-    assert.match(agentFirstMessage(turek), /asystentem AI/);
+    assert.match(agentFirstMessage(turek), /asystentką AI/);
     const prompt = agentPrompt(config, turek);
     assert.match(prompt, /Łąkowa/);
     assert.match(prompt, /Poddębice/);

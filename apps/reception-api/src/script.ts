@@ -195,7 +195,7 @@ function dataController(location: VoiceLocation): string {
 export function noticeLine(location: VoiceLocation): string {
   // Voice notice from the clinic's information clause (RODO, December 2026): an AI, not a person; text only,
   // no recording; 32 days; opt-out by saying "nie zgadzam się".
-  return `Dzień dobry, tu ${location.name}. Jestem asystentem AI, nie człowiekiem. Dane z rozmowy przetwarza ${dataController(location)}, żeby przyjąć zgłoszenie. Więcej o danych na stronie dentaplus kropka pl ukośnik rodo. Rozmowa jest zapisywana w formie tekstu przez 32 dni, żeby wyjaśniać ewentualne skargi. Jeśli się Państwo nie zgadzają, proszę powiedzieć: nie zgadzam się.`;
+  return `Dzień dobry, tu ${location.name}. Jestem asystentką AI, nie człowiekiem. Dane z rozmowy przetwarza ${dataController(location)}, żeby przyjąć zgłoszenie. Więcej o danych na stronie dentaplus kropka pl ukośnik rodo. Rozmowa jest zapisywana w formie tekstu przez 32 dni, żeby wyjaśniać ewentualne skargi. Jeśli się Państwo nie zgadzają, proszę powiedzieć: nie zgadzam się.`;
 }
 
 function hoursLine(location: VoiceLocation): string {
