@@ -89,7 +89,7 @@ describe("agent tools", () => {
 
 describe("agent prompt", () => {
   it("opens with the AI disclosure and keeps the script rules", () => {
-    assert.match(agentFirstMessage(turek), /asystentem AI/);
+    assert.match(agentFirstMessage(turek), /Jestem Ola, wirtualna asystentka/);
     const prompt = agentPrompt(config, turek);
     assert.match(prompt, /Łąkowa/);
     assert.match(prompt, /Poddębice/);
@@ -97,6 +97,8 @@ describe("agent prompt", () => {
     assert.match(prompt, /Nie stawiasz diagnoz/);
     assert.match(prompt, /SOR/);
     assert.match(prompt, /nie zapisuj/);
-    assert.match(agentFirstMessage(turek), /zapisywana w formie tekstu przez 32 dni/);
+    assert.match(agentFirstMessage(turek), /Rozmowa jest zapisywana, szczegóły na dentaplus kropka pl ukośnik rodo/);
+    assert.match(prompt, /32 dni/);
+    assert.match(prompt, /Czy wszystko się zgadza/);
   });
 });

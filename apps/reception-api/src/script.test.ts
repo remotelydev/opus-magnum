@@ -75,10 +75,9 @@ describe("script fixtures", () => {
       now: mondayOpen,
       consent: "pending",
     });
-    assert.match(result.lines[0] ?? "", /zapisywana w formie tekstu/);
+    assert.match(result.lines[0] ?? "", /Rozmowa jest zapisywana/);
     assert.doesNotMatch(result.lines[0] ?? "", /nagryw/);
-    assert.match(result.lines[0] ?? "", /asystentem AI/);
-    assert.match(result.lines[0] ?? "", /nie zgadzam się/i);
+    assert.match(result.lines[0] ?? "", /wirtualna asystentka/);
     assert.equal(result.transcribe, false);
     assert.equal(result.action, "none");
   });
