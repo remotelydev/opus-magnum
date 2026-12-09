@@ -505,6 +505,7 @@ function PatientCardView({
               appointments={card.appointments}
               canPlan={canPlan}
               myStaffId={myStaffId}
+              printedBy={userName}
               onCountChange={setActivePlans}
             />
           </div>

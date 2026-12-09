@@ -18,7 +18,17 @@ import {
   type Surface,
 } from "../../../src/dental-chart.ts";
 import { api, type DentalEntry } from "../lib/api.ts";
-import { fieldSurfaces, surfaceLabel, surfacesText, toothLook, type ToothLook } from "../lib/dental.ts";
+import {
+  fieldSurfaces,
+  marksToAdd,
+  pickTooth,
+  surfaceLabel,
+  surfacesText,
+  toggleSurfaceOnAll,
+  toothLook,
+  type ToothLook,
+  type ToothPick,
+} from "../lib/dental.ts";
 import { toClinicTime } from "../lib/time.ts";
 
 const dateFmt = new Intl.DateTimeFormat("pl-PL", { day: "numeric", month: "short", year: "numeric", timeZone: "UTC" });
@@ -53,47 +63,15 @@ interface Props {
 /**
  * The dental chart (odontogram) on the patient card: every tooth with what is on it now (pathologies,
  * what is in the mouth, planned treatment hatched), drawn from the card's dental entries. Click a tooth
- * (or one of its surfaces) to see its marks and add one; Ctrl/⌘ or Shift adds teeth to the selection.
+ * (or one of its surfaces) to see its marks and add one; Ctrl/⌘ or Shift adds teeth to the selection,
+ * each with the surfaces clicked on it (lib/dental.ts, pickTooth).
  */
 export function DentalChart({ patientId, entries, canEdit, userId, isAdmin = false, onChanged }: Props) {
-  const [selected, setSelected] = useState<number[]>([]);
-  const [pickedSurfaces, setPickedSurfaces] = useState<Surface[]>([]);
+  const [picks, setPicks] = useState<ToothPick[]>([]);
   const hasDeciduous = entries.some((e) => e.tooth >= 51);
   const [showDeciduous, setShowDeciduous] = useState(hasDeciduous);
-  const looks = useMemo(() => {
-    const map = new Map<number, ToothLook>();
-    const all = [...Object.values(PERMANENT_TEETH), ...Object.values(DECIDUOUS_TEETH)].flat();
-    for (const t of all) map.set(t, toothLook(entries, t));
-    return map;
-  }, [entries]);
   const planned = entries.filter((e) => e.kind === "planned" && !e.doneAt && !e.resolvedAt);
-
-  function pick(tooth: number, surface: Surface | null, e: MouseEvent) {
-    const add = e.shiftKey || e.metaKey || e.ctrlKey;
-    if (add) {
-      setSelected((s) => (s.includes(tooth) ? s.filter((t) => t !== tooth) : [...s, tooth]));
-      return;
-    }
-    if (selected.length === 1 && selected[0] === tooth && surface) {
-      setPickedSurfaces((s) => (s.includes(surface) ? s.filter((x) => x !== surface) : [...s, surface]));
-      return;
-    }
-    setSelected([tooth]);
-    setPickedSurfaces(surface ? [surface] : []);
-  }
-
-  const rows: { teeth: number[][]; upper: boolean }[] = [
-    { teeth: [PERMANENT_TEETH.upperRight, PERMANENT_TEETH.upperLeft], upper: true },
-    ...(showDeciduous
-      ? [
-          { teeth: [DECIDUOUS_TEETH.upperRight, DECIDUOUS_TEETH.upperLeft], upper: true },
-          { teeth: [DECIDUOUS_TEETH.lowerRight, DECIDUOUS_TEETH.lowerLeft], upper: false },
-        ]
-      : []),
-    { teeth: [PERMANENT_TEETH.lowerRight, PERMANENT_TEETH.lowerLeft], upper: false },
-  ];
-  const width = 16 * CELL + MID_GAP;
-  const height = rows.length * ROW_H + 10;
+  const teeth = picks.map((p) => p.tooth).sort((a, b) => a - b);
 
   return (
     <div className="space-y-3">
@@ -105,78 +83,33 @@ export function DentalChart({ patientId, entries, canEdit, userId, isAdmin = fal
         </label>
       </div>
       <div className="overflow-x-auto">
-        <svg
-          viewBox={`0 0 ${width} ${height}`}
-          className="min-w-[560px] w-full max-w-[820px] select-none"
-          role="group"
-          aria-label="Diagram zębowy"
-        >
-          <defs>
-            {[...new Set([...looks.values()].flatMap((l) => Object.values(l.planned)))].map((c) => (
-              <pattern key={c} id={hatchId(c)} width="4" height="4" patternUnits="userSpaceOnUse" patternTransform="rotate(45)">
-                <line x1="0" y1="0" x2="0" y2="4" stroke={c} strokeWidth="2.2" />
-              </pattern>
-            ))}
-          </defs>
-          {/* Midline and the line between the arches. */}
-          <line x1={width / 2} y1={4} x2={width / 2} y2={height - 4} className="stroke-border" strokeDasharray="3 3" />
-          {rows.map((row, r) => {
-            const y = 5 + r * ROW_H;
-            const [right, left] = row.teeth;
-            const offset = (8 - right.length) * CELL; // deciduous rows sit next to the midline
-            return (
-              <g key={r}>
-                {right.map((t, i) => (
-                  <Tooth
-                    key={t}
-                    tooth={t}
-                    x={offset + i * CELL}
-                    y={y}
-                    upper={row.upper}
-                    look={looks.get(t)!}
-                    selected={selected.includes(t)}
-                    picked={selected.length === 1 && selected[0] === t ? pickedSurfaces : []}
-                    onPick={pick}
-                  />
-                ))}
-                {left.map((t, i) => (
-                  <Tooth
-                    key={t}
-                    tooth={t}
-                    x={8 * CELL + MID_GAP + i * CELL}
-                    y={y}
-                    upper={row.upper}
-                    look={looks.get(t)!}
-                    selected={selected.includes(t)}
-                    picked={selected.length === 1 && selected[0] === t ? pickedSurfaces : []}
-                    onPick={pick}
-                  />
-                ))}
-              </g>
-            );
-          })}
-        </svg>
+        <ChartDrawing
+          entries={entries}
+          showDeciduous={showDeciduous}
+          picks={picks}
+          onPick={(tooth, surface, e) => setPicks((p) => pickTooth(p, tooth, surface, e.shiftKey || e.metaKey || e.ctrlKey))}
+        />
       </div>
       <Legend />
 
-      {selected.length > 0 ? (
+      {picks.length > 0 ? (
         <ToothPanel
-          key={selected.join(",")}
+          key={teeth.join(",")}
           patientId={patientId}
-          teeth={[...selected].sort((a, b) => a - b)}
+          teeth={teeth}
           entries={entries}
-          surfaces={pickedSurfaces}
-          onSurfaces={setPickedSurfaces}
+          picks={picks}
+          onPicks={setPicks}
           canEdit={canEdit}
           userId={userId}
           isAdmin={isAdmin}
-          onClose={() => setSelected([])}
+          onClose={() => setPicks([])}
           onChanged={onChanged}
         />
       ) : (
         <p className="text-xs text-muted-foreground">
           {canEdit
-            ? "Kliknij ząb albo jego powierzchnię, aby zobaczyć wpisy i dodać oznaczenie. Ctrl/⌘ + klik zaznacza kilka zębów (np. most)."
+            ? "Kliknij ząb albo jego powierzchnię, aby zobaczyć wpisy i dodać oznaczenie. Ctrl/⌘ + klik zaznacza kilka zębów: klik w powierzchnię dodaje tę powierzchnię, klik w numer zęba cały ząb (np. most)."
             : "Kliknij ząb, aby zobaczyć jego wpisy."}
         </p>
       )}
@@ -191,10 +124,7 @@ export function DentalChart({ patientId, entries, canEdit, userId, isAdmin = fal
                 <li key={e.id}>
                   <button
                     type="button"
-                    onClick={() => {
-                      setSelected([e.tooth]);
-                      setPickedSurfaces([]);
-                    }}
+                    onClick={() => setPicks([{ tooth: e.tooth, surfaces: [] }])}
                     className="rounded-full border border-dashed border-primary px-2 py-0.5 hover:bg-muted"
                   >
                     {e.tooth} · {codeLabel(e.code)}
@@ -211,6 +141,87 @@ export function DentalChart({ patientId, entries, canEdit, userId, isAdmin = fal
   );
 }
 
+/**
+ * The drawing alone: on the card (with `onPick`, clickable) and on the printed treatment plan (without:
+ * nothing to click or hover; `emphasis` sets the plan's tooth numbers in bold).
+ */
+export function ChartDrawing({
+  entries,
+  showDeciduous,
+  picks = [],
+  onPick,
+  emphasis = [],
+  className = "min-w-[560px] w-full max-w-[820px] select-none",
+}: {
+  entries: DentalEntry[];
+  showDeciduous: boolean;
+  picks?: ToothPick[];
+  onPick?: (tooth: number, surface: Surface | null, e: MouseEvent) => void;
+  emphasis?: number[];
+  className?: string;
+}) {
+  const looks = useMemo(() => {
+    const map = new Map<number, ToothLook>();
+    const all = [...Object.values(PERMANENT_TEETH), ...Object.values(DECIDUOUS_TEETH)].flat();
+    for (const t of all) map.set(t, toothLook(entries, t));
+    return map;
+  }, [entries]);
+  const rows: { teeth: number[][]; upper: boolean }[] = [
+    { teeth: [PERMANENT_TEETH.upperRight, PERMANENT_TEETH.upperLeft], upper: true },
+    ...(showDeciduous
+      ? [
+          { teeth: [DECIDUOUS_TEETH.upperRight, DECIDUOUS_TEETH.upperLeft], upper: true },
+          { teeth: [DECIDUOUS_TEETH.lowerRight, DECIDUOUS_TEETH.lowerLeft], upper: false },
+        ]
+      : []),
+    { teeth: [PERMANENT_TEETH.lowerRight, PERMANENT_TEETH.lowerLeft], upper: false },
+  ];
+  const width = 16 * CELL + MID_GAP;
+  const height = rows.length * ROW_H + 10;
+  const tooth = (t: number, x: number, y: number, upper: boolean) => {
+    const pick = picks.find((p) => p.tooth === t);
+    return (
+      <Tooth
+        key={t}
+        tooth={t}
+        x={x}
+        y={y}
+        upper={upper}
+        look={looks.get(t)!}
+        selected={pick ? (pick.surfaces.length ? "surfaces" : "whole") : null}
+        picked={pick?.surfaces ?? []}
+        emphasized={emphasis.includes(t)}
+        onPick={onPick}
+      />
+    );
+  };
+
+  return (
+    <svg viewBox={`0 0 ${width} ${height}`} className={className} role="group" aria-label="Diagram zębowy">
+      <defs>
+        {[...new Set([...looks.values()].flatMap((l) => Object.values(l.planned)))].map((c) => (
+          <pattern key={c} id={hatchId(c)} width="4" height="4" patternUnits="userSpaceOnUse" patternTransform="rotate(45)">
+            <line x1="0" y1="0" x2="0" y2="4" stroke={c} strokeWidth="2.2" />
+          </pattern>
+        ))}
+      </defs>
+      {/* Midline and the line between the arches. */}
+      <line x1={width / 2} y1={4} x2={width / 2} y2={height - 4} className="stroke-border" strokeDasharray="3 3" />
+      {rows.map((row, r) => {
+        const y = 5 + r * ROW_H;
+        const [right, left] = row.teeth;
+        const offset = (8 - right.length) * CELL; // deciduous rows sit next to the midline
+        return (
+          <g key={r}>
+            {right.map((t, i) => tooth(t, offset + i * CELL, y, row.upper))}
+            {left.map((t, i) => tooth(t, 8 * CELL + MID_GAP + i * CELL, y, row.upper))}
+          </g>
+        );
+      })}
+    </svg>
+  );
+}
+
 const hatchId = (color: string) => `hatch-${color.replace("#", "")}`;
 
 function Tooth({
@@ -221,6 +232,7 @@ function Tooth({
   look,
   selected,
   picked,
+  emphasized,
   onPick,
 }: {
   tooth: number;
@@ -228,9 +240,12 @@ function Tooth({
   y: number;
   upper: boolean;
   look: ToothLook;
-  selected: boolean;
+  /** Picked as a whole tooth, or only some of its surfaces (outlined, the tooth's box faint). */
+  selected: "whole" | "surfaces" | null;
   picked: Surface[];
-  onPick: (tooth: number, surface: Surface | null, e: MouseEvent) => void;
+  emphasized: boolean;
+  /** Without it (the printout) nothing reacts to the mouse. */
+  onPick?: (tooth: number, surface: Surface | null, e: MouseEvent) => void;
 }) {
   const fields = fieldSurfaces(tooth);
   const cx = x + (CELL - SIZE) / 2;
@@ -253,11 +268,14 @@ function Tooth({
   const field = (s: Surface, shape: ReactElement) => (
     <g
       key={s}
-      onClick={(e) => {
-        e.stopPropagation();
-        onPick(tooth, s, e);
-      }}
-      className="cursor-pointer"
+      onClick={
+        onPick &&
+        ((e) => {
+          e.stopPropagation();
+          onPick(tooth, s, e);
+        })
+      }
+      className={onPick ? "cursor-pointer" : undefined}
     >
       <title>{`${tooth} · ${SURFACE_LABEL[s]}`}</title>
       {shape}
@@ -265,8 +283,9 @@ function Tooth({
   );
   const fieldProps = (s: Surface) => {
     const fill = fillFor(s);
+    const empty = picked.includes(s) ? "fill-primary/25" : onPick ? "fill-background hover:fill-muted" : "fill-background";
     return {
-      className: `${fill ? "" : "fill-background hover:fill-muted"} stroke-muted-foreground/60`,
+      className: `${fill ? "" : empty} stroke-muted-foreground/60`,
       style: fill ? { fill } : undefined,
       strokeWidth: picked.includes(s) ? 2.2 : 0.8,
       stroke: picked.includes(s) ? "var(--color-primary)" : undefined,
@@ -277,20 +296,29 @@ function Tooth({
   const rootBase = upper ? rootY + ROOT - 1 : rootY + 1;
 
   return (
-    <g onClick={(e) => onPick(tooth, null, e)} className="cursor-pointer" aria-label={`Ząb ${tooth}`}>
+    <g onClick={onPick && ((e) => onPick(tooth, null, e))} className={onPick ? "cursor-pointer" : undefined} aria-label={`Ząb ${tooth}`}>
       <rect
         x={x + 1}
         y={y}
         width={CELL - 2}
         height={ROW_H - 4}
         rx={4}
-        className={selected ? "fill-primary/10 stroke-primary" : "fill-transparent stroke-transparent hover:fill-muted/60"}
+        strokeDasharray={selected === "surfaces" ? "3 2" : undefined}
+        className={
+          selected === "whole"
+            ? "fill-primary/10 stroke-primary"
+            : selected === "surfaces"
+              ? "fill-transparent stroke-primary/60"
+              : onPick
+                ? "fill-transparent stroke-transparent hover:fill-muted/60"
+                : "fill-transparent stroke-transparent"
+        }
       />
       <text
         x={x + CELL / 2}
         y={labelY}
         textAnchor="middle"
-        className={`text-[10px] tabular-nums ${selected ? "fill-primary font-semibold" : "fill-muted-foreground"}`}
+        className={`text-[10px] tabular-nums ${selected ? "fill-primary font-semibold" : emphasized ? "fill-foreground font-bold" : "fill-muted-foreground"}`}
       >
         {tooth}
       </text>
@@ -368,7 +396,7 @@ function Tooth({
   );
 }
 
-function Legend() {
+export function Legend() {
   const item = (label: string, el: ReactElement) => (
     <span className="inline-flex items-center gap-1">
       <svg width="14" height="14" viewBox="0 0 14 14" aria-hidden>
@@ -395,8 +423,8 @@ function ToothPanel({
   patientId,
   teeth,
   entries,
-  surfaces,
-  onSurfaces,
+  picks,
+  onPicks,
   canEdit,
   userId,
   isAdmin,
@@ -406,8 +434,8 @@ function ToothPanel({
   patientId: number;
   teeth: number[];
   entries: DentalEntry[];
-  surfaces: Surface[];
-  onSurfaces: (s: Surface[]) => void;
+  picks: ToothPick[];
+  onPicks: (p: ToothPick[]) => void;
   canEdit: boolean;
   userId?: number;
   isAdmin: boolean;
@@ -440,14 +468,32 @@ function ToothPanel({
     }
   }
 
+  // A surface is lit under the chart when every picked tooth has it.
+  const onAll = (s: Surface) => picks.length > 0 && picks.every((p) => p.surfaces.includes(s));
+  const someSurfaces = picks.some((p) => p.surfaces.length);
+
   async function add() {
-    if (def?.surfaces && !surfaces.length && !window.confirm("Nie wybrano powierzchni. Oznaczyć cały ząb?")) return;
-    const ok = await run(() =>
-      api.addDentalMarks(patientId, { teeth, kind, code, surfaces: def?.surfaces ? surfaces : [], description: description.trim() || null }),
-    );
+    if (def?.surfaces) {
+      const whole = picks.filter((p) => !p.surfaces.length).map((p) => p.tooth);
+      const ask =
+        whole.length === picks.length
+          ? picks.length > 1
+            ? "Nie wybrano powierzchni. Oznaczyć całe zęby?"
+            : "Nie wybrano powierzchni. Oznaczyć cały ząb?"
+          : whole.length
+            ? `Na zębach ${whole.sort((a, b) => a - b).join(", ")} nie wybrano powierzchni. Oznaczyć je w całości?`
+            : null;
+      if (ask && !window.confirm(ask)) return;
+    }
+    const groups = marksToAdd(picks, Boolean(def?.surfaces));
+    const ok = await run(async () => {
+      for (const g of groups) {
+        await api.addDentalMarks(patientId, { teeth: g.teeth, kind, code, surfaces: g.surfaces, description: description.trim() || null });
+      }
+    });
     if (ok) {
       setDescription("");
-      onSurfaces([]);
+      onPicks(picks.map((p) => ({ tooth: p.tooth, surfaces: [] })));
     }
   }
 
@@ -563,10 +609,10 @@ function ToothPanel({
                     key={s}
                     type="button"
                     title={SURFACE_LABEL[s]}
-                    aria-pressed={surfaces.includes(s)}
-                    onClick={() => onSurfaces(surfaces.includes(s) ? surfaces.filter((x) => x !== s) : [...surfaces, s])}
+                    aria-pressed={onAll(s)}
+                    onClick={() => onPicks(toggleSurfaceOnAll(picks, s))}
                     className={`size-8 rounded-md border text-xs font-medium ${
-                      surfaces.includes(s) ? "border-primary bg-primary text-primary-foreground" : "border-input hover:bg-muted"
+                      onAll(s) ? "border-primary bg-primary text-primary-foreground" : "border-input hover:bg-muted"
                     }`}
                   >
                     {s}
@@ -590,7 +636,22 @@ function ToothPanel({
               {teeth.length > 1 ? `Dodaj na ${teeth.length} zęby` : "Dodaj"}
             </Button>
           </div>
-          {def?.surfaces && <p className="text-xs text-muted-foreground">Powierzchnie można też klikać na rysunku zęba.</p>}
+          {def?.surfaces && teeth.length > 1 && someSurfaces && (
+            <p className="text-xs">
+              Powierzchnie:{" "}
+              {[...picks]
+                .sort((a, b) => a.tooth - b.tooth)
+                .map((p) => `${p.tooth} ${surfacesText(SURFACES.filter((s) => p.surfaces.includes(s)), null, p.tooth)}`)
+                .join(" · ")}
+            </p>
+          )}
+          {def?.surfaces && (
+            <p className="text-xs text-muted-foreground">
+              {teeth.length > 1
+                ? "Przycisk powierzchni ustawia ją na wszystkich zaznaczonych zębach. Ctrl/⌘ + klik w powierzchnię na rysunku zmienia tylko ten ząb."
+                : "Powierzchnie można też klikać na rysunku zęba."}
+            </p>
+          )}
         </div>
       )}
       {error && (

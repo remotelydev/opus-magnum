@@ -6,6 +6,7 @@ const ACTION_LABEL: Record<string, string> = {
   "patient.update": "zmienił(a) dane pacjenta",
   "patient.view": "otworzył(a) kartę",
   "patient.print": "wydrukował(a) kartę",
+  "patient.plan_print": "wydrukował(a) plan leczenia",
   "patient.attachment_view": "otworzył(a) plik z karty",
   "patient.attachment_add": "dodał(a) plik do karty",
   "patient.attachment_delete": "usunął(-ęła) plik z karty",

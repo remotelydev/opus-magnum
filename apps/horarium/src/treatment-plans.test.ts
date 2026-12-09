@@ -154,6 +154,22 @@ describe("treatment plans API", { skip: TEST_DATABASE_URL ? false : "TEST_DATABA
     assert.deepEqual([p.state, p.done, p.total], ["in_progress", 0, 3]);
   });
 
+  test("a plan printed for the patient comes with the dental chart and is logged on the patient", async () => {
+    const [p] = (await call("GET", `/api/patients/${patientId}/treatment-plans`, "recepcja")).body;
+    await call("POST", `/api/patients/${patientId}/dental-entries`, "lekarz", { teeth: [36], kind: "planned", code: "implant", surfaces: [], description: null });
+    const res = await call("GET", `/api/treatment-plans/${p.id}/print`, "recepcja");
+    assert.equal(res.status, 200);
+    assert.equal(res.body.plan.title, "Implant 36 i korona");
+    assert.deepEqual([res.body.patient.firstName, res.body.patient.lastName], ["Ewa", "Implant"]);
+    assert.deepEqual(res.body.dentalEntries.map((e: { tooth: number; code: string }) => [e.tooth, e.code]), [[36, "implant"]]);
+    const { rows } = await db.query("SELECT action, changes FROM audit_log WHERE entity = 'patient' AND entity_id = $1 AND action = 'patient.plan_print'", [
+      String(patientId),
+    ]);
+    assert.equal(rows.length, 1);
+    assert.equal(rows[0].changes.planId, p.id);
+    assert.equal((await call("GET", "/api/treatment-plans/999999/print", "recepcja")).status, 404);
+  });
+
   test("ticking procedures starts the break; the last tick completes the plan; unticking reopens it", async () => {
     const [p] = (await call("GET", `/api/patients/${patientId}/treatment-plans`, "lekarz")).body;
     const [s1, pauseStage, s3] = p.stages;
