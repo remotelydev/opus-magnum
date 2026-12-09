@@ -91,6 +91,26 @@ apps/horarium/preview/share.sh
 apps/horarium/preview/share.sh stop
 ```
 
+## Addresses (frontend routing)
+
+Every screen has its own address (TanStack Router, `web/src/router.tsx`; parsing and links in
+`web/src/lib/routes.ts`), so a refresh, the back button, a second tab and a link sent to a colleague open the
+same screen:
+
+| Address | Screen |
+| --- | --- |
+| `/terminarz?data=2026-12-09&placowka=turek&widok=dzien&wizyta=345` | Calendar: day, clinic, day/week (`osoba=12` for whose week), open visit |
+| `/pacjenci`, `/pacjenci/nowy`, `/pacjenci/123`, `/pacjenci/123/plan` | Patient list, new patient, card, its treatment plan tab |
+| `/plany`, `/od-bota`, `/rejestracje`, `/sms`, `/kosz` | The other sections of the menu |
+| `/statystyki`, `/statystyki/kasa`, … | Reports, one address per tab |
+| `/ustawienia/grafik/12`, `/ustawienia/pracownicy`, `/ustawienia/godziny`, `/ustawienia/uslugi`, `/ustawienia/konta` | Settings (admins) |
+| `/logowanie?powrot=…`, `/wylogowano` | Login (back to `powrot` afterwards), the page after "Wyloguj" |
+| `/rejestracja` | The patient form on the clinic iPad (outside the router) |
+
+Parts of the calendar's address left out take the choice remembered in the browser. Any other address shows
+"Nie ma takiej strony" (404); a section the login may not open shows "Brak dostępu". A call answered 401 while
+working (the 12 hours ran out) sends the app to the login page and back to the same screen afterwards.
+
 ## Statistics
 
 "Statystyki", as in Versum: financial report (visits, time, money, payment methods, per person), staff activity, service popularity, returning clients, work time and the cash register of each clinic, each for Turek, Poddębice or both and any date range, with a CSV download that opens in Excel. Admins see everything; a doctor sees only their own rows and no cash register; reception and hygienists do not see statistics. Logins with `hidden_reports` also get "Pochodzenie klientów" (patients with a done visit per origin, money and average) and "Prowizje" (each person's current rate times what was paid for their visits).

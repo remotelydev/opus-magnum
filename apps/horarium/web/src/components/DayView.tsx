@@ -2,6 +2,7 @@ import { Button } from "@opus-magnum/dentaplus-ui/components/button";
 import { statusClasses } from "@opus-magnum/dentaplus-ui/components/status";
 import { calendar } from "@opus-magnum/dentaplus-ui/tokens";
 import { useEffect, useMemo, useRef, useState, type CSSProperties, type DragEvent } from "react";
+import { useOnChange } from "../lib/useOnChange.ts";
 import { useRestoredScroll } from "../lib/view-memory.ts";
 import { api, isOverlap, SMS_REMINDER_LABEL, SMS_REMINDER_MARK, type Appointment, type ScheduleBlock, type Service, type Site, type Staff } from "../lib/api.ts";
 import { staffColor } from "../lib/columns.ts";
@@ -65,6 +66,8 @@ interface Props {
   showCancelled?: boolean;
   /** Visit to open on arrival, e.g. after "Pokaż w terminarzu" in the patient card. */
   initialSelected?: number | null;
+  /** The open visit changed: the calendar's address follows, so refresh and "back" bring it again. */
+  onSelectedChange?: (id: number | null) => void;
   /** "Karta pacjenta" in a visit's panel; the visit goes along so "Powróć" opens it again. */
   onOpenPatient?: (patientId: number, visitId?: number | null) => void;
   onOpenVisit?: (siteId: string, date: string, appointmentId: number) => void;
@@ -102,6 +105,7 @@ export function DayView({
   closesVisitsOf = null,
   showCancelled = true,
   initialSelected = null,
+  onSelectedChange,
   onOpenPatient,
   onOpenVisit,
   onReschedule,
@@ -114,6 +118,7 @@ export function DayView({
   const [notice, setNotice] = useState<string | null>(null);
   const [booking, setBooking] = useState<Booking | null>(null);
   const [selected, setSelected] = useState<number | null>(initialSelected);
+  useOnChange(selected, onSelectedChange);
   const [move, setMove] = useState<Move | null>(null);
   const [moveBusy, setMoveBusy] = useState(false);
   const [moveError, setMoveError] = useState<string | null>(null);

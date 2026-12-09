@@ -2,6 +2,7 @@ import { Button } from "@opus-magnum/dentaplus-ui/components/button";
 import { statusClasses } from "@opus-magnum/dentaplus-ui/components/status";
 import { calendar } from "@opus-magnum/dentaplus-ui/tokens";
 import { useEffect, useMemo, useRef, useState, type CSSProperties, type DragEvent } from "react";
+import { useOnChange } from "../lib/useOnChange.ts";
 import { useRestoredScroll } from "../lib/view-memory.ts";
 import { api, isOverlap, SMS_REMINDER_LABEL, SMS_REMINDER_MARK, type Appointment, type ScheduleBlock, type Service, type Site, type Staff } from "../lib/api.ts";
 import { siteColor, siteName } from "../lib/sites.ts";
@@ -69,6 +70,8 @@ interface Props {
   onOpenVisit?: (siteId: string, date: string, appointmentId: number) => void;
   /** Back from the patient card: the visit whose panel was open. */
   initialSelected?: number | null;
+  /** The open visit changed: the calendar's address follows, so refresh and "back" bring it again. */
+  onSelectedChange?: (id: number | null) => void;
 }
 
 type Move = { appt: Appointment; date: string; startMin: number; siteId: string };
@@ -101,8 +104,10 @@ export function WeekView({
   onOpenPatient,
   onOpenVisit,
   initialSelected = null,
+  onSelectedChange,
 }: Props) {
   const [selected, setSelected] = useState<number | null>(initialSelected);
+  useOnChange(selected, onSelectedChange);
   const [notice, setNotice] = useState<string | null>(null);
   const [booking, setBooking] = useState<{ date: string; startMin: number; siteId: string | null; double?: boolean } | null>(null);
   const [move, setMove] = useState<Move | null>(null);

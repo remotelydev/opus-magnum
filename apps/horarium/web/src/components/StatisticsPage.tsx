@@ -21,7 +21,7 @@ import { downloadCsv, formatDuration, percent, PRESET_LABEL, presetRange, type P
 import { ALL_SITES, siteColor, siteName } from "../lib/sites.ts";
 import { todayInClinic } from "../lib/time.ts";
 
-type Tab = "financial" | "employees" | "services" | "returning" | "worktime" | "cash" | "origins" | "commissions";
+export type Tab = "financial" | "employees" | "services" | "returning" | "worktime" | "cash" | "origins" | "commissions";
 const TABS: { id: Tab; label: string; adminOnly?: boolean; hidden?: boolean }[] = [
   { id: "financial", label: "Raport finansowy" },
   { id: "employees", label: "Aktywność pracowników" },
@@ -40,9 +40,22 @@ type Csv = (string | number)[][];
  * "Statystyki", as in Versum. Admins see the whole clinic; a doctor sees the same reports limited to
  * their own visits (the server does the limiting) and no cash register.
  */
-export function StatisticsPage({ user, sites, staff }: { user: User; sites: Site[]; staff: Staff[] }) {
+export function StatisticsPage({
+  user,
+  sites,
+  staff,
+  tab: wanted,
+  onTab,
+}: {
+  user: User;
+  sites: Site[];
+  staff: Staff[];
+  /** The report in the address (/statystyki/kasa). */
+  tab: Tab;
+  /** The user picked another report: the address follows. */
+  onTab: (tab: Tab) => void;
+}) {
   const admin = user.role === "admin";
-  const [tab, setTab] = useState<Tab>("financial");
   const [site, setSite] = useState<string>(ALL_SITES);
   const [preset, setPreset] = useState<Preset>("month");
   const [custom, setCustom] = useState(() => presetRange("month", todayInClinic()));
@@ -54,6 +67,8 @@ export function StatisticsPage({ user, sites, staff }: { user: User; sites: Site
   const staffName = useCallback((id: number) => staff.find((s) => s.id === id)?.name ?? `#${id}`, [staff]);
   const hidden = seesHiddenReports(user);
   const tabs = TABS.filter((t) => (admin || !t.adminOnly) && (hidden || !t.hidden));
+  // A report this login does not see (an old link, another person's bookmark): the first one instead.
+  const tab = tabs.some((t) => t.id === wanted) ? wanted : (tabs[0]?.id ?? "financial");
   // The register belongs to one clinic: picking it on "Wszystkie" switches to the first clinic.
   const cashSite = site === ALL_SITES ? (sites[0]?.id ?? "turek") : site;
 
@@ -117,7 +132,8 @@ export function StatisticsPage({ user, sites, staff }: { user: User; sites: Site
         {tabs.map((t) => (
           <button
             key={t.id}
-            onClick={() => setTab(t.id)}
+            onClick={() => onTab(t.id)}
+            aria-current={tab === t.id ? "page" : undefined}
             className={`shrink-0 border-b-2 px-3 py-2 text-sm ${tab === t.id ? "border-primary font-medium text-foreground" : "border-transparent text-muted-foreground hover:text-foreground"}`}
           >
             {t.label}
