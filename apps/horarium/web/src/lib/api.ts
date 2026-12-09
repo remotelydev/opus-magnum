@@ -661,6 +661,13 @@ export interface TreatmentPlan extends PlanBase {
   stages: PlanStage[];
   contacts: PlanContact[];
 }
+export interface PlanPrintPatient {
+  firstName: string;
+  lastName: string;
+  birthDate: string | null;
+  pesel: string | null;
+  cardNumber: string | null;
+}
 export interface TreatmentPlanRow extends PlanBase {
   lastContact: PlanContact | null;
   contacts: number;
@@ -878,6 +885,9 @@ export const api = {
   saveTreatment: (id: number, text: string | null) =>
     request<{ ok: true }>("PUT", `/api/appointments/${id}/treatment`, { text }),
   treatmentPlans: (patientId: number) => request<TreatmentPlan[]>("GET", `/api/patients/${patientId}/treatment-plans`),
+  /** One plan to print for the patient, with who they are and the dental chart; the server logs it as a printout. */
+  treatmentPlanPrint: (planId: number) =>
+    request<{ plan: TreatmentPlan; patient: PlanPrintPatient; dentalEntries: DentalEntry[] }>("GET", `/api/treatment-plans/${planId}/print`),
   treatmentPlan: (id: number) => request<TreatmentPlan>("GET", `/api/treatment-plans/${id}`),
   treatmentPlanList: (state: PlanListState, days?: number) =>
     request<TreatmentPlanRow[]>("GET", `/api/treatment-plans?${qs({ state, days })}`),

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { ChartMark } from "../../../src/dental-chart.ts";
-import { fieldSurfaces, surfaceLabel, surfacesText, toothLook } from "./dental.ts";
+import { fieldSurfaces, marksToAdd, pickTooth, surfaceLabel, surfacesText, toggleSurfaceOnAll, toothLook, type ToothPick } from "./dental.ts";
 
 test("names Versum's tooth surfaces", () => {
   assert.equal(surfaceLabel(16, "16kor"), "korona");
@@ -60,4 +60,58 @@ test("says where a mark is", () => {
   assert.equal(surfacesText(["M", "O", "D"], null, 16), "MOD");
   assert.equal(surfacesText([], null, 16), "cały ząb");
   assert.equal(surfacesText(null, "26P5", 26), "pow. 5");
+});
+
+test("Ctrl-clicking a surface on several teeth picks those surfaces, not the whole teeth", () => {
+  let picks: ToothPick[] = pickTooth([], 36, "O", false);
+  picks = pickTooth(picks, 37, "O", true);
+  picks = pickTooth(picks, 38, "O", true);
+  assert.deepEqual(picks, [
+    { tooth: 36, surfaces: ["O"] },
+    { tooth: 37, surfaces: ["O"] },
+    { tooth: 38, surfaces: ["O"] },
+  ]);
+  // Another surface on a picked tooth is added to it; its last surface takes the tooth off.
+  picks = pickTooth(picks, 37, "M", true);
+  assert.deepEqual(picks[1], { tooth: 37, surfaces: ["O", "M"] });
+  picks = pickTooth(picks, 38, "O", true);
+  assert.deepEqual(picks.map((p) => p.tooth), [36, 37]);
+  assert.deepEqual(marksToAdd(picks, true), [
+    { teeth: [36], surfaces: ["O"] },
+    { teeth: [37], surfaces: ["M", "O"] },
+  ]);
+});
+
+test("Ctrl-clicking a tooth outside its crown picks the whole tooth, or takes it off", () => {
+  let picks = pickTooth([], 14, null, false);
+  picks = pickTooth(picks, 15, null, true);
+  assert.deepEqual(picks, [
+    { tooth: 14, surfaces: [] },
+    { tooth: 15, surfaces: [] },
+  ]);
+  assert.deepEqual(marksToAdd(picks, true), [{ teeth: [14, 15], surfaces: [] }]);
+  assert.deepEqual(pickTooth(picks, 15, null, true), [{ tooth: 14, surfaces: [] }]);
+  // A plain click starts again with that tooth; a second click on its surface toggles it.
+  const one = pickTooth(picks, 16, "D", false);
+  assert.deepEqual(one, [{ tooth: 16, surfaces: ["D"] }]);
+  assert.deepEqual(pickTooth(one, 16, "O", false), [{ tooth: 16, surfaces: ["D", "O"] }]);
+  assert.deepEqual(pickTooth(one, 16, "D", false), [{ tooth: 16, surfaces: [] }]);
+});
+
+test("the surface buttons set a surface on every picked tooth", () => {
+  const picks: ToothPick[] = [
+    { tooth: 36, surfaces: ["O"] },
+    { tooth: 37, surfaces: [] },
+  ];
+  const on = toggleSurfaceOnAll(picks, "O");
+  assert.deepEqual(on, [
+    { tooth: 36, surfaces: ["O"] },
+    { tooth: 37, surfaces: ["O"] },
+  ]);
+  assert.deepEqual(toggleSurfaceOnAll(on, "O"), [
+    { tooth: 36, surfaces: [] },
+    { tooth: 37, surfaces: [] },
+  ]);
+  // A whole-tooth code (a crown) ignores the surfaces picked.
+  assert.deepEqual(marksToAdd(on, false), [{ teeth: [36, 37], surfaces: [] }]);
 });

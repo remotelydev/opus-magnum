@@ -3,6 +3,7 @@
 // the "Plany leczenia" list, where reception records each contact and sends a reminder text.
 import type { FastifyInstance, FastifyReply, preHandlerAsyncHookHandler } from "fastify";
 import { audit, type Db } from "./db.js";
+import { loadDentalEntries } from "./dental.js";
 import { normalizePhone } from "./phone.js";
 import { loadSmsTexts, sendLogged } from "./reminders.js";
 import { renderSmsText, SMS_TEXT_MAX } from "./sms-texts.js";
@@ -401,6 +402,35 @@ export function registerTreatmentPlans(app: FastifyInstance, db: Db, guards: Gua
     async (req, reply) => {
       const [plan] = await loadPlans("tp.id = $1", [req.params.id]);
       return plan ?? reply.code(404).send({ error: "Nie ma takiego planu." });
+    },
+  );
+
+  // One plan to print and show the patient ("Drukuj" on the plan): the plan, who the patient is and the
+  // dental chart drawn beside it. Logged on the patient as a printout, like the printed card: a paper
+  // copy of health data leaves the system.
+  app.get<{ Params: { id: number } }>(
+    "/api/treatment-plans/:id/print",
+    { config: { access: "staff", audited: true }, preHandler: guards.read, schema: { params: idParams } },
+    async (req, reply) => {
+      const [plan] = await loadPlans("tp.id = $1", [req.params.id]);
+      if (!plan) return reply.code(404).send({ error: "Nie ma takiego planu." });
+      const { rows } = await db.query(
+        "SELECT first_name, last_name, birth_date, pesel, card_number FROM patients WHERE id = $1",
+        [plan.patientId],
+      );
+      await audit(db, req.user!.id, "patient.plan_print", "patient", plan.patientId, { planId: plan.id, title: plan.title });
+      const p = rows[0];
+      return {
+        plan,
+        patient: {
+          firstName: p.first_name,
+          lastName: p.last_name,
+          birthDate: p.birth_date ?? null,
+          pesel: p.pesel ?? null,
+          cardNumber: p.card_number ?? null,
+        },
+        dentalEntries: await loadDentalEntries(db, plan.patientId),
+      };
     },
   );
 

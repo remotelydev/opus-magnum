@@ -9,6 +9,7 @@ import {
   CheckCircleIcon,
   ClockIcon,
   PauseCircleIcon,
+  PrinterIcon,
   TrashIcon,
 } from "@heroicons/react/24/outline";
 import { useCallback, useEffect, useMemo, useState, type FormEvent, type ReactNode } from "react";
@@ -37,6 +38,7 @@ import {
   PLAN_STATUS_LABEL,
   stateLine,
 } from "../lib/treatment-plans.ts";
+import { PlanPrint } from "./PlanPrint.tsx";
 
 const whenFmt = new Intl.DateTimeFormat("pl-PL", { timeZone: "Europe/Warsaw", day: "numeric", month: "short", year: "numeric" });
 const visitFmt = new Intl.DateTimeFormat("pl-PL", { timeZone: "Europe/Warsaw", day: "numeric", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit" });
@@ -73,6 +75,7 @@ export function TreatmentPlansTab({
   appointments,
   canPlan,
   myStaffId,
+  printedBy = "",
   onCountChange,
 }: {
   patientId: number;
@@ -82,6 +85,8 @@ export function TreatmentPlansTab({
   appointments: Appointment[];
   canPlan: boolean;
   myStaffId: number | null;
+  /** The logged-in person, named on the printed plan. */
+  printedBy?: string;
   onCountChange?: (active: number) => void;
 }) {
   const [plans, setPlans] = useState<TreatmentPlan[] | null>(null);
@@ -134,14 +139,14 @@ export function TreatmentPlansTab({
         </p>
       )}
       {open.map((p) => (
-        <PlanCard key={p.id} plan={p} staff={staff} services={services} appointments={appointments} canPlan={canPlan} onChanged={load} onError={setError} />
+        <PlanCard key={p.id} plan={p} staff={staff} services={services} appointments={appointments} canPlan={canPlan} printedBy={printedBy} onChanged={load} onError={setError} />
       ))}
       {closed.length > 0 && (
         <details className="border-t border-border pt-3" open={showClosed} onToggle={(e) => setShowClosed(e.currentTarget.open)}>
           <summary className="cursor-pointer text-sm font-medium">Zakończone i anulowane ({closed.length})</summary>
           <div className="mt-3 space-y-4">
             {closed.map((p) => (
-              <PlanCard key={p.id} plan={p} staff={staff} services={services} appointments={appointments} canPlan={canPlan} onChanged={load} onError={setError} />
+              <PlanCard key={p.id} plan={p} staff={staff} services={services} appointments={appointments} canPlan={canPlan} printedBy={printedBy} onChanged={load} onError={setError} />
             ))}
           </div>
         </details>
@@ -228,6 +233,7 @@ function PlanCard({
   services,
   appointments,
   canPlan,
+  printedBy,
   onChanged,
   onError,
 }: {
@@ -236,6 +242,7 @@ function PlanCard({
   services: Service[];
   appointments: Appointment[];
   canPlan: boolean;
+  printedBy: string;
   onChanged: () => void;
   onError: (message: string) => void;
 }) {
@@ -243,6 +250,7 @@ function PlanCard({
   const editable = canPlan && plan.status === "active";
   const [editing, setEditing] = useState(false);
   const [addingStage, setAddingStage] = useState<"treatment" | "break" | null>(null);
+  const [printing, setPrinting] = useState(false);
   const run = (p: Promise<unknown>) =>
     p.then(onChanged).catch((e: Error) => {
       onError(e.message);
@@ -276,14 +284,22 @@ function PlanCard({
         </div>
         <div className="flex flex-col items-end gap-2">
           <Progress done={plan.done} total={plan.total} />
-          {canPlan && !editing && (
+          {!editing && (
             <div className="flex flex-wrap justify-end gap-1">
-              <Button size="sm" variant="ghost" onClick={() => setEditing(true)}>
-                Edytuj
+              <Button size="sm" variant="ghost" onClick={() => setPrinting(true)} title="Wydruk planu z diagramem zębowym, dla pacjenta (A4)">
+                <PrinterIcon className="size-4" aria-hidden="true" /> Drukuj
               </Button>
-              <PlanStatusMenu plan={plan} run={run} />
+              {canPlan && (
+                <>
+                  <Button size="sm" variant="ghost" onClick={() => setEditing(true)}>
+                    Edytuj
+                  </Button>
+                  <PlanStatusMenu plan={plan} run={run} />
+                </>
+              )}
             </div>
           )}
+          {printing && <PlanPrint planId={plan.id} printedBy={printedBy} onClose={() => setPrinting(false)} />}
         </div>
       </header>
 
