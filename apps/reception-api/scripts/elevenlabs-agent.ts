@@ -200,7 +200,7 @@ const visitsTool = {
   type: "webhook",
   name: VISITS_TOOL,
   description:
-    "Podaje nadchodzące wizyty zapisane na numer, z którego dzwoni rozmówca: label (dzień i godzina), staff, site, patient (imię, gdy kilka osób ma ten numer), tentative i visitId. Tylko gdy rozmówca sam pyta o swoją wizytę.",
+    "Podaje przyszłe wizyty zapisane na numer, z którego dzwoni rozmówca, gdy nazwisko zgadza się z kartą pacjenta: label (dzień i godzina), staff, site, tentative i visitId. Tylko gdy rozmówca sam pyta o swoją wizytę.",
   response_timeout_secs: 10,
   pre_tool_speech: "force",
   api_schema: {
@@ -208,8 +208,11 @@ const visitsTool = {
     method: "GET",
     request_headers: headers,
     query_params_schema: {
-      properties: { phone: callerIdParam },
-      required: ["phone"],
+      properties: {
+        phone: callerIdParam,
+        name: { type: "string", description: "Imię i nazwisko pacjenta, tak jak podał rozmówca." },
+      },
+      required: ["phone", "name"],
     },
   },
 };
@@ -218,7 +221,7 @@ const cancelTool = {
   type: "webhook",
   name: CANCEL_TOOL,
   description:
-    "Odwołuje jedną wizytę rozmówcy z listy sprawdz_wizyty_pacjenta. Tylko na wyraźną prośbę rozmówcy i po jego wyraźnym potwierdzeniu. Recepcja dostaje informację, że termin jest wolny.",
+    "Odwołuje jedną wizytę rozmówcy z listy sprawdz_wizyty_pacjenta. Tylko na wyraźną prośbę rozmówcy i po jego wyraźnym potwierdzeniu. Recepcja dostaje informację, że termin jest wolny, a na numer pacjenta idzie SMS z potwierdzeniem.",
   response_timeout_secs: 15,
   pre_tool_speech: "force",
   api_schema: {
@@ -228,10 +231,11 @@ const cancelTool = {
     request_body_schema: {
       type: "object",
       description: "Wizyta do odwołania.",
-      required: ["visitId", "phone"],
+      required: ["visitId", "phone", "name"],
       properties: {
         visitId: { type: "number", description: "visitId wizyty z odpowiedzi sprawdz_wizyty_pacjenta, którą rozmówca chce odwołać." },
         phone: callerIdParam,
+        name: { type: "string", description: "To samo imię i nazwisko, z którym sprawdzono wizyty." },
         callId: { type: "string", dynamic_variable: "system__conversation_id" },
       },
     },

@@ -457,7 +457,7 @@ export function buildApp(db: Db, opts: AppOptions = {}): FastifyInstance {
   if (twoFactor) registerTwoFactor(app, db, { limiter, config: twoFactor, admin: guard(ADMIN) });
   registerAccounts(app, db, { admin: guard(ADMIN), limiter: signupLimiter, twoFactor });
   // Plans are written and ticked off by doctors and hygienists; everyone reads them and records contacts.
-  registerBot(app, db, { key: opts.botKey ?? null, desk: guard(WRITE_ROLES) });
+  registerBot(app, db, { key: opts.botKey ?? null, desk: guard(WRITE_ROLES), sendSms: opts.sendSms });
   registerTreatmentPlans(app, db, { read: guard(ALL), plan: guard(["admin", "doctor", "hygienist"]), contact: guard(ALL) }, opts.sendSms);
 
   // --- patients ---------------------------------------------------------------------------
