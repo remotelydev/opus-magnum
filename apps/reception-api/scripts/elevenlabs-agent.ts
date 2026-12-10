@@ -60,7 +60,6 @@ interface AgentState {
   ticketToolId?: string;
   visitsToolId?: string;
   cancelToolId?: string;
-  pronunciationDictionaryId?: string;
 }
 
 async function loadState(): Promise<AgentState> {
@@ -255,29 +254,6 @@ state.availabilityToolId = await upsertTool(state.availabilityToolId, availabili
 state.visitsToolId = await upsertTool(state.visitsToolId, visitsTool);
 state.cancelToolId = await upsertTool(state.cancelToolId, cancelTool);
 
-// How the voice says the doctors' and staff names. word_boundaries is off so the Polish forms
-// ("Trumpusa", "Matusiakiem") keep their ending after the alias.
-const pronunciationRules = [
-  { string_to_replace: "Trumpus", type: "alias", alias: "Trum-pus", word_boundaries: false },
-  { string_to_replace: "Trzos", type: "alias", alias: "Tszos", word_boundaries: false },
-  { string_to_replace: "Matusiak", type: "alias", alias: "Matuśak", word_boundaries: false },
-];
-
-async function upsertPronunciation(id: string | undefined): Promise<{ id: string; versionId: string }> {
-  if (id) {
-    const set = await api("POST", `/v1/pronunciation-dictionaries/${id}/set-rules`, { rules: pronunciationRules });
-    return { id, versionId: set.version_id as string };
-  }
-  const created = await api("POST", "/v1/pronunciation-dictionaries/add-from-rules", {
-    name: `${location!.name} nazwiska`,
-    rules: pronunciationRules,
-  });
-  return { id: created.id as string, versionId: created.version_id as string };
-}
-
-const pronunciation = await upsertPronunciation(state.pronunciationDictionaryId);
-state.pronunciationDictionaryId = pronunciation.id;
-
 const agent = {
   name: `${location.name} (test)`,
   conversation_config: {
@@ -319,13 +295,18 @@ const agent = {
     tts: {
       // turbo: better Polish than flash, ~0.1-0.2 s slower.
       model_id: "eleven_turbo_v2_5",
-      pronunciation_dictionary_locators: [
-        { pronunciation_dictionary_id: pronunciation.id, version_id: pronunciation.versionId },
-      ],
+      // The Polish voice says the names right; the dictionary was only needed with an English voice.
+      pronunciation_dictionary_locators: [],
       voice_id: voiceId,
       // Aleksandra at 1.0 sounded rushed on the phone (9.12 test); ElevenLabs allows 0.7-1.2.
       speed: 0.9,
     },
+  },
+  platform_settings: {
+    // ElevenLabs keeps nothing: the post-call webhook stores the transcript encrypted on our server
+    // (src/transcripts.ts), and ElevenLabs deletes its copy, transcript included, at the next cleanup.
+    // Checked 10.12: with retention_days 0 the webhook still delivers the full transcript.
+    privacy: { record_voice: false, retention_days: 0, delete_transcript_and_pii: true, delete_audio: true },
   },
 };
 
