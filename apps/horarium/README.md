@@ -176,7 +176,7 @@ Without `TEST_DATABASE_URL` the API tests are skipped. CI runs them against a Po
 | GET | `/api/schedules?site=&from=&to=` (`site=all`: both clinics) | any login |
 | POST / DELETE | `/api/schedules`, `/api/schedules/:id` | admin, reception |
 | GET | `/api/appointments?site=&from=&to=[&staffId=]` (max 42 days; `site=all`: both clinics) | any login |
-| GET | `/api/bot/free-slots?site=[&kind=wizyta\|higienizacja&part=rano\|poludnie\|popoludnie&from=&staffId=&minutes=&limit=]`, POST `/api/bot/requests` | the reception bot (`x-bot-key` = `BOT_API_KEY`), clinic server only |
+| GET | `/api/bot/free-slots?site=[&kind=wizyta\|higienizacja&part=rano\|poludnie\|popoludnie&from=&staffId=&minutes=&limit=]`, POST `/api/bot/requests`, GET `/api/bot/visits?phone=`, POST `/api/bot/visits/:id/cancel` `{phone}` (only a visit on that number) | the reception bot (`x-bot-key` = `BOT_API_KEY`), clinic server only |
 | GET | `/api/bot-requests`, `/api/bot-requests/count`; POST `/api/bot-requests/:id/handle` `{outcome: called\|dismissed\|open}` | admin, reception, hygienists |
 | POST / PATCH | `/api/appointments`, `/api/appointments/:id` | admin, reception |
 

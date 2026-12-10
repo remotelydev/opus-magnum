@@ -5,10 +5,12 @@ import {
   agentFirstMessage,
   agentPrompt,
   AVAILABILITY_TOOL,
+  CANCEL_TOOL,
   HOURS_TOOL,
   TICKET_CATEGORY_VALUES,
   TICKET_TOOL,
   TRANSFER_TOOL,
+  VISITS_TOOL,
 } from "../src/agent.js";
 import { findLocation, loadConfig } from "../src/config.js";
 import { toVoiceLocation } from "../src/script.js";
@@ -56,6 +58,8 @@ interface AgentState {
   hoursToolId?: string;
   availabilityToolId?: string;
   ticketToolId?: string;
+  visitsToolId?: string;
+  cancelToolId?: string;
 }
 
 async function loadState(): Promise<AgentState> {
@@ -188,6 +192,52 @@ const ticketTool = {
   },
 };
 
+// The caller's number comes from ElevenLabs (system__caller_id), not from the model, so a caller cannot ask
+// about someone else's visits by saying another number.
+const callerIdParam = { type: "string", dynamic_variable: "system__caller_id" };
+
+const visitsTool = {
+  type: "webhook",
+  name: VISITS_TOOL,
+  description:
+    "Podaje nadchodzące wizyty zapisane na numer, z którego dzwoni rozmówca: label (dzień i godzina), staff, site, patient (imię, gdy kilka osób ma ten numer), tentative i visitId. Tylko gdy rozmówca sam pyta o swoją wizytę.",
+  response_timeout_secs: 10,
+  pre_tool_speech: "force",
+  api_schema: {
+    url: `${publicUrl}/agent/visits/${location.id}`,
+    method: "GET",
+    request_headers: headers,
+    query_params_schema: {
+      properties: { phone: callerIdParam },
+      required: ["phone"],
+    },
+  },
+};
+
+const cancelTool = {
+  type: "webhook",
+  name: CANCEL_TOOL,
+  description:
+    "Odwołuje jedną wizytę rozmówcy z listy sprawdz_wizyty_pacjenta. Tylko na wyraźną prośbę rozmówcy i po jego wyraźnym potwierdzeniu. Recepcja dostaje informację, że termin jest wolny.",
+  response_timeout_secs: 15,
+  pre_tool_speech: "force",
+  api_schema: {
+    url: `${publicUrl}/agent/visits/${location.id}/cancel`,
+    method: "POST",
+    request_headers: headers,
+    request_body_schema: {
+      type: "object",
+      description: "Wizyta do odwołania.",
+      required: ["visitId", "phone"],
+      properties: {
+        visitId: { type: "number", description: "visitId wizyty z odpowiedzi sprawdz_wizyty_pacjenta, którą rozmówca chce odwołać." },
+        phone: callerIdParam,
+        callId: { type: "string", dynamic_variable: "system__conversation_id" },
+      },
+    },
+  },
+};
+
 async function upsertTool(id: string | undefined, toolConfig: object): Promise<string> {
   if (id) {
     await api("PATCH", `/v1/convai/tools/${id}`, { tool_config: toolConfig });
@@ -201,6 +251,8 @@ const state = await loadState();
 state.hoursToolId = await upsertTool(state.hoursToolId, hoursTool);
 state.ticketToolId = await upsertTool(state.ticketToolId, ticketTool);
 state.availabilityToolId = await upsertTool(state.availabilityToolId, availabilityTool);
+state.visitsToolId = await upsertTool(state.visitsToolId, visitsTool);
+state.cancelToolId = await upsertTool(state.cancelToolId, cancelTool);
 
 const agent = {
   name: `${location.name} (test)`,
@@ -211,7 +263,7 @@ const agent = {
       prompt: {
         prompt: agentPrompt(config, toVoiceLocation(location), { transfer }),
         llm,
-        tool_ids: [state.hoursToolId, state.availabilityToolId, state.ticketToolId],
+        tool_ids: [state.hoursToolId, state.availabilityToolId, state.ticketToolId, state.visitsToolId, state.cancelToolId],
         built_in_tools: {
           transfer_to_number: transfer
             ? {

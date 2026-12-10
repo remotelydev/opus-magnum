@@ -449,6 +449,86 @@ export function registerBot(app: FastifyInstance, db: Db, opts: BotOptions) {
     },
   );
 
+  // The caller's own upcoming visits, found by the number they call from (the bot passes the caller id, not a
+  // number the caller says): visits on every card with that number, and the bot's own tentative visits for it.
+  app.get<{ Querystring: { phone: string } }>(
+    "/api/bot/visits",
+    {
+      config: { access: "credentials" },
+      schema: { querystring: { type: "object", required: ["phone"], properties: { phone: { type: "string", minLength: 3, maxLength: 40 } } } },
+    },
+    async (req, reply) => {
+      if (!botOnly(req, reply)) return reply;
+      const phone = normalizePhone(req.query.phone);
+      if (!phone) return reply.code(400).send({ error: "invalid_phone" });
+      return { visits: (await callerVisits(db, phone)).map(visitAnswer) };
+    },
+  );
+
+  // The caller asked to cancel one of those visits and said yes to the bot's question. It is cancelled at
+  // once, and reception gets a note on "Od bota" that the time is free (urgent when the visit is today).
+  app.post<{ Params: { id: number }; Body: { phone: string; callId?: string } }>(
+    "/api/bot/visits/:id/cancel",
+    {
+      config: { access: "credentials", audited: true },
+      schema: {
+        params: { type: "object", properties: { id: { type: "integer" } } },
+        body: {
+          type: "object",
+          required: ["phone"],
+          properties: { phone: { type: "string", minLength: 3, maxLength: 40 }, callId: { type: "string", maxLength: 120 } },
+        },
+      },
+    },
+    async (req, reply) => {
+      if (!botOnly(req, reply)) return reply;
+      const phone = normalizePhone(req.body.phone);
+      if (!phone) return reply.code(400).send({ error: "invalid_phone" });
+      const visit = (await callerVisits(db, phone)).find((v) => v.id === req.params.id);
+      if (!visit) return reply.code(404).send({ error: "not_callers_visit" });
+      const cancelled = await db.query(
+        "UPDATE appointments SET status = 'cancelled', updated_at = now() WHERE id = $1 AND status = $2",
+        [visit.id, visit.status],
+      );
+      if (!cancelled.rowCount) return reply.code(409).send({ error: "visit_changed" });
+      await audit(db, null, "appointment.update", "appointment", visit.id, {
+        fields: ["status"],
+        status: "cancelled",
+        before: { status: visit.status },
+        after: { status: "cancelled" },
+        via: "bot",
+        why: "patient_call",
+      });
+      // A tentative visit's own request is done: nothing left for reception to confirm.
+      await db.query(
+        "UPDATE bot_requests SET handled_at = now(), outcome = 'dismissed' WHERE appointment_id = $1 AND handled_at IS NULL",
+        [visit.id],
+      );
+      const label = `${slotLabel(visit.start)}, ${visit.staff}`;
+      const { rows } = await db.query<{ id: number }>(
+        `INSERT INTO bot_requests (site_id, category, urgent, returning_patient, name, phone, preferred, patient_id, call_id)
+         VALUES ($1, 'other', $2, $3, $4, $5, $6, $7, $8) RETURNING id`,
+        [
+          visit.siteId,
+          visit.start - Date.now() < 24 * 60 * MINUTE,
+          visit.patientId !== null ? true : null,
+          oneLine(visit.name, NAME_MAX) ?? "Pacjent",
+          phone,
+          oneLine(`Odwołał(a) wizytę: ${label}`, PREFERRED_MAX),
+          visit.patientId,
+          req.body.callId ?? null,
+        ],
+      );
+      await audit(db, null, "bot_request.create", "bot_request", rows[0].id, {
+        siteId: visit.siteId,
+        category: "other",
+        cancelledAppointmentId: visit.id,
+        knownPatient: visit.patientId !== null,
+      });
+      return { ok: true, cancelled: visitAnswer(visit) };
+    },
+  );
+
   // --- for reception -------------------------------------------------------------------------
   const REQUEST_SELECT = `
     SELECT r.*, a.status AS visit_status, a.starts_at AS visit_starts_at, a.staff_id AS visit_staff_id, a.site_id AS visit_site_id,
@@ -544,6 +624,60 @@ export function registerBot(app: FastifyInstance, db: Db, opts: BotOptions) {
       return { ok: true };
     },
   );
+}
+
+interface CallerVisit {
+  id: number;
+  siteId: string;
+  site: string;
+  start: number;
+  status: string;
+  staff: string;
+  name: string | null;
+  firstName: string | null;
+  patientId: number | null;
+}
+
+/** Live upcoming visits of a phone number: on its cards, or the bot's tentative ones booked for it. Soonest first. */
+async function callerVisits(db: Db, phone: string): Promise<CallerVisit[]> {
+  const { rows } = await db.query(
+    `SELECT a.id, a.site_id, si.name AS site, a.starts_at, a.status, st.name AS staff, st.kind = 'calendar' AS calendar,
+            p.id AS patient_id, p.first_name, coalesce(p.first_name || ' ' || p.last_name, r.name) AS name
+       FROM appointments a
+       JOIN sites si ON si.id = a.site_id
+       JOIN staff st ON st.id = a.staff_id
+       LEFT JOIN patients p ON p.id = a.patient_id
+       LEFT JOIN LATERAL (SELECT name, phone FROM bot_requests WHERE appointment_id = a.id ORDER BY id DESC LIMIT 1) r ON true
+      WHERE a.kind = 'visit' AND a.status IN ('tentative', 'booked', 'confirmed') AND a.starts_at > now()
+        AND (p.phone = $1 OR (a.patient_id IS NULL AND r.phone = $1))
+      ORDER BY a.starts_at
+      LIMIT 10`,
+    [phone],
+  );
+  return rows.map((r) => ({
+    id: r.id,
+    siteId: r.site_id,
+    site: r.site,
+    start: (r.starts_at as Date).getTime(),
+    status: r.status,
+    staff: r.calendar ? "higienistka" : spokenName(r.staff),
+    name: r.name ?? null,
+    firstName: r.first_name ?? null,
+    patientId: r.patient_id ?? null,
+  }));
+}
+
+/** What the bot may say about a visit: when, with whom, where, and for whom when a family shares a phone. */
+function visitAnswer(v: CallerVisit) {
+  return {
+    visitId: v.id,
+    label: slotLabel(v.start),
+    start: new Date(v.start).toISOString(),
+    staff: v.staff,
+    site: v.site,
+    patient: v.firstName,
+    tentative: v.status === "tentative",
+  };
 }
 
 /** A tentative visit confirmed at the desk: its request is done. Called from the visit's PATCH. */
