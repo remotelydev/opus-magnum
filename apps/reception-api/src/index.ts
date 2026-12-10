@@ -2,8 +2,15 @@ import Fastify from "fastify";
 import { findLocation, loadConfig } from "./config.js";
 import { loadLocalEnv } from "./env.js";
 import { toVoiceLocation } from "./script.js";
-import { agentAvailabilityQuery, agentTicketBody, hoursAnswer, isValidToolSecret } from "./agent.js";
-import { HorariumError, horariumCreateRequest, horariumFreeSlots, resolveHorariumEnv } from "./horarium.js";
+import { agentAvailabilityQuery, agentCancelBody, agentTicketBody, callerPhone, hoursAnswer, isValidToolSecret } from "./agent.js";
+import {
+  HorariumError,
+  horariumCancelVisit,
+  horariumCreateRequest,
+  horariumFreeSlots,
+  horariumVisits,
+  resolveHorariumEnv,
+} from "./horarium.js";
 import { buildTicket, type BookingTicket } from "./ticket.js";
 import { getCachedPricelist } from "./prismic.js";
 import {
@@ -268,6 +275,58 @@ app.register(async (agentScope) => {
       }
     },
   );
+
+  // The caller's own visits. The number is the caller id ElevenLabs fills in, never one the caller says.
+  agentScope.get<{ Params: { site: string }; Querystring: Record<string, string | undefined> }>(
+    "/agent/visits/:site",
+    async (request, reply) => {
+      if (!findLocation(config, request.params.site)) {
+        return reply.code(404).send({ error: "unknown_location" });
+      }
+      const phone = callerPhone(request.query.phone);
+      if (!phone) {
+        return { visits: [], callerHidden: true };
+      }
+      const env = resolveHorariumEnv();
+      if (!env.ok) {
+        return reply.code(503).send({ error: "missing_horarium_env", missing: env.missing });
+      }
+      try {
+        return await horariumVisits(env.config, phone);
+      } catch (error) {
+        requestLog(error);
+        return reply.code(502).send({ error: "horarium_failed" });
+      }
+    },
+  );
+
+  agentScope.post<{ Params: { site: string } }>("/agent/visits/:site/cancel", async (request, reply) => {
+    if (!findLocation(config, request.params.site)) {
+      return reply.code(404).send({ error: "unknown_location" });
+    }
+    let body: ReturnType<typeof agentCancelBody>;
+    try {
+      body = agentCancelBody(request.body);
+    } catch (error) {
+      return reply.code(400).send({ error: error instanceof Error ? error.message : "invalid_body" });
+    }
+    if (!body.phone) {
+      return reply.code(403).send({ error: "caller_hidden" });
+    }
+    const env = resolveHorariumEnv();
+    if (!env.ok) {
+      return reply.code(503).send({ error: "missing_horarium_env", missing: env.missing });
+    }
+    try {
+      return await horariumCancelVisit(env.config, body.visitId, body.phone, body.callId);
+    } catch (error) {
+      requestLog(error);
+      if (error instanceof HorariumError && (error.status === 404 || error.status === 409)) {
+        return reply.code(error.status).send({ error: error.status === 404 ? "not_callers_visit" : "visit_changed" });
+      }
+      return reply.code(502).send({ error: "horarium_failed" });
+    }
+  });
 
   agentScope.post<{ Params: { site: string } }>("/agent/ticket/:site", async (request, reply) => {
     let ticket: BookingTicket;

@@ -219,4 +219,41 @@ describe("reception bot", { skip: TEST_DATABASE_URL ? false : "TEST_DATABASE_URL
     assert.equal(callback.status, 201);
     assert.equal((await bot("POST", "/api/bot/requests", { site: "turek", category: "other", name: "Ewa", phone: "12" })).status, 400);
   });
+  test("the caller hears their own visits and can cancel one; reception gets a note", async () => {
+    const start = new Date(workStart.getTime() + 5 * 60 * MIN);
+    const mine = await desk("POST", "/api/appointments", { siteId: "turek", staffId: dentist, patientId: anna, startsAt: start.toISOString(), endsAt: new Date(start.getTime() + 30 * MIN).toISOString() });
+    assert.equal(mine.status, 201);
+    // Someone else's visit and an unknown number see nothing of it.
+    assert.deepEqual((await bot("GET", "/api/bot/visits?phone=699000111")).body.visits, []);
+    const seen = await bot("GET", "/api/bot/visits?phone=600111222");
+    assert.equal(seen.status, 200);
+    const visit = seen.body.visits.find((v: { visitId: number }) => v.visitId === mine.body.id);
+    assert.equal(visit.staff, "Anna Lis");
+    assert.equal(visit.patient, "Anna");
+    assert.equal(visit.label, slotLabel(start.getTime()));
+    assert.equal(visit.tentative, false);
+    // The bot's own tentative visit for a number without a card is the caller's too.
+    const held = new Date(workStart.getTime() + 3 * 60 * MIN).toISOString();
+    const booked = await bot("POST", "/api/bot/requests", { site: "turek", category: "book", name: "Olga Mak", phone: "603 555 444", start: held, staffId: dentist });
+    assert.equal(booked.body.tentative, true);
+    const olga = (await bot("GET", "/api/bot/visits?phone=+48603555444")).body.visits;
+    assert.equal(olga.length, 1);
+    assert.equal(olga[0].tentative, true);
+
+    assert.equal((await bot("POST", `/api/bot/visits/${mine.body.id}/cancel`, { phone: "603555444" })).status, 404);
+    const done = await bot("POST", `/api/bot/visits/${mine.body.id}/cancel`, { phone: "+48 600 111 222", callId: "conv_1" });
+    assert.equal(done.status, 200);
+    assert.equal(done.body.cancelled.visitId, mine.body.id);
+    assert.equal((await db.query("SELECT status FROM appointments WHERE id = $1", [mine.body.id])).rows[0].status, "cancelled");
+    assert.equal((await bot("POST", `/api/bot/visits/${mine.body.id}/cancel`, { phone: "600111222" })).status, 404);
+    const note = (await desk("GET", "/api/bot-requests")).body.open.find((r: { preferred: string | null }) => r.preferred?.startsWith("Odwołał"));
+    assert.equal(note.category, "other");
+    assert.equal(note.patientId, anna);
+    assert.match(note.preferred, /Anna Lis/);
+
+    // Cancelling the tentative one also closes its own request.
+    await bot("POST", `/api/bot/visits/${olga[0].visitId}/cancel`, { phone: "603555444" });
+    const own = (await db.query("SELECT outcome FROM bot_requests WHERE appointment_id = $1", [olga[0].visitId])).rows[0];
+    assert.equal(own.outcome, "dismissed");
+  });
 });

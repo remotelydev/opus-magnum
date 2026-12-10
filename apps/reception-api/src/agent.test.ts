@@ -2,9 +2,11 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import {
   agentAvailabilityQuery,
+  agentCancelBody,
   agentFirstMessage,
   agentPrompt,
   agentTicketBody,
+  callerPhone,
   hoursAnswer,
   isValidToolSecret,
 } from "./agent.js";
@@ -118,3 +120,29 @@ describe("agent prompt", () => {
     assert.match(prompt, /Chwileczkę, sprawdzam/);
   });
 });
+
+describe("caller's visits", () => {
+  it("takes only a real caller number", () => {
+    assert.equal(callerPhone("+48 600 111 222"), "+48600111222");
+    assert.equal(callerPhone("600111222"), "600111222");
+    for (const hidden of ["", "anonymous", "unknown", "123", undefined, "{{system__caller_id}}"]) {
+      assert.equal(callerPhone(hidden), null, String(hidden));
+    }
+  });
+
+  it("cancels only a visit picked by its id, with the caller's number", () => {
+    assert.deepEqual(agentCancelBody({ visitId: "42", phone: "+48600111222", callId: "conv_1" }), { visitId: 42, phone: "+48600111222", callId: "conv_1" });
+    assert.equal(agentCancelBody({ visitId: 42, phone: "anonymous" }).phone, null);
+    assert.throws(() => agentCancelBody({ visitId: "wtorek", phone: "+48600111222" }), /invalid_visitId/);
+    assert.throws(() => agentCancelBody(null), /invalid_visitId/);
+  });
+
+  it("the prompt cancels on request after a yes, and leaves rescheduling to reception", () => {
+    const prompt = agentPrompt(config, turek);
+    assert.match(prompt, /sprawdz_wizyty_pacjenta/);
+    assert.match(prompt, /Dopiero po wyraźnym "tak" użyj odwolaj_wizyte/);
+    assert.match(prompt, /Przełożenie z/);
+    assert.match(prompt, /Nie odwołuj obecnej wizyty/);
+  });
+});
+

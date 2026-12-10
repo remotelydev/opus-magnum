@@ -108,3 +108,29 @@ export function horariumCreateRequest(
     fetchImpl,
   );
 }
+
+export interface PatientVisit {
+  visitId: number;
+  label: string;
+  start: string;
+  staff: string;
+  site: string;
+  patient: string | null;
+  tentative: boolean;
+}
+
+/** The caller's upcoming visits, by the number they call from. */
+export function horariumVisits(env: HorariumEnv, phone: string, fetchImpl?: typeof fetch): Promise<{ visits: PatientVisit[] }> {
+  return call(env, "GET", `/api/bot/visits?${new URLSearchParams({ phone })}`, undefined, fetchImpl);
+}
+
+/** Cancels one of the caller's visits; Horarium refuses (404) a visit that is not on this number. */
+export function horariumCancelVisit(
+  env: HorariumEnv,
+  visitId: number,
+  phone: string,
+  callId?: string,
+  fetchImpl?: typeof fetch,
+): Promise<{ ok: true; cancelled: PatientVisit }> {
+  return call(env, "POST", `/api/bot/visits/${visitId}/cancel`, { phone, ...(callId ? { callId } : {}) }, fetchImpl);
+}

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { HorariumError, horariumCreateRequest, horariumFreeSlots, resolveHorariumEnv } from "./horarium.js";
+import { HorariumError, horariumCancelVisit, horariumCreateRequest, horariumFreeSlots, horariumVisits, resolveHorariumEnv } from "./horarium.js";
 
 const env = { url: "http://app:8790", key: "k".repeat(20) };
 
@@ -33,5 +33,14 @@ describe("Horarium client", () => {
     const sent = JSON.parse(String(seen[0].init?.body));
     assert.deepEqual(sent, { site: "turek", category: "book", name: "Anna", phone: "+48500111222", returning: null, urgent: false, preferred: "wt 10:30", start: "2026-12-08T09:30:00.000Z", staffId: 3, kind: "wizyta" });
     await assert.rejects(horariumCreateRequest(env, ticket, undefined, fakeFetch(401, { error: "invalid bot key" }, [])), (e: unknown) => e instanceof HorariumError && e.status === 401);
+  });
+
+  it("asks for the caller's visits and cancels one by id with the number", async () => {
+    const seen: { url?: string; init?: RequestInit }[] = [];
+    await horariumVisits(env, "+48600111222", fakeFetch(200, { visits: [] }, seen));
+    assert.equal(seen[0].url, "http://app:8790/api/bot/visits?phone=%2B48600111222");
+    await horariumCancelVisit(env, 7, "+48600111222", "conv_1", fakeFetch(200, { ok: true }, seen));
+    assert.equal(seen[1].url, "http://app:8790/api/bot/visits/7/cancel");
+    assert.deepEqual(JSON.parse(String(seen[1].init?.body)), { phone: "+48600111222", callId: "conv_1" });
   });
 });
