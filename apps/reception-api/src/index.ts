@@ -2,7 +2,7 @@ import Fastify from "fastify";
 import { findLocation, loadConfig } from "./config.js";
 import { loadLocalEnv } from "./env.js";
 import { toVoiceLocation } from "./script.js";
-import { agentAvailabilityQuery, agentCancelBody, agentTicketBody, callerPhone, hoursAnswer, isValidToolSecret } from "./agent.js";
+import { agentAvailabilityQuery, agentCancelBody, agentTicketBody, callerName, callerPhone, hoursAnswer, isValidToolSecret } from "./agent.js";
 import {
   HorariumError,
   horariumCancelVisit,
@@ -287,12 +287,16 @@ app.register(async (agentScope) => {
       if (!phone) {
         return { visits: [], callerHidden: true };
       }
+      const name = callerName(request.query.name);
+      if (!name) {
+        return reply.code(400).send({ error: "invalid_name" });
+      }
       const env = resolveHorariumEnv();
       if (!env.ok) {
         return reply.code(503).send({ error: "missing_horarium_env", missing: env.missing });
       }
       try {
-        return await horariumVisits(env.config, phone);
+        return await horariumVisits(env.config, phone, name);
       } catch (error) {
         requestLog(error);
         return reply.code(502).send({ error: "horarium_failed" });
@@ -318,7 +322,7 @@ app.register(async (agentScope) => {
       return reply.code(503).send({ error: "missing_horarium_env", missing: env.missing });
     }
     try {
-      return await horariumCancelVisit(env.config, body.visitId, body.phone, body.callId);
+      return await horariumCancelVisit(env.config, body.visitId, body.phone, body.name, body.callId);
     } catch (error) {
       requestLog(error);
       if (error instanceof HorariumError && (error.status === 404 || error.status === 409)) {

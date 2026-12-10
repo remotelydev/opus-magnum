@@ -9,7 +9,9 @@ import { timingSafeEqual } from "node:crypto";
 import type { FastifyInstance, FastifyReply, FastifyRequest, preHandlerAsyncHookHandler } from "fastify";
 import { audit, type Db } from "./db.js";
 import { normalizePhone } from "./phone.js";
+import { cancelledText, loadSmsTexts, sendLogged } from "./reminders.js";
 import { CLINIC_TZ } from "./settings.js";
+import type { SendSms } from "./sms.js";
 
 const MINUTE = 60_000;
 const STEP_MINUTES = 15;
@@ -314,6 +316,8 @@ function oneLine(text: string | null | undefined, max: number): string | null {
 export interface BotOptions {
   key: string | null;
   desk: preHandlerAsyncHookHandler;
+  /** The clinic's SMS gateway: a visit cancelled by phone is confirmed by SMS, so the number's owner knows. */
+  sendSms?: SendSms;
 }
 
 export function registerBot(app: FastifyInstance, db: Db, opts: BotOptions) {
@@ -451,23 +455,29 @@ export function registerBot(app: FastifyInstance, db: Db, opts: BotOptions) {
 
   // The caller's own upcoming visits, found by the number they call from (the bot passes the caller id, not a
   // number the caller says): visits on every card with that number, and the bot's own tentative visits for it.
-  app.get<{ Querystring: { phone: string } }>(
+  app.get<{ Querystring: { phone: string; name: string } }>(
     "/api/bot/visits",
     {
       config: { access: "credentials" },
-      schema: { querystring: { type: "object", required: ["phone"], properties: { phone: { type: "string", minLength: 3, maxLength: 40 } } } },
+      schema: {
+        querystring: {
+          type: "object",
+          required: ["phone", "name"],
+          properties: { phone: { type: "string", minLength: 3, maxLength: 40 }, name: { type: "string", minLength: 2, maxLength: 200 } },
+        },
+      },
     },
     async (req, reply) => {
       if (!botOnly(req, reply)) return reply;
       const phone = normalizePhone(req.query.phone);
       if (!phone) return reply.code(400).send({ error: "invalid_phone" });
-      return { visits: (await callerVisits(db, phone)).map(visitAnswer) };
+      return { visits: (await callerVisits(db, phone, req.query.name)).map(visitAnswer) };
     },
   );
 
   // The caller asked to cancel one of those visits and said yes to the bot's question. It is cancelled at
   // once, and reception gets a note on "Od bota" that the time is free (urgent when the visit is today).
-  app.post<{ Params: { id: number }; Body: { phone: string; callId?: string } }>(
+  app.post<{ Params: { id: number }; Body: { phone: string; name: string; callId?: string } }>(
     "/api/bot/visits/:id/cancel",
     {
       config: { access: "credentials", audited: true },
@@ -475,8 +485,12 @@ export function registerBot(app: FastifyInstance, db: Db, opts: BotOptions) {
         params: { type: "object", properties: { id: { type: "integer" } } },
         body: {
           type: "object",
-          required: ["phone"],
-          properties: { phone: { type: "string", minLength: 3, maxLength: 40 }, callId: { type: "string", maxLength: 120 } },
+          required: ["phone", "name"],
+          properties: {
+            phone: { type: "string", minLength: 3, maxLength: 40 },
+            name: { type: "string", minLength: 2, maxLength: 200 },
+            callId: { type: "string", maxLength: 120 },
+          },
         },
       },
     },
@@ -484,7 +498,7 @@ export function registerBot(app: FastifyInstance, db: Db, opts: BotOptions) {
       if (!botOnly(req, reply)) return reply;
       const phone = normalizePhone(req.body.phone);
       if (!phone) return reply.code(400).send({ error: "invalid_phone" });
-      const visit = (await callerVisits(db, phone)).find((v) => v.id === req.params.id);
+      const visit = (await callerVisits(db, phone, req.body.name)).find((v) => v.id === req.params.id);
       if (!visit) return reply.code(404).send({ error: "not_callers_visit" });
       const cancelled = await db.query(
         "UPDATE appointments SET status = 'cancelled', updated_at = now() WHERE id = $1 AND status = $2",
@@ -525,7 +539,22 @@ export function registerBot(app: FastifyInstance, db: Db, opts: BotOptions) {
         cancelledAppointmentId: visit.id,
         knownPatient: visit.patientId !== null,
       });
-      return { ok: true, cancelled: visitAnswer(visit) };
+      // The SMS goes to the number on file (the card's, which is the caller's), so the real owner hears of it
+      // at once if someone else cancelled. A failed SMS does not undo the cancellation.
+      let sms: "sent" | "failed" | "off" = "off";
+      if (opts.sendSms) {
+        try {
+          const sent = await sendLogged(db, opts.sendSms, phone, cancelledText(new Date(visit.start), await loadSmsTexts(db)), {
+            kind: "cancelled",
+            appointmentId: visit.id,
+            patientId: visit.patientId,
+          });
+          sms = sent.sent ? "sent" : "failed";
+        } catch {
+          sms = "failed";
+        }
+      }
+      return { ok: true, cancelled: visitAnswer(visit), sms };
     },
   );
 
@@ -638,11 +667,34 @@ interface CallerVisit {
   patientId: number | null;
 }
 
-/** Live upcoming visits of a phone number: on its cards, or the bot's tentative ones booked for it. Soonest first. */
-async function callerVisits(db: Db, phone: string): Promise<CallerVisit[]> {
+/** Lower case, no Polish letters, no punctuation: "Kawłak" and "kawlak" are the same surname. */
+function plain(text: string): string[] {
+  return text
+    .toLowerCase()
+    .replace(/ł/g, "l")
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .split(/[^a-z]+/)
+    .filter((w) => w.length >= 2);
+}
+
+/** Whether the surname the caller gave matches the visit's card (or the name on the bot's own booking). */
+export function sameSurname(said: string, lastName: string | null, bookedName: string | null): boolean {
+  const words = new Set(plain(said));
+  // The card's surname, every part of a double one ("Nowak-Kowalska"); else the last word of the booked name.
+  const surname = lastName ? plain(lastName) : plain(bookedName ?? "").slice(-1);
+  return surname.length > 0 && surname.some((w) => words.has(w));
+}
+
+/**
+ * Live upcoming visits of a phone number whose surname matches what the caller said: on its cards, or the
+ * bot's tentative ones booked for it. Soonest first. Past visits are never shown. The surname keeps someone
+ * else holding the phone (or showing its number) from hearing or cancelling the patient's visits.
+ */
+async function callerVisits(db: Db, phone: string, said: string): Promise<CallerVisit[]> {
   const { rows } = await db.query(
     `SELECT a.id, a.site_id, si.name AS site, a.starts_at, a.status, st.name AS staff, st.kind = 'calendar' AS calendar,
-            p.id AS patient_id, p.first_name, coalesce(p.first_name || ' ' || p.last_name, r.name) AS name
+            p.id AS patient_id, p.first_name, p.last_name, r.name AS booked_name, coalesce(p.first_name || ' ' || p.last_name, r.name) AS name
        FROM appointments a
        JOIN sites si ON si.id = a.site_id
        JOIN staff st ON st.id = a.staff_id
@@ -654,7 +706,7 @@ async function callerVisits(db: Db, phone: string): Promise<CallerVisit[]> {
       LIMIT 10`,
     [phone],
   );
-  return rows.map((r) => ({
+  return rows.filter((r) => sameSurname(said, r.last_name ?? null, r.booked_name ?? null)).map((r) => ({
     id: r.id,
     siteId: r.site_id,
     site: r.site,

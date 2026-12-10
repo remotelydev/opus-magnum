@@ -32,16 +32,29 @@ export function callerPhone(value: unknown): string | null {
   return /^\+?\d{9,15}$/.test(digits) ? digits : null;
 }
 
-/** What the agent sends to cancel a visit: the visit picked from the caller's list, and the caller's number. */
-export function agentCancelBody(body: unknown): { visitId: number; phone: string | null; callId?: string } {
+/** The name the caller gave, for Horarium's surname check; at least two letters. */
+export function callerName(value: unknown): string | null {
+  if (typeof value !== "string") {
+    return null;
+  }
+  const name = value.replace(/\s+/g, " ").trim().slice(0, 200);
+  return /\p{L}.*\p{L}/u.test(name) ? name : null;
+}
+
+/** What the agent sends to cancel a visit: the visit picked from the caller's list, the caller's number and name. */
+export function agentCancelBody(body: unknown): { visitId: number; phone: string | null; name: string; callId?: string } {
   const input = (body ?? {}) as Record<string, unknown>;
   const raw = input.visitId;
   const visitId = typeof raw === "number" ? raw : typeof raw === "string" && /^\d+$/.test(raw) ? Number(raw) : NaN;
   if (!Number.isInteger(visitId) || visitId <= 0) {
     throw new Error("invalid_visitId");
   }
+  const name = callerName(input.name);
+  if (!name) {
+    throw new Error("invalid_name");
+  }
   const callId = typeof input.callId === "string" && input.callId.trim() ? input.callId.trim().slice(0, 120) : undefined;
-  return { visitId, phone: callerPhone(input.phone), ...(callId ? { callId } : {}) };
+  return { visitId, phone: callerPhone(input.phone), name, ...(callId ? { callId } : {}) };
 }
 
 export function isValidToolSecret(header: unknown, secret: string): boolean {
@@ -179,10 +192,11 @@ Potem zapytaj tylko o imię i nazwisko. Nie pytaj, czy był(a) już u nas, ani c
 Na koniec, przed wysłaniem zgłoszenia, powiedz wyraźnie, że to rezerwacja wizyty, którą rejestracja potwierdzi telefonicznie lub SMS-em, i powtórz w jednym lub dwóch zdaniach wszystko, co zapisujesz: termin i lekarza (albo preferowany dzień i porę), imię i nazwisko oraz numer telefonu cyfra po cyfrze (bez +48). Zapytaj: "Czy wszystko się zgadza?". Jeśli rozmówca coś poprawi, popraw to i powtórz tylko poprawioną część. Jeśli odpowiedź nie dotrze, zapytaj raz krótko "Zgadza się?"; jeśli dalej nic nie słychać, wyślij zgłoszenie, bo rejestracja i tak potwierdza termin telefonicznie lub SMS-em. Potem użyj narzędzia ${TICKET_TOOL} z kategorią "book". W polu slot wpisz wybrany termin z lekarzem, np. "wt 27.10 10:30, Anna Nowak", albo preferowany dzień i porę. Jeśli rozmówca wybrał termin z ${AVAILABILITY_TOOL}, przepisz też dokładnie jego "start" i "staffId" oraz kind. Przy higienizacji zacznij slot od słowa "higienizacja". Pole slot ma najwyżej ${SLOT_MAX_LENGTH} znaków. Jeśli narzędzie zwróci błąd invalid_slot, skróć pole slot (skrót dnia, bez tytułów) i spróbuj jeszcze raz. Gdy narzędzie odpowie, powiedz, że rezerwacja wizyty została przekazana, a termin potwierdzi rejestracja telefonicznie lub SMS-em. Jeśli odpowiedź ma "slotTaken" = true, powiedz, że ten termin ktoś właśnie zajął i recepcja oddzwoni z innym.
 
 # Wizyty pacjenta
-Tylko gdy rozmówca sam pyta o swoją wizytę (kiedy ją ma, chce ją odwołać albo przełożyć), użyj ${VISITS_TOOL}. Narzędzie samo zna numer dzwoniącego i podaje tylko wizyty zapisane na ten numer. Nie wspominaj o wizytach z własnej inicjatywy.
-- Podaj "label" i "staff" wizyty, a "site" tylko wtedy, gdy to inny gabinet niż ${location.name}. Jeśli wizyt jest kilka i mają różne "patient", podawaj też imię pacjenta. Jeśli "tentative" = true, to wizyta czeka jeszcze na potwierdzenie rejestracji.
-- Jeśli lista jest pusta albo "callerHidden" = true, powiedz, że na ten numer nie widzisz wizyt, i zaproponuj, że recepcja oddzwoni (zgłoszenie "callback" z krótkim opisem w slot). Nie szukaj wizyt po imieniu ani po innym numerze.
-- Odwołanie: tylko gdy rozmówca sam wyraźnie prosi o odwołanie. Zapytaj raz: "Czy na pewno odwołać wizytę" z dniem, godziną i lekarzem. Dopiero po wyraźnym "tak" użyj ${CANCEL_TOOL} z visitId tej wizyty. Jeśli odpowiedź jest niejasna albo nie dotrze, nie odwołuj, tylko zapytaj jeszcze raz; jeśli dalej nie wiadomo, przyjmij zgłoszenie "callback", żeby recepcja oddzwoniła. Po odwołaniu powiedz, że wizyta została odwołana. Jeśli narzędzie zwróci błąd, powiedz, że nie udało się odwołać i recepcja oddzwoni, i przyjmij zgłoszenie "callback".
+Tylko gdy rozmówca sam pyta o swoją wizytę (kiedy ją ma, chce ją odwołać albo przełożyć). Nie wspominaj o wizytach z własnej inicjatywy i nigdy nie mów o wizytach, które już się odbyły.
+- Najpierw zapytaj o imię i nazwisko pacjenta, jeśli jeszcze ich nie podał. Potem użyj ${VISITS_TOOL} z name = imię i nazwisko. Narzędzie samo zna numer dzwoniącego i podaje tylko przyszłe wizyty zapisane na ten numer, i to tylko wtedy, gdy nazwisko zgadza się z kartą pacjenta.
+- Podaj "label" i "staff" wizyty, a "site" tylko wtedy, gdy to inny gabinet niż ${location.name}. Jeśli wizyty mają różne "patient" (rodzina o tym samym nazwisku), podawaj też imię. Jeśli "tentative" = true, to wizyta czeka jeszcze na potwierdzenie rejestracji.
+- Jeśli lista jest pusta albo "callerHidden" = true, powiedz tylko, że przekażesz sprawę recepcji, która oddzwoni, i przyjmij zgłoszenie "callback" z krótkim opisem w slot. Nie mów, czy na ten numer są jakieś wizyty, nie pytaj o inny numer i nie próbuj innego nazwiska.
+- Odwołanie: tylko gdy rozmówca sam wyraźnie prosi o odwołanie. Zapytaj raz: "Czy na pewno odwołać wizytę" z dniem, godziną i lekarzem. Dopiero po wyraźnym "tak" użyj ${CANCEL_TOOL} z visitId tej wizyty i tym samym name. Jeśli odpowiedź jest niejasna albo nie dotrze, nie odwołuj, tylko zapytaj jeszcze raz; jeśli dalej nie wiadomo, przyjmij zgłoszenie "callback", żeby recepcja oddzwoniła. Po odwołaniu powiedz, że wizyta została odwołana, a gdy odpowiedź ma "sms" = "sent", dodaj, że przyjdzie SMS z potwierdzeniem. Jeśli narzędzie zwróci błąd, powiedz, że nie udało się odwołać i recepcja oddzwoni, i przyjmij zgłoszenie "callback".
 - Przełożenie: sama nie przekładasz wizyt, zmianę zatwierdza rejestracja. Zapytaj o nowy dzień i porę i znajdź wolny termin przez ${AVAILABILITY_TOOL}, jak przy zgłoszeniu wizyty. Wybrany termin wyślij przez ${TICKET_TOOL} z kategorią "book" (ze "start" i "staffId"), a slot zacznij od "Przełożenie z" i dnia i godziny obecnej wizyty, np. "Przełożenie z wt 15.12 10:30: pt 18.12 9:00, Anna Nowak". Powiedz, że obecna wizyta zostaje, dopóki rejestracja nie potwierdzi zmiany telefonicznie lub SMS-em. Nie odwołuj obecnej wizyty.
 
 # Prośba o kontakt z człowiekiem

@@ -37,10 +37,10 @@ describe("Horarium client", () => {
 
   it("asks for the caller's visits and cancels one by id with the number", async () => {
     const seen: { url?: string; init?: RequestInit }[] = [];
-    await horariumVisits(env, "+48600111222", fakeFetch(200, { visits: [] }, seen));
-    assert.equal(seen[0].url, "http://app:8790/api/bot/visits?phone=%2B48600111222");
-    await horariumCancelVisit(env, 7, "+48600111222", "conv_1", fakeFetch(200, { ok: true }, seen));
+    await horariumVisits(env, "+48600111222", "Anna Zielińska", fakeFetch(200, { visits: [] }, seen));
+    assert.equal(seen[0].url, "http://app:8790/api/bot/visits?phone=%2B48600111222&name=Anna+Zieli%C5%84ska");
+    await horariumCancelVisit(env, 7, "+48600111222", "Anna Zielińska", "conv_1", fakeFetch(200, { ok: true }, seen));
     assert.equal(seen[1].url, "http://app:8790/api/bot/visits/7/cancel");
-    assert.deepEqual(JSON.parse(String(seen[1].init?.body)), { phone: "+48600111222", callId: "conv_1" });
+    assert.deepEqual(JSON.parse(String(seen[1].init?.body)), { phone: "+48600111222", name: "Anna Zielińska", callId: "conv_1" });
   });
 });

@@ -131,15 +131,17 @@ describe("caller's visits", () => {
   });
 
   it("cancels only a visit picked by its id, with the caller's number", () => {
-    assert.deepEqual(agentCancelBody({ visitId: "42", phone: "+48600111222", callId: "conv_1" }), { visitId: 42, phone: "+48600111222", callId: "conv_1" });
-    assert.equal(agentCancelBody({ visitId: 42, phone: "anonymous" }).phone, null);
+    assert.deepEqual(agentCancelBody({ visitId: "42", phone: "+48600111222", name: " Anna  Zielińska ", callId: "conv_1" }), { visitId: 42, phone: "+48600111222", name: "Anna Zielińska", callId: "conv_1" });
+    assert.equal(agentCancelBody({ visitId: 42, phone: "anonymous", name: "Anna Zielińska" }).phone, null);
+    assert.throws(() => agentCancelBody({ visitId: 42, phone: "+48600111222" }), /invalid_name/);
     assert.throws(() => agentCancelBody({ visitId: "wtorek", phone: "+48600111222" }), /invalid_visitId/);
     assert.throws(() => agentCancelBody(null), /invalid_visitId/);
   });
 
   it("the prompt cancels on request after a yes, and leaves rescheduling to reception", () => {
     const prompt = agentPrompt(config, turek);
-    assert.match(prompt, /sprawdz_wizyty_pacjenta/);
+    assert.match(prompt, /sprawdz_wizyty_pacjenta z name = imię i nazwisko/);
+    assert.match(prompt, /nigdy nie mów o wizytach, które już się odbyły/);
     assert.match(prompt, /Dopiero po wyraźnym "tak" użyj odwolaj_wizyte/);
     assert.match(prompt, /Przełożenie z/);
     assert.match(prompt, /Nie odwołuj obecnej wizyty/);

@@ -4,7 +4,7 @@ import { after, before, describe, test } from "node:test";
 import type { FastifyInstance } from "fastify";
 import { buildApp } from "./app.js";
 import { createUser } from "./auth.js";
-import { findFreeSlots, freeSlots, polishHolidays, slotLabel, spokenName } from "./bot.js";
+import { findFreeSlots, freeSlots, polishHolidays, sameSurname, slotLabel, spokenName } from "./bot.js";
 import type { Db } from "./db.js";
 import { freshDb, TEST_DATABASE_URL } from "./test-db.js";
 
@@ -47,6 +47,14 @@ describe("free times (pure)", () => {
     assert.equal(spokenName("hig. stom. Natalia Michalak"), "Natalia Michalak");
     assert.equal(spokenName("Higienizacja"), "Higienizacja");
   });
+
+  test("a surname matches without Polish letters and either part of a double one", () => {
+    assert.ok(sameSurname("Ewelina Kawlak", "Kawłak", null));
+    assert.ok(sameSurname("kowalska", "Nowak-Kowalska", null));
+    assert.ok(sameSurname("Olga Mak", null, "Olga Mak"));
+    assert.ok(!sameSurname("Anna", "Zielińska", null));
+    assert.ok(!sameSurname("Jan Mak", null, null));
+  });
 });
 
 describe("reception bot", { skip: TEST_DATABASE_URL ? false : "TEST_DATABASE_URL not set" }, () => {
@@ -57,6 +65,7 @@ describe("reception bot", { skip: TEST_DATABASE_URL ? false : "TEST_DATABASE_URL
   let specialist: number;
   let anna: number;
   let workStart: Date;
+  const texts: { to: string; text: string }[] = [];
 
   const desk = async (method: string, url: string, payload?: unknown) => {
     const res = await app.inject({ method: method as "GET", url, payload: payload as object, headers: { authorization: `Bearer ${token}` } });
@@ -69,7 +78,7 @@ describe("reception bot", { skip: TEST_DATABASE_URL ? false : "TEST_DATABASE_URL
 
   before(async () => {
     db = await freshDb();
-    app = buildApp(db, { twoFactor: false, botKey: KEY });
+    app = buildApp(db, { twoFactor: false, botKey: KEY, sendSms: async (to, text) => (texts.push({ to, text }), { sent: true }) });
     await createUser(db, { login: "admin", name: "Admin", role: "admin", password: PASSWORD });
     await createUser(db, { login: "recepcja", name: "Recepcja", role: "reception", password: PASSWORD });
     const adminToken = (await app.inject({ method: "POST", url: "/api/auth/login", payload: { login: "admin", password: PASSWORD } })).json().token;
@@ -155,7 +164,7 @@ describe("reception bot", { skip: TEST_DATABASE_URL ? false : "TEST_DATABASE_URL
     const karol = (await desk("POST", "/api/patients", { firstName: "Karol", lastName: "Nowak", phone: "601234987" })).body.id;
     const ok = await desk("PATCH", `/api/appointments/${visit.id}`, { status: "booked", patientId: karol, notifyPatient: true });
     assert.equal(ok.status, 200);
-    assert.match(ok.body.sms, /SMS nie został wysłany/);
+    assert.match(ok.body.sms, /SMS do pacjenta \(\+48601234987\)/);
     const after = (await db.query("SELECT status, patient_id, title FROM appointments WHERE id = $1", [visit.id])).rows[0];
     assert.deepEqual(after, { status: "booked", patient_id: karol, title: null });
     const request = (await db.query("SELECT outcome, handled_by FROM bot_requests WHERE appointment_id = $1", [visit.id])).rows[0];
@@ -224,8 +233,11 @@ describe("reception bot", { skip: TEST_DATABASE_URL ? false : "TEST_DATABASE_URL
     const mine = await desk("POST", "/api/appointments", { siteId: "turek", staffId: dentist, patientId: anna, startsAt: start.toISOString(), endsAt: new Date(start.getTime() + 30 * MIN).toISOString() });
     assert.equal(mine.status, 201);
     // Someone else's visit and an unknown number see nothing of it.
-    assert.deepEqual((await bot("GET", "/api/bot/visits?phone=699000111")).body.visits, []);
-    const seen = await bot("GET", "/api/bot/visits?phone=600111222");
+    assert.deepEqual((await bot("GET", "/api/bot/visits?phone=699000111&name=Anna%20Zieli%C5%84ska")).body.visits, []);
+    // The right number with another surname (someone else holding the phone) sees nothing either.
+    assert.deepEqual((await bot("GET", "/api/bot/visits?phone=600111222&name=Jan%20Kowalski")).body.visits, []);
+    assert.equal((await bot("GET", "/api/bot/visits?phone=600111222")).status, 400);
+    const seen = await bot("GET", "/api/bot/visits?phone=600111222&name=Anna%20Zielinska");
     assert.equal(seen.status, 200);
     const visit = seen.body.visits.find((v: { visitId: number }) => v.visitId === mine.body.id);
     assert.equal(visit.staff, "Anna Lis");
@@ -236,23 +248,28 @@ describe("reception bot", { skip: TEST_DATABASE_URL ? false : "TEST_DATABASE_URL
     const held = new Date(workStart.getTime() + 3 * 60 * MIN).toISOString();
     const booked = await bot("POST", "/api/bot/requests", { site: "turek", category: "book", name: "Olga Mak", phone: "603 555 444", start: held, staffId: dentist });
     assert.equal(booked.body.tentative, true);
-    const olga = (await bot("GET", "/api/bot/visits?phone=+48603555444")).body.visits;
+    const olga = (await bot("GET", "/api/bot/visits?phone=%2B48603555444&name=Olga%20Mak")).body.visits;
     assert.equal(olga.length, 1);
     assert.equal(olga[0].tentative, true);
 
-    assert.equal((await bot("POST", `/api/bot/visits/${mine.body.id}/cancel`, { phone: "603555444" })).status, 404);
-    const done = await bot("POST", `/api/bot/visits/${mine.body.id}/cancel`, { phone: "+48 600 111 222", callId: "conv_1" });
+    assert.equal((await bot("POST", `/api/bot/visits/${mine.body.id}/cancel`, { phone: "603555444", name: "Olga Mak" })).status, 404);
+    assert.equal((await bot("POST", `/api/bot/visits/${mine.body.id}/cancel`, { phone: "600111222", name: "Jan Kowalski" })).status, 404);
+    const done = await bot("POST", `/api/bot/visits/${mine.body.id}/cancel`, { phone: "+48 600 111 222", name: "Zielińska", callId: "conv_1" });
     assert.equal(done.status, 200);
     assert.equal(done.body.cancelled.visitId, mine.body.id);
+    // The number's owner gets an SMS at once, in case it was not them.
+    assert.equal(done.body.sms, "sent");
+    assert.equal(texts.at(-1)!.to, "+48600111222");
+    assert.match(texts.at(-1)!.text, /została odwołana/);
     assert.equal((await db.query("SELECT status FROM appointments WHERE id = $1", [mine.body.id])).rows[0].status, "cancelled");
-    assert.equal((await bot("POST", `/api/bot/visits/${mine.body.id}/cancel`, { phone: "600111222" })).status, 404);
+    assert.equal((await bot("POST", `/api/bot/visits/${mine.body.id}/cancel`, { phone: "600111222", name: "Anna Zielińska" })).status, 404);
     const note = (await desk("GET", "/api/bot-requests")).body.open.find((r: { preferred: string | null }) => r.preferred?.startsWith("Odwołał"));
     assert.equal(note.category, "other");
     assert.equal(note.patientId, anna);
     assert.match(note.preferred, /Anna Lis/);
 
     // Cancelling the tentative one also closes its own request.
-    await bot("POST", `/api/bot/visits/${olga[0].visitId}/cancel`, { phone: "603555444" });
+    await bot("POST", `/api/bot/visits/${olga[0].visitId}/cancel`, { phone: "603555444", name: "Olga Mak" });
     const own = (await db.query("SELECT outcome FROM bot_requests WHERE appointment_id = $1", [olga[0].visitId])).rows[0];
     assert.equal(own.outcome, "dismissed");
   });
