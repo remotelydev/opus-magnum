@@ -72,8 +72,9 @@ export function reminderText(
   texts: SmsTexts = SMS_TEXT_DEFAULTS,
   site = "",
   phone = "",
+  replyBy = "",
 ): string {
-  return renderSmsText(texts.reminder, { startsAt, noReply, site, phone });
+  return renderSmsText(texts.reminder, { startsAt, noReply, site, phone, replyBy });
 }
 export function confirmedText(startsAt: Date, texts: SmsTexts = SMS_TEXT_DEFAULTS): string {
   return renderSmsText(texts.confirmed, { startsAt });
@@ -290,7 +291,7 @@ export async function remindersTick(db: Db, send: SendSms, now = new Date()): Pr
       if (!claimed[0]) continue;
       const id = claimed[0].id;
       const outcome = phone
-        ? await sendLogged(db, send, phone, reminderText(visit.starts_at, settings.noReply, texts, visit.site_name, visit.site_phone ?? ""), { kind: "reminder", appointmentId: visit.id, now })
+        ? await sendLogged(db, send, phone, reminderText(visit.starts_at, settings.noReply, texts, visit.site_name, visit.site_phone ?? "", settings.cancelAt), { kind: "reminder", appointmentId: visit.id, now })
         : { sent: false, reason: "nieprawidłowy numer telefonu pacjenta" };
       if (outcome.sent) {
         result.sent++;
@@ -545,7 +546,7 @@ export function registerReminders(
         siteId: i.site_id ?? null,
         patientName: i.patient_name,
       })),
-      preview: reminderText(new Date(Date.now() + 24 * 3_600_000), settings.noReply, texts, firstSite[0]?.name ?? "", firstSite[0]?.phone ?? ""),
+      preview: reminderText(new Date(Date.now() + 24 * 3_600_000), settings.noReply, texts, firstSite[0]?.name ?? "", firstSite[0]?.phone ?? "", settings.cancelAt),
       texts: SMS_TEXT_KEYS.map((key) => ({ key, body: texts[key], default: SMS_TEXT_DEFAULTS[key], ...SMS_TEXT_INFO[key] })),
     };
   });

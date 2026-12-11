@@ -32,7 +32,7 @@ export const SMS_TEXT_INFO: Record<SmsTextKey, { label: string; when: string; va
   reminder: {
     label: "Przypomnienie o wizycie",
     when: "Przed wizytą, zgodnie z ustawieniami powyżej, nie wcześniej niż 15 minut po umówieniu wizyty.",
-    vars: ["data", "godzina", "placówka", "telefon", "brak_potwierdzenia"],
+    vars: ["data", "godzina", "godzina_odpowiedzi", "placówka", "telefon", "brak_potwierdzenia"],
   },
   moved: {
     label: "Przeniesienie wizyty",
@@ -98,6 +98,8 @@ export interface SmsTextValues {
   /** The clinic's phone number, for {telefon}. */
   phone?: string;
   noReply?: "keep" | "cancel";
+  /** The "brak odpowiedzi" hour from the settings ("18:00"), for {godzina_odpowiedzi}. */
+  replyBy?: string;
 }
 
 /** Fills in a template. A line left empty (e.g. {brak_potwierdzenia} under "keep") leaves no gap. */
@@ -107,6 +109,7 @@ export function renderSmsText(template: string, v: SmsTextValues = {}): string {
     godzina: v.startsAt ? timeFmt.format(v.startsAt) : "",
     placówka: v.site ?? "",
     telefon: v.phone ?? "",
+    godzina_odpowiedzi: v.replyBy ?? "",
     brak_potwierdzenia: (v.noReply ?? "cancel") === "cancel" ? NO_REPLY_LINE : "",
   };
   return template
