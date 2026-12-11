@@ -24,7 +24,7 @@ export interface Tg200Config {
   secret: string;
   /** The gateway's GSM span the message goes out of (the SIM slot as the API counts it). */
   span: number;
-  /** Each clinic's own span (its SIM card): Turek's texts from Tel1 (span 3), Poddębice's from Tel2 (span 2). Others use `span`. */
+  /** Each clinic's own span (its SIM card): Turek's texts from span 2, Poddębice's from span 3. Others use `span`. */
   siteSpans: Record<string, number>;
   /** Optional allowlist (E.164). When set, only these numbers get texts: for the demo preview. */
   onlyTo: string[] | null;
@@ -33,10 +33,10 @@ export interface Tg200Config {
   timeoutMs: number;
 }
 
-/** The clinics' SIM cards as the gateway API counts spans (panel Tel1 = span 3, Tel2 = span 2, found 9 Dec), unless TG200_SITE_SPANS says otherwise. */
-export const DEFAULT_SITE_SPANS = "turek:3,poddebice:2";
+/** The clinics' SIM cards as the gateway API counts spans (Turek 690 649 589 = span 2, Poddębice 690 512 141 = span 3: a Turek-tagged text on span 3 arrived from the Poddębice number, 11 Dec), unless TG200_SITE_SPANS says otherwise. */
+export const DEFAULT_SITE_SPANS = "turek:2,poddebice:3";
 
-/** "turek:3,poddebice:2" as { turek: 3, poddebice: 2 }; anything malformed is skipped. */
+/** "turek:2,poddebice:3" as { turek: 2, poddebice: 3 }; anything malformed is skipped. */
 export function parseSiteSpans(text: string): Record<string, number> {
   const spans: Record<string, number> = {};
   for (const pair of text.split(",")) {
