@@ -556,7 +556,7 @@ function PatientCardView({
           {/* Everyone texts a patient (reception, hygienists, doctors), as the clinic asked. */}
           <details ref={smsBox} open={smsOpen} className="border-t border-border pt-3" onToggle={(e) => setSmsOpen(e.currentTarget.open)}>
             <summary className="cursor-pointer text-sm font-medium">Łączność (SMS-y)</summary>
-            <div className="mt-2">{smsOpen && <SmsLog patientId={card.id} canSend />}</div>
+            <div className="mt-2">{smsOpen && <SmsLog patientId={card.id} canSend sites={sites} siteId={site} />}</div>
           </details>
 
           {canSeeHistory && (

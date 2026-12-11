@@ -588,6 +588,27 @@ describe("SMS reminders", { skip: TEST_DATABASE_URL ? false : "TEST_DATABASE_URL
     const sent = await call("POST", `/api/patients/${patientId}/sms`, "recepcja", { text });
     assert.equal(sent.status, 200);
     assert.deepEqual(outbox, [{ to: "+48600100200", text }]);
+    assert.equal(fromSites.at(-1), "turek", "from the clinic of the patient's visit");
+
+    // A text not about one visit goes out of the clinic of the patient's next visit, whatever is booked later
+    // and whatever happened before; a cancelled visit does not count.
+    const staffId = (await db.query<{ id: number }>("INSERT INTO staff (name) VALUES ('Dr Lis') RETURNING id")).rows[0].id;
+    const add = (site: string, at: Date, status = "booked") =>
+      db.query("INSERT INTO appointments (site_id, staff_id, patient_id, starts_at, ends_at, status) VALUES ($1, $2, $3, $4, $5, $6)", [
+        site, staffId, patientId, at, new Date(at.getTime() + 30 * 60_000), status,
+      ]);
+    await add("poddebice", hours(-48));
+    await add("poddebice", hours(26), "cancelled");
+    await call("POST", `/api/patients/${patientId}/sms`, "recepcja", { text: "Kolejna" });
+    assert.equal(fromSites.at(-1), "turek", "the next visit is in Turek");
+    await add("poddebice", hours(27));
+    await call("POST", `/api/patients/${patientId}/sms`, "recepcja", { text: "Jeszcze jedna" });
+    assert.equal(fromSites.at(-1), "poddebice", "the next visit is now in Poddębice, though Turek's is later");
+    // "Wyślij z numeru": reception picks the clinic.
+    assert.equal((await call("POST", `/api/patients/${patientId}/sms`, "recepcja", { text: "Z Turku", siteId: "turek" })).status, 200);
+    assert.equal(fromSites.at(-1), "turek");
+    assert.equal((await call("POST", `/api/patients/${patientId}/sms`, "recepcja", { text: "X", siteId: "nigdzie" })).status, 400);
+    outbox.splice(1);
 
     gatewayUp = false;
     const failed = await call("POST", `/api/patients/${patientId}/sms`, "recepcja", { text: "Druga wiadomość" });
@@ -599,6 +620,9 @@ describe("SMS reminders", { skip: TEST_DATABASE_URL ? false : "TEST_DATABASE_URL
       log.map((m: { kind: string; sent: boolean; userName: string }) => [m.kind, m.sent, m.userName]),
       [
         ["custom", false, "Recepcja"],
+        ["custom", true, "Recepcja"],
+        ["custom", true, "Recepcja"],
+        ["custom", true, "Recepcja"],
         ["custom", true, "Recepcja"],
       ],
     );

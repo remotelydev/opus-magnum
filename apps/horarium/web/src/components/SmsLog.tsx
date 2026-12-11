@@ -1,7 +1,7 @@
 import { Button } from "@opus-magnum/dentaplus-ui/components/button";
 import { useCallback, useEffect, useState, type FormEvent } from "react";
 import { SMS_TEXT_INFO, SMS_TEXT_MAX, smsLength } from "../../../src/sms-texts.ts";
-import { api, type SmsLogEntry } from "../lib/api.ts";
+import { api, type Site, type SmsLogEntry } from "../lib/api.ts";
 
 const whenFmt = new Intl.DateTimeFormat("pl-PL", {
   timeZone: "Europe/Warsaw",
@@ -28,11 +28,17 @@ export function SmsLog({
   patientId,
   onOpenPatient,
   canSend = false,
+  sites = [],
+  siteId,
 }: {
   patientId?: number;
   onOpenPatient?: (id: number) => void;
   /** Show the box for a text of one's own wording (patient card, reception and admins). */
   canSend?: boolean;
+  /** The clinics a text can go out of ("Wyślij z"), each from its own SIM card. */
+  sites?: Site[];
+  /** The clinic picked at first: the visit's, or the one chosen in the calendar. */
+  siteId?: string;
 }) {
   const [entries, setEntries] = useState<SmsLogEntry[] | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -49,7 +55,7 @@ export function SmsLog({
 
   return (
     <div className="space-y-3">
-      {canSend && patientId && <SendSms patientId={patientId} onSent={load} />}
+      {canSend && patientId && <SendSms patientId={patientId} onSent={load} sites={sites} siteId={siteId} />}
       {entries.length ? <Entries entries={entries} patientId={patientId} onOpenPatient={onOpenPatient} /> : <p className="text-sm text-muted-foreground">Brak SMS-ów.</p>}
     </div>
   );
@@ -58,8 +64,10 @@ export function SmsLog({
 const smsWord = (n: number) => (n === 1 ? "SMS" : n % 10 >= 2 && n % 10 <= 4 && (n % 100 < 10 || n % 100 >= 20) ? "SMS-y" : "SMS-ów");
 
 /** A text of reception's own wording, e.g. "Lekarz jest chory, prosimy o kontakt w sprawie nowego terminu". */
-function SendSms({ patientId, onSent }: { patientId: number; onSent: () => void }) {
+function SendSms({ patientId, onSent, sites, siteId }: { patientId: number; onSent: () => void; sites: Site[]; siteId?: string }) {
   const [text, setText] = useState("");
+  // "" = the clinic of the patient's next (else last) visit, chosen by the server.
+  const [from, setFrom] = useState(siteId && sites.some((s) => s.id === siteId) ? siteId : "");
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState<{ ok: boolean; text: string } | null>(null);
   const len = smsLength(text.trim());
@@ -68,7 +76,7 @@ function SendSms({ patientId, onSent }: { patientId: number; onSent: () => void 
     if (!text.trim()) return;
     setBusy(true);
     try {
-      const r = await api.sendPatientSms(patientId, text);
+      const r = await api.sendPatientSms(patientId, text, from || undefined);
       setText("");
       setMessage({ ok: true, text: `Wysłano na ${r.phone}.` });
       onSent();
@@ -97,6 +105,19 @@ function SendSms({ patientId, onSent }: { patientId: number; onSent: () => void 
         className="w-full rounded-md border border-input bg-surface px-3 py-2 text-sm"
       />
       <div className="flex flex-wrap items-center gap-3">
+        {sites.length > 1 && (
+          <label className="flex items-center gap-1.5 text-sm">
+            <span className="text-muted-foreground">Wyślij z numeru:</span>
+            <select value={from} onChange={(e) => setFrom(e.target.value)} className="rounded-md border border-input bg-surface px-2 py-1 text-sm">
+              <option value="">placówki najbliższej wizyty</option>
+              {sites.map((s) => (
+                <option key={s.id} value={s.id}>
+                  {s.name}
+                </option>
+              ))}
+            </select>
+          </label>
+        )}
         <Button type="submit" size="sm" disabled={busy || !text.trim()}>
           {busy ? "Wysyłanie…" : "Wyślij SMS"}
         </Button>
