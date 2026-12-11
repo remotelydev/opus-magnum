@@ -21,7 +21,7 @@ if [[ ! -f .env ]]; then
     echo "# The number imported in ElevenLabs (Phone numbers), exactly, with +48."
     echo "PHONE_ELEVENLABS_NUMBER="
     echo "PHONE_SITE=turek"
-    echo "# One entry per SIM: called number (TG200 route hotline) = site = number imported in ElevenLabs for that site's agent."
+    echo "# One entry per SIM, comma-separated, no spaces: called number (TG200 route hotline) = site = number imported in ElevenLabs for that site's agent."
     echo "# Empty: every call goes to PHONE_SITE and PHONE_ELEVENLABS_NUMBER."
     echo "PHONE_LINES="
     echo "# Site whose desk phones (recepcja, recepcja2) ring. Other sites: bot, then oddzwonimy."

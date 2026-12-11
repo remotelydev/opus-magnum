@@ -24,10 +24,10 @@ for template in /etc/asterisk-templates/*.conf; do
     sed -i "s|@$name@|$escaped|g" "$out"
   done
 done
-# PHONE_LINES="690649589=turek=+48690649589 690512141=poddebice=+48690512141": called number (as the TG200
+# PHONE_LINES=690649589=turek=+48690649589,690512141=poddebice=+48690512141 (comma-separated): called number (as the TG200
 # sends it) = site = number imported in ElevenLabs for that site's agent. Matched on the last 9 digits.
 rm -f /tmp/lines.conf
-for line in ${PHONE_LINES:-}; do
+for line in $(printf "%s" "${PHONE_LINES:-}" | tr "," " "); do
   called="$(printf '%s' "${line%%=*}" | tr -cd 0-9 | tail -c 9)"
   rest="${line#*=}"
   site="${rest%%=*}"
