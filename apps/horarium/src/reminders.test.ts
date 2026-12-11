@@ -61,10 +61,13 @@ describe("SMS reminders", { skip: TEST_DATABASE_URL ? false : "TEST_DATABASE_URL
   let db: Db;
   let app: FastifyInstance;
   let outbox: { to: string; text: string }[];
+  /** The clinic each text went out for (its own SIM card). */
+  const fromSites: (string | null | undefined)[] = [];
   let gatewayUp: boolean;
-  const send: SendSms = async (to, text) => {
+  const send: SendSms = async (to, text, from) => {
     if (!gatewayUp) return { sent: false, reason: "brak połączenia z bramką SMS" };
     outbox.push({ to, text });
+    fromSites.push(from?.siteId);
     return { sent: true };
   };
   const tokens: Record<string, string> = {};
@@ -142,6 +145,7 @@ describe("SMS reminders", { skip: TEST_DATABASE_URL ? false : "TEST_DATABASE_URL
     await visit(hours(20), null);
     assert.equal((await remindersTick(db, send, NOW)).sent, 1);
     assert.deepEqual(outbox, [{ to: "+48600100200", text: reminderText(hours(22), "keep", undefined, "Turek", "690649589") }]);
+    assert.equal(fromSites.at(-1), "turek", "out of Turek's own SIM card");
     assert.equal((await reminderOf(due)).status, "sent");
     assert.equal((await remindersTick(db, send, hours(0.1))).sent, 0, "the next pass does not send it again");
     assert.equal(outbox.length, 1);

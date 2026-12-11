@@ -34,6 +34,7 @@ services:
       TG200_USERNAME: ${TG200_USERNAME:-}
       TG200_SECRET: ${TG200_SECRET:-}
       TG200_SPAN: ${TG200_SPAN:-}
+      TG200_SITE_SPANS: ${TG200_SITE_SPANS:-}
       TG200_ONLY_TO: ${TG200_ONLY_TO:-}
     volumes:
       # Versum export files for the import commands, read-only inside the container.
