@@ -38,6 +38,9 @@ test("SMS texts: placeholders filled in, an empty line leaves no gap, typos caug
   assert.equal(renderSmsText("Wizyta {data} o {godzina}, {placówka}.", { startsAt: at, site: "Turek" }), "Wizyta 02.12.2026 o 10:00, Turek.");
   assert.equal(renderSmsText("A\n\n{brak_potwierdzenia}\n\nB", { noReply: "keep" }), "A\n\nB");
   assert.equal(renderSmsText("{nieznana} zostaje"), "{nieznana} zostaje");
+  assert.equal(renderSmsText("Czekamy do godziny {godzina_odpowiedzi}.", { replyBy: "18:00" }), "Czekamy do godziny 18:00.");
+  assert.deepEqual(unknownSmsVars("reminder", "do {godzina_odpowiedzi}"), []);
+  assert.deepEqual(unknownSmsVars("confirmed", "do {godzina_odpowiedzi}"), ["godzina_odpowiedzi"]);
   assert.deepEqual(unknownSmsVars("confirmed", "{data} {godz} {placówka}"), ["godz", "placówka"]);
   assert.deepEqual(unknownSmsVars("reminder", SMS_TEXT_DEFAULTS.reminder), []);
   assert.deepEqual(smsLength("Dzien dobry"), { chars: 11, parts: 1, unicode: false });
