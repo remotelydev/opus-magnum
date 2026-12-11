@@ -4,6 +4,7 @@
 set -eu
 : "${PHONE_PUBLIC_IP:?}" "${PHONE_TG200_IP:?}" "${PHONE_ELEVENLABS_NUMBER:?}" "${PHONE_API_KEY:?}" "${PHONE_DESK_PASSWORD:?}"
 export PHONE_SITE="${PHONE_SITE:-turek}"
+export PHONE_DESK_SITE="${PHONE_DESK_SITE:-$PHONE_SITE}"
 export PHONE_ELEVENLABS_HOST="${PHONE_ELEVENLABS_HOST:-sip.rtc.elevenlabs.io}"
 export PHONE_DESK_FIRST="${PHONE_DESK_FIRST:-off}"
 export PHONE_DESK_RING="${PHONE_DESK_RING:-15}"
@@ -23,6 +24,22 @@ for template in /etc/asterisk-templates/*.conf; do
     sed -i "s|@$name@|$escaped|g" "$out"
   done
 done
+# PHONE_LINES="690649589=turek=+48690649589 690512141=poddebice=+48690512141": called number (as the TG200
+# sends it) = site = number imported in ElevenLabs for that site's agent. Matched on the last 9 digits.
+rm -f /tmp/lines.conf
+for line in ${PHONE_LINES:-}; do
+  called="$(printf '%s' "${line%%=*}" | tr -cd 0-9 | tail -c 9)"
+  rest="${line#*=}"
+  site="${rest%%=*}"
+  bot="${rest#*=}"
+  [ -n "$called" ] && [ -n "$site" ] && [ -n "$bot" ] && [ "$bot" != "$rest" ] || { echo "Bad PHONE_LINES entry: $line" >&2; exit 1; }
+  printf 'LINE_SITE_%s=%s\nLINE_BOT_%s=%s\n' "$called" "$site" "$called" "$bot" >> /tmp/lines.conf
+done
+if [ -s /tmp/lines.conf ]; then
+  awk 'FNR==NR { add = add $0 "\n"; next } { print } /^\[globals\]$/ { printf "%s", add }' /tmp/lines.conf \
+    /etc/asterisk/extensions.conf > /tmp/extensions.conf && mv /tmp/extensions.conf /etc/asterisk/extensions.conf
+  rm -f /tmp/lines.conf
+fi
 # Digest login to ElevenLabs only when the trunk has one (otherwise the clinic's IP is allowed there).
 if [ -n "${PHONE_ELEVENLABS_USER:-}" ]; then
   cat >> /etc/asterisk/pjsip.conf <<CONF

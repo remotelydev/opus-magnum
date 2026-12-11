@@ -15,6 +15,8 @@ What a caller gets (`asterisk/conf/extensions.conf`):
 3. The bot does not answer within `PHONE_BOT_TIMEOUT` (20) seconds, refuses the call, or hangs up within `PHONE_BOT_MIN_SECONDS` (4), which is what ElevenLabs does when the agent is unavailable (no credits): in opening hours the desk phone rings `PHONE_DESK_FALLBACK_RING` (25) seconds.
 4. Nobody answered: "oddzwonimy" and a "Nieodebrane połączenie" callback request on Horarium's "Od bota" list with the caller's number (a hidden number only hears "prosimy zadzwonić później").
 
+Several SIMs (Turek, Poddębice): in the TG200 each SIM's Mobile to IP route sends a different hotline number (e.g. the clinic's own number). `PHONE_LINES` in `phone/.env` maps it to the site and the number imported in ElevenLabs for that site's agent, e.g. `PHONE_LINES=690649589=turek=+48690649589 690512141=poddebice=+48690512141` (matched on the last 9 digits). Opening hours, callback requests and transcripts then use that site. Only `PHONE_DESK_SITE` (Turek) has desk phones; calls to other sites go bot → "oddzwonimy".
+
 A blind transfer from the bot (SIP REFER) rings the desk phone the same way, then falls back to 4.
 
 Calls with reception start with a notice (`zapis`), are recorded on tmpfs (memory only), transcribed by the `transcriber` container (Node, `src/phone-transcriber.ts`) through whisper.cpp's server in the `whisper` container (`large-v3-turbo`, Polish, Silero VAD, CPU) and the audio is deleted as soon as the text exists. reception-api encrypts the text and deletes it after 32 days like bot transcripts. "Nie zgadzam się" / "nie zapisuj" from the caller means nothing is kept. Opening hours and holidays come from reception-api (`GET /phone/route`).
@@ -47,9 +49,9 @@ Nothing goes through Asterisk until the TG200 sends calls to it. In the TG200 we
 
 Back: step 2 to the ElevenLabs trunk again. Leave that trunk in the TG200 for that. "Apply" in the TG200 restarts its services and SMS sending times out meanwhile: not around 08:00 and 18:00 (reminders).
 
-## Desk phone (Yealink)
+## Desk phones (Yealink)
 
-Account → Register: SIP server `<server LAN IP>`, port 5060, user and register name `recepcja`, password `PHONE_DESK_PASSWORD` from `phone/.env`. Calls out go through the TG200; dial `700` to hear what a caller gets.
+Two phones in Turek ring together. Account → Register: SIP server `<server LAN IP>`, port 5060, UDP, user and register name `recepcja` on the first phone and `recepcja2` on the second, password `PHONE_DESK_PASSWORD` from `phone/.env` on both. Calls out go through the TG200; dial `700` to hear what a caller gets.
 
 ## Useful
 
