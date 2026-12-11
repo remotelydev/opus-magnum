@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import net from "node:net";
 import { test } from "node:test";
-import { createSmsAssembler, createTg200Listener, createTg200Sender, decodeContent, movedVisitText, parseBlocks, smsCommand, tg200FromEnv, type Tg200Config } from "./sms.js";
+import { createSmsAssembler, createTg200Listener, createTg200Sender, decodeContent, movedVisitText, parseBlocks, parseSiteSpans, smsCommand, spanFor, tg200FromEnv, type Tg200Config } from "./sms.js";
 
 test("the moved-visit text names the new day, time and clinic in clinic time", () => {
   assert.equal(
@@ -30,6 +30,15 @@ test("no TG200_* in the environment: SMS is off", () => {
   ]);
 });
 
+test("TG200_SITE_SPANS gives each clinic its own SIM; other clinics and texts with none use TG200_SPAN", () => {
+  assert.deepEqual(parseSiteSpans("turek=3, poddebice = 2,zle,=4"), { turek: 3, poddebice: 2 });
+  const config = tg200FromEnv({ TG200_HOST: "h", TG200_USERNAME: "u", TG200_SECRET: "s", TG200_SPAN: "2", TG200_SITE_SPANS: "turek=3" })!;
+  assert.equal(spanFor(config, "turek"), 3);
+  assert.equal(spanFor(config, "poddebice"), 2);
+  assert.equal(spanFor(config, null), 2);
+  assert.deepEqual(tg200FromEnv({ TG200_HOST: "h", TG200_USERNAME: "u", TG200_SECRET: "s" })!.siteSpans, {});
+});
+
 /** A stand-in gateway: accepts the login, answers the send with a delivery report. */
 async function fakeGateway(status: string) {
   const seen: string[] = [];
@@ -53,6 +62,7 @@ async function fakeGateway(status: string) {
     username: "api",
     secret: "pw",
     span: 2,
+    siteSpans: { turek: 3 },
     onlyTo: null,
     requireAllowlist: false,
     timeoutMs: 2000,
@@ -66,6 +76,8 @@ test("sender logs in, sends and reads the delivery report", async () => {
     assert.deepEqual(await createTg200Sender(config)("+48600100200", "Test"), { sent: true });
     assert.match(seen.join(""), /Username: api\r\nSecret: pw/);
     assert.match(seen.join(""), /command: gsm send sms 2 \+48600100200 "Test" \d+/);
+    assert.deepEqual(await createTg200Sender(config)("+48600100200", "Turek", "turek"), { sent: true });
+    assert.match(seen.join(""), /command: gsm send sms 3 \+48600100200 "Turek" \d+/);
   } finally {
     server.close();
   }
@@ -94,7 +106,7 @@ test("sender sends one text at a time: the next starts after the previous delive
   });
   await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
   const port = (server.address() as net.AddressInfo).port;
-  const send = createTg200Sender({ host: "127.0.0.1", port, username: "api", secret: "pw", span: 2, onlyTo: null, requireAllowlist: false, timeoutMs: 2000 });
+  const send = createTg200Sender({ host: "127.0.0.1", port, username: "api", secret: "pw", span: 2, siteSpans: {}, onlyTo: null, requireAllowlist: false, timeoutMs: 2000 });
   try {
     const results = await Promise.all(["+48600100201", "+48600100202", "+48600100203"].map((to) => send(to, "Przypomnienie")));
     assert.deepEqual(results, [{ sent: true }, { sent: true }, { sent: true }]);
@@ -152,7 +164,7 @@ test("listener logs in, hands over incoming texts, and reconnects after a drop",
   const port = (server.address() as net.AddressInfo).port;
   const got: string[] = [];
   const quiet = { info() {}, warn() {} };
-  const config: Tg200Config = { host: "127.0.0.1", port, username: "api", secret: "pw", span: 2, onlyTo: null, requireAllowlist: false, timeoutMs: 2000 };
+  const config: Tg200Config = { host: "127.0.0.1", port, username: "api", secret: "pw", span: 2, siteSpans: {}, onlyTo: null, requireAllowlist: false, timeoutMs: 2000 };
   const listener = createTg200Listener(config, (sms) => got.push(`${sms.from} ${sms.text}`), quiet, 50);
   try {
     const until = async (ok: () => boolean) => {

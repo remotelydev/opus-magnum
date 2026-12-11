@@ -61,10 +61,13 @@ describe("SMS reminders", { skip: TEST_DATABASE_URL ? false : "TEST_DATABASE_URL
   let db: Db;
   let app: FastifyInstance;
   let outbox: { to: string; text: string }[];
+  /** The clinic each text was sent for, in order: it picks the SIM. */
+  let sentFor: (string | null | undefined)[];
   let gatewayUp: boolean;
-  const send: SendSms = async (to, text) => {
+  const send: SendSms = async (to, text, site) => {
     if (!gatewayUp) return { sent: false, reason: "brak połączenia z bramką SMS" };
     outbox.push({ to, text });
+    sentFor.push(site);
     return { sent: true };
   };
   const tokens: Record<string, string> = {};
@@ -85,14 +88,14 @@ describe("SMS reminders", { skip: TEST_DATABASE_URL ? false : "TEST_DATABASE_URL
     return { status: res.statusCode, body: res.body ? res.json() : null };
   }
 
-  async function visit(startsAt: Date, phone: string | null = "600100200", status = "booked") {
+  async function visit(startsAt: Date, phone: string | null = "600100200", status = "booked", site = "turek") {
     const p = await db.query<{ id: number }>("INSERT INTO patients (first_name, last_name, phone) VALUES ('Jan', 'Kowalski', $1) RETURNING id", [phone]);
     // One doctor per visit, so test visits never clash in the calendar.
     const staffId = (await db.query<{ id: number }>("INSERT INTO staff (name) VALUES ('Dr Nowak') RETURNING id")).rows[0].id;
     const a = await db.query<{ id: number }>(
       `INSERT INTO appointments (site_id, staff_id, patient_id, starts_at, ends_at, status)
-       VALUES ('turek', $1, $2, $3, $4, $5) RETURNING id`,
-      [staffId, p.rows[0].id, startsAt, new Date(startsAt.getTime() + 30 * 60_000), status],
+       VALUES ($6, $1, $2, $3, $4, $5) RETURNING id`,
+      [staffId, p.rows[0].id, startsAt, new Date(startsAt.getTime() + 30 * 60_000), status, site],
     );
     return a.rows[0].id;
   }
@@ -122,9 +125,20 @@ describe("SMS reminders", { skip: TEST_DATABASE_URL ? false : "TEST_DATABASE_URL
   });
   beforeEach(async () => {
     outbox = [];
+    sentFor = [];
     gatewayUp = true;
     await db.query("DELETE FROM sms_outbox; DELETE FROM sms_inbox; DELETE FROM sms_reminders; DELETE FROM appointments; DELETE FROM patients; DELETE FROM sms_texts;");
     await db.query("UPDATE sms_reminder_settings SET enabled = true, no_reply = 'keep', remind_at = '08:00', cancel_at = '18:00', window_start = '08:00', window_end = '20:00', test_phones = '{}'");
+  });
+
+  test("each clinic's reminder and the reply to its answer go out of that clinic's own SIM", async () => {
+    await visit(hours(22), "600100200");
+    await visit(hours(23), "600100201", "booked", "poddebice");
+    assert.equal((await remindersTick(db, send, NOW)).sent, 2);
+    assert.deepEqual([...sentFor].sort(), ["poddebice", "turek"]);
+    sentFor = [];
+    await handleIncomingSms(db, send, { from: "+48600100201", text: "TAK" }, hours(1));
+    assert.deepEqual(sentFor, ["poddebice"]);
   });
 
   test("off by default: nothing is sent until an admin switches reminders on", async () => {

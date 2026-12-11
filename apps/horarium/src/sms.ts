@@ -10,7 +10,8 @@ export interface SmsResult {
   reason?: string;
 }
 
-export type SendSms = (to: string, text: string) => Promise<SmsResult>;
+/** `site` picks the clinic's own SIM (TG200_SITE_SPANS); without it, or for a clinic not listed, TG200_SPAN. */
+export type SendSms = (to: string, text: string, site?: string | null) => Promise<SmsResult>;
 
 export interface Tg200Config {
   host: string;
@@ -19,6 +20,8 @@ export interface Tg200Config {
   secret: string;
   /** The gateway's GSM span the message goes out of (the SIM slot as the API counts it). */
   span: number;
+  /** Each clinic's own span (site id → span), so its patients get texts from its own number. */
+  siteSpans: Record<string, number>;
   /** Optional allowlist (E.164). When set, only these numbers get texts: for the demo preview. */
   onlyTo: string[] | null;
   /** The demo preview sets this: with no allowlist nothing is sent, so made-up patients never get texts. */
@@ -39,12 +42,28 @@ export function tg200FromEnv(env: NodeJS.ProcessEnv = process.env): Tg200Config 
     secret: env.TG200_SECRET,
     port: Number(env.TG200_PORT || 5038),
     span: Number(env.TG200_SPAN || 2),
+    siteSpans: parseSiteSpans(env.TG200_SITE_SPANS ?? ""),
     onlyTo: onlyTo.length ? onlyTo : null,
     requireAllowlist: env.SMS_REQUIRE_ALLOWLIST === "1",
     // A long reminder is 3-4 SMS parts, and the gateway's one modem confirms it only once every part is out;
     // with reminders, replies and reception's texts queued, 20 s was too short (8:00 batch, 9 Dec).
     timeoutMs: Number(env.TG200_TIMEOUT_MS || 90_000),
   };
+}
+
+/** "turek=3, poddebice=2" → { turek: 3, poddebice: 2 }; entries that are not site=number are skipped. */
+export function parseSiteSpans(value: string): Record<string, number> {
+  const spans: Record<string, number> = {};
+  for (const entry of value.split(",")) {
+    const match = /^\s*([a-z0-9_-]+)\s*=\s*(\d+)\s*$/i.exec(entry);
+    if (match) spans[match[1]] = Number(match[2]);
+  }
+  return spans;
+}
+
+/** The span a text for this clinic goes out of. */
+export function spanFor(config: Pick<Tg200Config, "span" | "siteSpans">, site?: string | null): number {
+  return (site && config.siteSpans[site]) || config.span;
 }
 
 /** The text a patient gets after their visit is moved (the clinic's wording, or the default). */
@@ -87,8 +106,8 @@ export const GATEWAY_TIMEOUT = "bramka SMS nie odpowiedziała na czas";
 export function createTg200Sender(config: Tg200Config): SendSms {
   const sendOne = createTg200SendOne(config);
   let queue: Promise<unknown> = Promise.resolve();
-  return (to, text) => {
-    const next = queue.then(() => sendOne(to, text));
+  return (to, text, site) => {
+    const next = queue.then(() => sendOne(to, text, site));
     queue = next.catch(() => undefined);
     return next;
   };
@@ -103,7 +122,7 @@ function nextSmsId(): string {
 }
 
 function createTg200SendOne(config: Tg200Config): SendSms {
-  return (to, text) =>
+  return (to, text, site) =>
     new Promise((resolve) => {
       if (config.requireAllowlist && !config.onlyTo) {
         resolve({ sent: false, reason: "w podglądzie SMS-y idą tylko na numery z listy testowej, a lista jest pusta" });
@@ -139,7 +158,7 @@ function createTg200SendOne(config: Tg200Config): SendSms {
           if (stage === "login" && b.Response) {
             if (b.Response !== "Success") return finish({ sent: false, reason: "bramka SMS odrzuciła logowanie" });
             stage = "send";
-            socket.write(`Action: smscommand\r\ncommand: ${smsCommand(config.span, to, text, id)}\r\n\r\n`);
+            socket.write(`Action: smscommand\r\ncommand: ${smsCommand(spanFor(config, site), to, text, id)}\r\n\r\n`);
             stage = "report";
           } else if (stage === "report" && (b.Event === "UpdateSMSSend" || b.Event === "UpdateSMS") && (b.ID === id || b.Id === id)) {
             // The TG200 names it UpdateSMSSend (older firmware: UpdateSMS). Status 1 is a successful send; anything else is a failure reported by the network.
