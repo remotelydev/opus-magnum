@@ -304,8 +304,8 @@ function LoggedIn({ user, logout }: { user: User; logout: () => Promise<void> })
   }, [menuOpen]);
 
   useEffect(() => {
-    // Reference data for the calendar and patients; reloaded on return so settings changes show up.
-    if (view !== "calendar" && view !== "patients" && view !== "intake" && view !== "bot" && view !== "stats") return;
+    // Reference data for the calendar, patients and the SMS page (clinic name and phone in the texts); reloaded on return so settings changes show up.
+    if (view !== "calendar" && view !== "patients" && view !== "intake" && view !== "bot" && view !== "stats" && view !== "sms") return;
     Promise.all([api.sites(), api.staff(), api.services()])
       .then(([si, st, se]) => {
         setSites(si);
