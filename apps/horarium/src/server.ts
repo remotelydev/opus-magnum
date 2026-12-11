@@ -24,7 +24,7 @@ export function createServer(db: Db, env: NodeJS.ProcessEnv, webDist: string): F
   });
   if (!twoFactor.key) app.log.error("HORARIUM_TOTP_KEY missing or not 64 hex characters: nobody can finish logging in");
   app.log.info({ trustedNetworks: twoFactor.trustedNetworks, trustedExclude: twoFactor.trustedExclude }, "two-factor");
-  app.log.info(tg200 ? { sms: tg200.host, span: tg200.span, testList: tg200.onlyTo?.length ?? 0 } : { sms: "off" }, "sms gateway");
+  app.log.info(tg200 ? { sms: tg200.host, span: tg200.span, siteSpans: tg200.siteSpans, testList: tg200.onlyTo?.length ?? 0 } : { sms: "off" }, "sms gateway");
 
   // Visit reminders and patients' TAK/NIE answers need the gateway; SMS_REMINDERS=off stops both
   // (e.g. a second copy of the app pointed at the same database).

@@ -10,7 +10,12 @@ export interface SmsResult {
   reason?: string;
 }
 
-export type SendSms = (to: string, text: string) => Promise<SmsResult>;
+/** Which clinic a text is from, so it goes out of that clinic's own SIM card. */
+export interface SmsFrom {
+  siteId?: string | null;
+}
+
+export type SendSms = (to: string, text: string, from?: SmsFrom) => Promise<SmsResult>;
 
 export interface Tg200Config {
   host: string;
@@ -19,11 +24,31 @@ export interface Tg200Config {
   secret: string;
   /** The gateway's GSM span the message goes out of (the SIM slot as the API counts it). */
   span: number;
+  /** Each clinic's own span (its SIM card): Turek's texts from Tel1, Poddębice's from Tel2. Others use `span`. */
+  siteSpans: Record<string, number>;
   /** Optional allowlist (E.164). When set, only these numbers get texts: for the demo preview. */
   onlyTo: string[] | null;
   /** The demo preview sets this: with no allowlist nothing is sent, so made-up patients never get texts. */
   requireAllowlist: boolean;
   timeoutMs: number;
+}
+
+/** The clinics' SIM cards as the gateway's panel numbers them (Tel1 = span 1), unless TG200_SITE_SPANS says otherwise. */
+export const DEFAULT_SITE_SPANS = "turek:1,poddebice:2";
+
+/** "turek:1,poddebice:2" as { turek: 1, poddebice: 2 }; anything malformed is skipped. */
+export function parseSiteSpans(text: string): Record<string, number> {
+  const spans: Record<string, number> = {};
+  for (const pair of text.split(",")) {
+    const [site, span] = pair.split(":").map((x) => x?.trim());
+    if (site && span && /^[1-9]\d?$/.test(span)) spans[site] = Number(span);
+  }
+  return spans;
+}
+
+/** The span a text goes out of: its clinic's card, else the default. */
+export function spanFor(config: Pick<Tg200Config, "span" | "siteSpans">, from?: SmsFrom): number {
+  return (from?.siteId && config.siteSpans[from.siteId]) || config.span;
 }
 
 /** Reads TG200_* from the environment; null when SMS is not configured. */
@@ -39,6 +64,7 @@ export function tg200FromEnv(env: NodeJS.ProcessEnv = process.env): Tg200Config 
     secret: env.TG200_SECRET,
     port: Number(env.TG200_PORT || 5038),
     span: Number(env.TG200_SPAN || 2),
+    siteSpans: parseSiteSpans(env.TG200_SITE_SPANS || DEFAULT_SITE_SPANS),
     onlyTo: onlyTo.length ? onlyTo : null,
     requireAllowlist: env.SMS_REQUIRE_ALLOWLIST === "1",
     // A long reminder is 3-4 SMS parts, and the gateway's one modem confirms it only once every part is out;
@@ -87,8 +113,8 @@ export const GATEWAY_TIMEOUT = "bramka SMS nie odpowiedziała na czas";
 export function createTg200Sender(config: Tg200Config): SendSms {
   const sendOne = createTg200SendOne(config);
   let queue: Promise<unknown> = Promise.resolve();
-  return (to, text) => {
-    const next = queue.then(() => sendOne(to, text));
+  return (to, text, from) => {
+    const next = queue.then(() => sendOne(to, text, from));
     queue = next.catch(() => undefined);
     return next;
   };
@@ -103,7 +129,7 @@ function nextSmsId(): string {
 }
 
 function createTg200SendOne(config: Tg200Config): SendSms {
-  return (to, text) =>
+  return (to, text, from) =>
     new Promise((resolve) => {
       if (config.requireAllowlist && !config.onlyTo) {
         resolve({ sent: false, reason: "w podglądzie SMS-y idą tylko na numery z listy testowej, a lista jest pusta" });
@@ -139,7 +165,7 @@ function createTg200SendOne(config: Tg200Config): SendSms {
           if (stage === "login" && b.Response) {
             if (b.Response !== "Success") return finish({ sent: false, reason: "bramka SMS odrzuciła logowanie" });
             stage = "send";
-            socket.write(`Action: smscommand\r\ncommand: ${smsCommand(config.span, to, text, id)}\r\n\r\n`);
+            socket.write(`Action: smscommand\r\ncommand: ${smsCommand(spanFor(config, from), to, text, id)}\r\n\r\n`);
             stage = "report";
           } else if (stage === "report" && (b.Event === "UpdateSMSSend" || b.Event === "UpdateSMS") && (b.ID === id || b.Id === id)) {
             // The TG200 names it UpdateSMSSend (older firmware: UpdateSMS). Status 1 is a successful send; anything else is a failure reported by the network.

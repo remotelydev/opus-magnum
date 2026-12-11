@@ -31,6 +31,7 @@ services:
       TG200_USERNAME: ${TG200_USERNAME:-}
       TG200_SECRET: ${TG200_SECRET:-}
       TG200_SPAN: ${TG200_SPAN:-}
+      TG200_SITE_SPANS: ${TG200_SITE_SPANS:-}
       TG200_ONLY_TO: ${TG200_ONLY_TO:-}
       SMS_REQUIRE_ALLOWLIST: "1"
       # No visit reminders and no listening for patients' answers here: the clinic server does that, and

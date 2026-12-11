@@ -170,9 +170,22 @@ export async function sendLogged(
   send: SendSms,
   to: string,
   text: string,
-  meta: { kind: SmsTextKey | "custom"; appointmentId?: number | null; patientId?: number | null; userId?: number | null; now?: Date },
+  meta: { kind: SmsTextKey | "custom"; appointmentId?: number | null; patientId?: number | null; userId?: number | null; now?: Date; siteId?: string | null },
 ): Promise<Awaited<ReturnType<SendSms>>> {
-  const result = await send(to, text);
+  // Out of the clinic's own SIM card: the visit's clinic, else the clinic of the patient's latest visit.
+  const siteId =
+    meta.siteId ??
+    (meta.appointmentId || meta.patientId
+      ? ((
+          await db.query<{ site_id: string }>(
+            `SELECT site_id FROM appointments
+              WHERE CASE WHEN $1::int IS NOT NULL THEN id = $1::int ELSE patient_id = $2::int AND kind = 'visit' END
+              ORDER BY starts_at DESC LIMIT 1`,
+            [meta.appointmentId ?? null, meta.patientId ?? null],
+          )
+        ).rows[0]?.site_id ?? null)
+      : null);
+  const result = await send(to, text, { siteId });
   await db.query(
     `INSERT INTO sms_outbox (phone, body, kind, sent, reason, appointment_id, patient_id, user_id, created_at)
      VALUES ($1, $2, $3, $4, $5, $6::int, coalesce($7::int, (SELECT patient_id FROM appointments WHERE id = $6::int)), $8, coalesce($9, now()))`,
