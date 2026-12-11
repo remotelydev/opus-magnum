@@ -172,15 +172,20 @@ export async function sendLogged(
   text: string,
   meta: { kind: SmsTextKey | "custom"; appointmentId?: number | null; patientId?: number | null; userId?: number | null; now?: Date; siteId?: string | null },
 ): Promise<Awaited<ReturnType<SendSms>>> {
-  // Out of the clinic's own SIM card: the visit's clinic, else the clinic of the patient's latest visit.
+  // Out of the clinic's own SIM card: the visit's clinic; for a text not about a visit (from the patient's
+  // card, a plan reminder), the clinic of the patient's next visit, else of their last one.
   const siteId =
     meta.siteId ??
     (meta.appointmentId || meta.patientId
       ? ((
           await db.query<{ site_id: string }>(
             `SELECT site_id FROM appointments
-              WHERE CASE WHEN $1::int IS NOT NULL THEN id = $1::int ELSE patient_id = $2::int AND kind = 'visit' END
-              ORDER BY starts_at DESC LIMIT 1`,
+              WHERE CASE WHEN $1::int IS NOT NULL THEN id = $1::int
+                         ELSE patient_id = $2::int AND kind = 'visit' AND status NOT IN ('cancelled', 'deleted') END
+              ORDER BY starts_at < now(),
+                       CASE WHEN starts_at >= now() THEN starts_at END ASC,
+                       starts_at DESC
+              LIMIT 1`,
             [meta.appointmentId ?? null, meta.patientId ?? null],
           )
         ).rows[0]?.site_id ?? null)

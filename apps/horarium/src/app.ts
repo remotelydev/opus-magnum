@@ -967,7 +967,7 @@ export function buildApp(db: Db, opts: AppOptions = {}): FastifyInstance {
   );
 
   // A text of reception's own wording to one patient, kept in "Łączność" with who sent it.
-  app.post<{ Params: { id: number }; Body: { text: string } }>(
+  app.post<{ Params: { id: number }; Body: { text: string; siteId?: string } }>(
     "/api/patients/:id/sms",
     { config: { access: "staff", audited: true },
       preHandler: guard(ALL),
@@ -977,7 +977,8 @@ export function buildApp(db: Db, opts: AppOptions = {}): FastifyInstance {
           type: "object",
           additionalProperties: false,
           required: ["text"],
-          properties: { text: { type: "string", minLength: 1, maxLength: SMS_TEXT_MAX } },
+          // The clinic whose SIM card it goes out of ("Wyślij z"); without it, the patient's next or last visit's.
+          properties: { text: { type: "string", minLength: 1, maxLength: SMS_TEXT_MAX }, siteId: { type: "string", maxLength: 40 } },
         },
       },
     },
@@ -989,7 +990,9 @@ export function buildApp(db: Db, opts: AppOptions = {}): FastifyInstance {
       if (!rows[0]) return reply.code(404).send({ error: "Nie ma takiego pacjenta." });
       const phone = rows[0].phone ? normalizePhone(rows[0].phone) : null;
       if (!phone) return reply.code(400).send({ error: "Pacjent nie ma prawidłowego numeru telefonu." });
-      const result = await sendLogged(db, opts.sendSms, phone, text, { kind: "custom", patientId: req.params.id, userId: req.user!.id });
+      const siteId = req.body.siteId ?? null;
+      if (siteId && !(await db.query("SELECT 1 FROM sites WHERE id = $1", [siteId])).rowCount) return reply.code(400).send({ error: "Nie ma takiej placówki." });
+      const result = await sendLogged(db, opts.sendSms, phone, text, { kind: "custom", patientId: req.params.id, userId: req.user!.id, siteId });
       // No message text in the change log: it is kept in "Łączność".
       await audit(db, req.user!.id, "patient.sms", "patient", req.params.id, { sent: result.sent, reason: result.reason });
       if (!result.sent) return reply.code(502).send({ error: `SMS nie został wysłany: ${result.reason ?? "nieznany błąd bramki"}.` });

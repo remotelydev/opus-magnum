@@ -597,7 +597,7 @@ function VisitPanel({
         {patient && (
           <details ref={smsBox} open={smsOpen} className="border-t border-border pt-3" onToggle={(e) => setSmsOpen(e.currentTarget.open)}>
             <summary className="cursor-pointer text-xs font-medium text-muted-foreground">SMS do pacjenta</summary>
-            <div className="mt-2">{smsOpen && <SmsLog patientId={patient.id} canSend />}</div>
+            <div className="mt-2">{smsOpen && <SmsLog patientId={patient.id} canSend sites={sites} siteId={a.siteId} />}</div>
           </details>
         )}
 

@@ -873,7 +873,8 @@ export const api = {
   smsReminders: () => request<SmsRemindersOverview>("GET", "/api/sms-reminders"),
   smsReminderCount: () => request<{ open: number; attention: number; inbox: number }>("GET", "/api/sms-reminders/count"),
   saveSmsReminderSettings: (body: SmsReminderSettings) => request<SmsReminderSettings>("PUT", "/api/sms-reminders/settings", body),
-  sendPatientSms: (patientId: number, text: string) => request<{ ok: true; phone: string }>("POST", `/api/patients/${patientId}/sms`, { text }),
+  sendPatientSms: (patientId: number, text: string, siteId?: string) =>
+    request<{ ok: true; phone: string }>("POST", `/api/patients/${patientId}/sms`, siteId ? { text, siteId } : { text }),
   smsLog: (patientId?: number) => request<SmsLogEntry[]>("GET", patientId ? `/api/sms-log?patient=${patientId}` : "/api/sms-log"),
   saveSmsTexts: (texts: Partial<Record<SmsTextKey, string | null>>) => request<{ ok: true }>("PUT", "/api/sms-texts", { texts }),
   smsReminderDone: (id: number) => request<{ ok: true }>("POST", `/api/sms-reminders/${id}/done`),
