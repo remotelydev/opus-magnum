@@ -175,14 +175,14 @@ test("listener logs in, hands over incoming texts, and reconnects after a drop",
   }
 });
 
-test("each clinic has its own span: Turek Tel1 (span 3), Poddębice Tel2 (span 2), unless set otherwise", () => {
+test("each clinic has its own span: Turek span 2, Poddębice span 3, unless set otherwise", () => {
   const base = { TG200_HOST: "gw", TG200_USERNAME: "api", TG200_SECRET: "pw" };
   const config = tg200FromEnv(base)!;
-  assert.deepEqual(config.siteSpans, { turek: 3, poddebice: 2 });
+  assert.deepEqual(config.siteSpans, { turek: 2, poddebice: 3 });
   // docker compose passes an unset variable as an empty one.
-  assert.deepEqual(tg200FromEnv({ ...base, TG200_SITE_SPANS: "" })!.siteSpans, { turek: 3, poddebice: 2 });
-  assert.equal(spanFor(config, { siteId: "turek" }), 3);
-  assert.equal(spanFor(config, { siteId: "poddebice" }), 2);
+  assert.deepEqual(tg200FromEnv({ ...base, TG200_SITE_SPANS: "" })!.siteSpans, { turek: 2, poddebice: 3 });
+  assert.equal(spanFor(config, { siteId: "turek" }), 2);
+  assert.equal(spanFor(config, { siteId: "poddebice" }), 3);
   assert.equal(spanFor({ ...config, span: 5 }, { siteId: null }), 5);
   assert.equal(spanFor({ ...config, span: 5 }, { siteId: "inny" }), 5);
   assert.deepEqual(tg200FromEnv({ ...base, TG200_SITE_SPANS: "turek:2, poddebice:1, zly:x" })!.siteSpans, { turek: 2, poddebice: 1 });
