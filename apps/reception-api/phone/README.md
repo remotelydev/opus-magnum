@@ -21,6 +21,8 @@ A blind transfer from the bot (SIP REFER) rings the desk phone the same way, the
 
 Calls with reception start with a notice (`zapis`), are recorded on tmpfs (memory only), transcribed by the `transcriber` container (Node, `src/phone-transcriber.ts`) through whisper.cpp's server in the `whisper` container (`large-v3-turbo`, Polish, Silero VAD, CPU) and the audio is deleted as soon as the text exists. reception-api encrypts the text and deletes it after 32 days like bot transcripts. "Nie zgadzam się" / "nie zapisuj" from the caller means nothing is kept. Opening hours and holidays come from reception-api (`GET /phone/route`).
 
+Calls from the desk phones to patients (through the TG200) are recorded and transcribed the same way. The patient hears `zapis-wychodzace` when they answer; reception does not. Calls that never pass through this Asterisk (a Yealink registered elsewhere, a mobile phone) are not recorded.
+
 The prompts (`asterisk/sounds/*.ulaw`) are recorded in the bot's ElevenLabs voice by `pnpm --filter reception-api phone:prompts` (texts in `scripts/phone-prompts.ts`) and committed.
 
 ## Install and update

@@ -11,6 +11,8 @@ loadLocalEnv();
 export const PROMPTS: Record<string, string> = {
   zapis:
     "Rozmowa z recepcją jest zapisywana w formie tekstu przez trzydzieści dwa dni. Szczegóły na stronie dentaplus kropka pl ukośnik rodo. Łączę z recepcją.",
+  "zapis-wychodzace":
+    "Dzień dobry, tu gabinet DentaPlus. Rozmowa jest zapisywana w formie tekstu przez trzydzieści dwa dni. Szczegóły na stronie dentaplus kropka pl ukośnik rodo.",
   oddzwonimy:
     "Dzień dobry, tu gabinet DentaPlus. W tej chwili nie możemy odebrać. Mamy Pana lub Pani numer i oddzwonimy najszybciej, jak to możliwe. Do usłyszenia.",
   "zadzwon-pozniej":
