@@ -6,6 +6,14 @@
 
 @custom-variant dark (&:where(.dark, .dark *));
 
+/* Motion curves, shared by every app. ease-out: things entering or answering a press (fast start,
+   soft landing). ease-drawer: panels and sheets sliding in from an edge. Use them as the Tailwind
+   classes ease-out / ease-drawer or as var(--ease-out) / var(--ease-drawer). */
+@theme {
+  --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
+  --ease-drawer: cubic-bezier(0.32, 0.72, 0, 1);
+}
+
 @layer base {
   * {
     border-color: var(--dp-border);
@@ -19,5 +27,32 @@
   :focus-visible {
     outline: 2px solid var(--dp-ring);
     outline-offset: 1px;
+  }
+}
+
+/* Bottom sheet on phones (Modal): slides up from the bottom edge, the backdrop fades in. Wider screens
+   keep the centred dialog instant: reception opens these many times a day. With reduced motion the
+   sheet only fades. */
+@media (width < 40rem) {
+  .dp-sheet-backdrop {
+    transition: opacity 200ms var(--ease-out);
+    @starting-style {
+      opacity: 0;
+    }
+  }
+  .dp-sheet {
+    transition: transform 300ms var(--ease-drawer);
+    @starting-style {
+      transform: translateY(100%);
+    }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .dp-sheet {
+      transition: opacity 150ms var(--ease-out);
+      @starting-style {
+        transform: none;
+        opacity: 0;
+      }
+    }
   }
 }

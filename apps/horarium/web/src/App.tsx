@@ -3,6 +3,7 @@ import { ChevronLeftIcon, ChevronRightIcon } from "@heroicons/react/20/solid";
 import { UserGroupIcon } from "@heroicons/react/24/outline";
 import { Outlet, useLocation, useNavigate, useParams, useRouter, type HistoryState } from "@tanstack/react-router";
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { usePresence } from "./lib/presence.ts";
 import { DayStaffPanel } from "./components/DayStaffPanel.tsx";
 import { DayView } from "./components/DayView.tsx";
 import { WeekView } from "./components/WeekView.tsx";
@@ -267,6 +268,7 @@ function LoggedIn({ user, logout }: { user: User; logout: () => Promise<void> })
   const [error, setError] = useState<string | null>(null);
   const [collapsed, setCollapsed] = useState(readCollapsed);
   const [menuOpen, setMenuOpen] = useState(false);
+  const menu = usePresence(menuOpen);
   // Unhandled calls from the reception bot (the number on "Od bota") and SMS reminders to deal with (the
   // number on "Przypomnienia SMS"): checked every half minute and whenever the tab comes back into view.
   const [botCount, setBotCount] = useState(0);
@@ -396,11 +398,18 @@ function LoggedIn({ user, logout }: { user: User; logout: () => Promise<void> })
             feedbackNew={feedbackNew}
           />
         </div>
-        {menuOpen && (
-          <div className="fixed inset-0 z-50 flex md:hidden" role="dialog" aria-modal="true" aria-label="Menu">
-            <div className="absolute inset-0 bg-black/40" onClick={() => setMenuOpen(false)} />
+        {menu.mounted && (
+          <div
+            className="fixed inset-0 z-50 flex md:hidden"
+            role="dialog"
+            aria-modal="true"
+            aria-label="Menu"
+            data-closing={menu.closing || undefined}
+            inert={menu.closing}
+          >
+            <div className="drawer-backdrop absolute inset-0 bg-black/40" onClick={() => setMenuOpen(false)} />
             <Sidebar
-              className="relative h-full max-w-[85vw] shadow-xl"
+              className="drawer-left relative h-full max-w-[85vw] shadow-xl"
               user={user}
               view={view}
               onView={data.openView}
@@ -512,6 +521,7 @@ export function CalendarPage() {
   const wide = useMediaQuery("(min-width: 64rem)");
   const [panelPinned, setPanelPinned] = useState(readPanelPinned);
   const [panelOpen, setPanelOpen] = useState(false);
+  const dayDrawer = usePresence(panelOpen);
   // "Zmień termin" in a visit: the week of its doctor, waiting for the new slot.
   const [moving, setMoving] = useState<Appointment | null>(null);
   const [showCancelled, setShowCancelled] = useRemembered("calendar.showCancelled", true);
@@ -638,10 +648,17 @@ export function CalendarPage() {
 
   return (
     <>
-      {panelOpen && (
-        <div className="fixed inset-0 z-40 flex lg:hidden" role="dialog" aria-modal="true" aria-label="Dzień i pracownicy">
-          <div className="absolute inset-0 bg-black/40" onClick={() => setPanelOpen(false)} />
-          <div className="relative h-full w-80 max-w-full shadow-xl max-sm:w-full">{panel(true)}</div>
+      {dayDrawer.mounted && (
+        <div
+          className="fixed inset-0 z-40 flex lg:hidden"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Dzień i pracownicy"
+          data-closing={dayDrawer.closing || undefined}
+          inert={dayDrawer.closing}
+        >
+          <div className="drawer-backdrop absolute inset-0 bg-black/40" onClick={() => setPanelOpen(false)} />
+          <div className="drawer-left relative h-full w-80 max-w-full shadow-xl max-sm:w-full">{panel(true)}</div>
         </div>
       )}
       <header className="flex min-h-14 flex-wrap items-center gap-x-3 gap-y-2 border-b border-border bg-surface px-3 py-2 sm:px-4">
