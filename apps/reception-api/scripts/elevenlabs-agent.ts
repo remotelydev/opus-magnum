@@ -23,7 +23,9 @@ const [publicUrlArg, siteArg = "turek"] = process.argv.slice(2);
 const apiKey = process.env.ELEVENLABS_API_KEY?.trim();
 const toolSecret = process.env.ELEVENLABS_TOOL_SECRET?.trim();
 const apiBase = process.env.ELEVENLABS_API_BASE?.trim() || "https://api.elevenlabs.io";
-const llm = process.env.ELEVENLABS_LLM?.trim() || "gemini-2.5-flash";
+// Claude Haiku 4.5 since 13 Dec: about 0.5 s per answer and cheaper per minute than Gemini 3.5 Flash in the
+// ElevenLabs panel (Gemini 2.5 Flash, the earlier default, was retired on 30 Nov 2026).
+const llm = process.env.ELEVENLABS_LLM?.trim() || "claude-haiku-4-5";
 // Aleksandra, a native Polish voice from the ElevenLabs library (must be added to the account's voices).
 const voiceId = process.env.ELEVENLABS_VOICE_ID?.trim() || "NOWYzprzTwfZQqU76pBX";
 // Turn on only once TG200 sends the calls through the clinic's Asterisk: it takes the bot's SIP REFER
@@ -259,7 +261,8 @@ state.visitsToolId = await upsertTool(state.visitsToolId, visitsTool);
 state.cancelToolId = await upsertTool(state.cancelToolId, cancelTool);
 
 const agent = {
-  name: `${location.name} (test)`,
+  // Live since 12 Dec: no "(test)" in the name (Bartosz renamed it in the panel; a sync must not put it back).
+  name: location.name,
   conversation_config: {
     agent: {
       first_message: agentFirstMessage(toVoiceLocation(location)),
