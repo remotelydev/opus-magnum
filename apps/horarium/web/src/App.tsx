@@ -3,7 +3,6 @@ import { ChevronLeftIcon, ChevronRightIcon } from "@heroicons/react/20/solid";
 import { UserGroupIcon } from "@heroicons/react/24/outline";
 import { Outlet, useLocation, useNavigate, useParams, useRouter, type HistoryState } from "@tanstack/react-router";
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { CompactView } from "./components/CompactView.tsx";
 import { DayStaffPanel } from "./components/DayStaffPanel.tsx";
 import { DayView } from "./components/DayView.tsx";
 import { WeekView } from "./components/WeekView.tsx";
@@ -57,7 +56,7 @@ import {
   type CalendarSearch,
   type View,
 } from "./lib/routes.ts";
-import { readCompact, saveCompact, workingInWeek } from "./lib/compact.ts";
+import { readCompact, saveCompact } from "./lib/compact.ts";
 import { readCollapsed, saveCollapsed } from "./lib/sidebar.ts";
 import { ALL_SITES, calendarColumns, siteColor } from "./lib/sites.ts";
 import { addDays, formatDay, toClinicTime, todayInClinic } from "./lib/time.ts";
@@ -78,8 +77,6 @@ declare module "@tanstack/react-router" {
 }
 
 const SITE_KEY = "horarium.site";
-/** "Kompaktowy" lists no hours beside the names in the panel: they differ from day to day. */
-const NO_HOURS = new Map<number, string>();
 /** Whether the day-and-staff panel is shown beside the calendar on wide screens. */
 const DAY_PANEL_KEY = "horarium.dayPanel";
 
@@ -502,7 +499,7 @@ export function CalendarPage() {
   const all = site === ALL_SITES;
   const date = search.data ?? todayInClinic();
   // "Dzień": everyone at the site. "Tydzień": one person's seven days, in both clinics.
-  // "Kompaktowy" (a toggle beside the clinics) shows the ticked people's week instead of either.
+  // "Kompaktowy" (a toggle beside the clinics): the day with narrow columns that all fit a phone's screen.
   const compact = search.widok ? search.widok === "kompakt" : readCompact();
   const mode: CalendarMode = search.widok && search.widok !== "kompakt" ? (search.widok === "tydzien" ? "week" : "day") : readMode();
   const week = !compact && mode === "week";
@@ -521,9 +518,8 @@ export function CalendarPage() {
   // "Zmień termin" in a visit: the week of its doctor, waiting for the new slot.
   const [moving, setMoving] = useState<Appointment | null>(null);
   const [showCancelled, setShowCancelled] = useRemembered("calendar.showCancelled", true);
-  const day = useDayData(site, date, !week && !compact);
+  const day = useDayData(site, date, !week);
   const monday = mondayOf(date);
-  const range = useDayData(site, monday, compact, 7);
 
   // Opened afresh (the menu, a jump to a visit) or back in the day view: no visit is waiting to be moved.
   useEffect(() => setMoving(null), [nav]);
@@ -564,16 +560,7 @@ export function CalendarPage() {
     return (lastWorking.current = workingIds(date, day.schedules, day.appointments));
   }, [day.loaded, day.schedules, day.appointments, date]);
   const hours = useMemo(() => workHours(date, day.schedules), [date, day.schedules]);
-  // "Kompaktowy" ticks by the week: whoever works or is booked on any of its days.
-  const lastWeekWorking = useRef<Set<number>>(new Set());
-  const weekWorking = useMemo(() => {
-    if (!range.loaded) return lastWeekWorking.current;
-    return (lastWeekWorking.current = workingInWeek(monday, range.schedules, range.appointments));
-  }, [range.loaded, range.schedules, range.appointments, monday]);
-  const selected = useMemo(
-    () => selectedIds(siteStaff, choice, compact ? weekWorking : working),
-    [siteStaff, choice, compact, weekWorking, working],
-  );
+  const selected = useMemo(() => selectedIds(siteStaff, choice, working), [siteStaff, choice, working]);
   const columns = useMemo(
     () => calendarColumns(siteStaff.filter((s) => selected.has(s.id))),
     [siteStaff, selected],
@@ -591,12 +578,13 @@ export function CalendarPage() {
   const toggleCompact = () => {
     saveCompact(!compact);
     setMoving(null);
-    setSearch({ widok: compact ? (mode === "week" ? "tydzien" : "dzien") : "kompakt", wizyta: undefined });
+    setSearch({ widok: compact ? "dzien" : "kompakt", wizyta: undefined });
   };
   const chooseMode = (next: CalendarMode) => {
     saveMode(next);
     setMoving(null);
-    setSearch({ widok: next === "week" ? "tydzien" : "dzien", wizyta: undefined });
+    // Back to the day: narrow columns again when "Kompaktowy" is on.
+    setSearch({ widok: next === "week" ? "tydzien" : readCompact() ? "kompakt" : "dzien", wizyta: undefined });
   };
   const startReschedule = (a: Appointment) => {
     setMoving(a);
@@ -613,7 +601,6 @@ export function CalendarPage() {
   // Notes in the calendar are not visits: they do not count.
   const liveVisits = day.appointments.filter((a) => a.status !== "cancelled" && a.kind !== "note");
   const visitCount = liveVisits.filter((a) => selected.has(a.staffId)).length;
-  const compactVisits = range.appointments.filter((a) => a.status !== "cancelled" && a.kind !== "note" && selected.has(a.staffId)).length;
   const hiddenVisits = liveVisits.length - visitCount;
 
   const changeChoice = (next: ColumnChoice) => {
@@ -649,9 +636,8 @@ export function CalendarPage() {
       }}
       staff={siteStaff}
       selected={selected}
-      working={compact ? weekWorking : working}
-      hours={compact ? NO_HOURS : hours}
-      scope={compact ? "week" : "day"}
+      working={working}
+      hours={hours}
       auto={choice.mode === "auto"}
       onChoice={changeChoice}
       onOnly={showOnly}
@@ -668,15 +654,13 @@ export function CalendarPage() {
         </div>
       )}
       <header className="flex min-h-14 flex-wrap items-center gap-x-3 gap-y-2 border-b border-border bg-surface px-3 py-2 sm:px-4">
-        <h1 className={`mr-1 text-base font-semibold ${week || compact ? "" : "capitalize"}`}>
-          {week || compact ? formatWeek(monday) : formatDay(date)}
-        </h1>
+        <h1 className={`mr-1 text-base font-semibold ${week ? "" : "capitalize"}`}>{week ? formatWeek(monday) : formatDay(date)}</h1>
         <div className="flex items-center gap-1 max-sm:order-last max-sm:w-full">
           <Button
             variant="outline"
             size="icon"
-            aria-label={week || compact ? "Poprzedni tydzień" : "Poprzedni dzień"}
-            onClick={() => (week || compact ? setDate(addDays(date, -7)) : goTo(addDays(date, -1)))}
+            aria-label={week ? "Poprzedni tydzień" : "Poprzedni dzień"}
+            onClick={() => (week ? setDate(addDays(date, -7)) : goTo(addDays(date, -1)))}
           >
             <ChevronLeftIcon />
           </Button>
@@ -686,26 +670,24 @@ export function CalendarPage() {
           <Button
             variant="outline"
             size="icon"
-            aria-label={week || compact ? "Następny tydzień" : "Następny dzień"}
-            onClick={() => (week || compact ? setDate(addDays(date, 7)) : goTo(addDays(date, 1)))}
+            aria-label={week ? "Następny tydzień" : "Następny dzień"}
+            onClick={() => (week ? setDate(addDays(date, 7)) : goTo(addDays(date, 1)))}
           >
             <ChevronRightIcon />
           </Button>
-          {!compact && (
           <div className="ml-1 flex overflow-hidden rounded-md border border-input" role="tablist" aria-label="Widok">
             {(["day", "week"] as const).map((m) => (
               <button
                 key={m}
                 role="tab"
-                aria-selected={mode === m}
+                aria-selected={(week ? "week" : "day") === m}
                 onClick={() => chooseMode(m)}
-                className={`px-3 py-1 text-xs pointer-coarse:py-2 ${mode === m ? "bg-primary text-primary-foreground" : "bg-surface hover:bg-muted"}`}
+                className={`px-3 py-1 text-xs pointer-coarse:py-2 ${(week ? "week" : "day") === m ? "bg-primary text-primary-foreground" : "bg-surface hover:bg-muted"}`}
               >
                 {m === "day" ? "Dzień" : "Tydzień"}
               </button>
             ))}
           </div>
-          )}
           {week ? (
             <select
               aria-label="Czyj tydzień"
@@ -734,9 +716,7 @@ export function CalendarPage() {
           )}
         </div>
         <div className="flex items-center gap-3 text-xs text-muted-foreground">
-          {compact ? (
-            <span>{compactVisits} wizyt w tygodniu</span>
-          ) : week ? (
+          {week ? (
             <span>{weekData.appointments.filter((a) => a.status !== "cancelled" && a.kind !== "note").length} wizyt w tygodniu</span>
           ) : (
           <span>
@@ -749,7 +729,7 @@ export function CalendarPage() {
             )}
           </span>
           )}
-          <label className={`flex items-center gap-1 pointer-coarse:py-1 ${compact ? "hidden" : ""}`}>
+          <label className="flex items-center gap-1 pointer-coarse:py-1">
             <input type="checkbox" checked={showCancelled} onChange={(e) => setShowCancelled(e.target.checked)} />
             Pokaż odwołane
           </label>
@@ -759,7 +739,7 @@ export function CalendarPage() {
           type="button"
           onClick={toggleCompact}
           aria-pressed={compact}
-          title="Tydzień zaznaczonych osób w skrócie: kto, kiedy i w jakich godzinach"
+          title="Wąskie kolumny: wszyscy zaznaczeni naraz na ekranie telefonu"
           className={`flex shrink-0 items-center gap-1.5 rounded-md border px-2 py-1 text-xs max-sm:gap-1 max-sm:px-1.5 pointer-coarse:py-2 ${compact ? "border-primary bg-primary-soft text-primary" : "border-input bg-surface hover:bg-muted"}`}
         >
           <span
@@ -798,28 +778,7 @@ export function CalendarPage() {
         <PatientSearch sites={sites} onOpenVisit={openVisit} onOpenPatient={(id) => openPatientCard(id)} />
       </header>
       {
-      compact ? (
-      <div className="flex min-h-0 min-w-0 flex-1">
-        {wide && panelPinned && (
-          <aside className="w-64 shrink-0 border-r border-border" aria-label="Dzień i pracownicy">
-            {panel(false)}
-          </aside>
-        )}
-        <CompactView
-          monday={monday}
-          people={siteStaff.filter((s) => selected.has(s.id))}
-          sites={sites}
-          allSites={all}
-          schedules={range.schedules}
-          appointments={range.appointments}
-          loaded={range.loaded}
-          error={range.error}
-          onOpenDay={openDay}
-          onOpenWeek={openWeekOf}
-          onPickPeople={togglePanel}
-        />
-      </div>
-      ) : week ? (
+      week ? (
         weekPerson ? (
           <WeekView
             key={`${weekPerson.id}-${monday}-${nav}`}
@@ -883,6 +842,7 @@ export function CalendarPage() {
           onOnly={showOnly}
           onShowAll={backFromOnly ? () => changeChoice(backFromOnly) : undefined}
           onOpenWeek={openWeekOf}
+          compact={compact}
           onShowEveryone={siteStaff.length ? () => changeChoice({ mode: "manual", ids: siteStaff.map((s) => s.id) }) : undefined}
         />
       </div>

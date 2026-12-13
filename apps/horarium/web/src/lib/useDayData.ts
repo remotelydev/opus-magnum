@@ -5,11 +5,11 @@ import { addDays, fromClinicTime } from "./time.ts";
 const REFRESH_MS = 30_000;
 
 /**
- * One site's visits and schedules for one day (or `days` days from `date`, for "Kompaktowy"), refreshed
- * every 30 s. Shared by the calendar and the staff panel, so both know who works from a single request.
+ * One site's visits and schedules for one day, refreshed every 30 s. Shared by the calendar and the
+ * staff panel, so both know who works that day from a single request.
  */
-export function useDayData(site: string, date: string, enabled = true, days = 1) {
-  const key = `${site}|${date}|${days}`;
+export function useDayData(site: string, date: string, enabled = true) {
+  const key = `${site}|${date}`;
   const [data, setData] = useState<{ key: string; appointments: Appointment[]; schedules: ScheduleBlock[] }>({
     key: "",
     appointments: [],
@@ -20,8 +20,8 @@ export function useDayData(site: string, date: string, enabled = true, days = 1)
   latest.current = key;
 
   const range = useMemo(
-    () => ({ from: fromClinicTime(date, 0).toISOString(), to: fromClinicTime(addDays(date, days), 0).toISOString() }),
-    [date, days],
+    () => ({ from: fromClinicTime(date, 0).toISOString(), to: fromClinicTime(addDays(date, 1), 0).toISOString() }),
+    [date],
   );
 
   const reload = useCallback(async () => {

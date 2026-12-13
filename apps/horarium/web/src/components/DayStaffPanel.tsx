@@ -20,7 +20,6 @@ export function DayStaffPanel({
   working,
   hours,
   auto,
-  scope = "day",
   onChoice,
   onOnly,
   onClose,
@@ -36,8 +35,6 @@ export function DayStaffPanel({
   hours: Map<number, string>;
   /** Whether the ticks follow the schedule (no manual choice yet). */
   auto: boolean;
-  /** "week" in "Kompaktowy": `working` is whoever works that week. */
-  scope?: "day" | "week";
   onChoice: (choice: ColumnChoice) => void;
   /** "tylko": only this person, with the way back remembered. */
   onOnly: (staffId: number) => void;
@@ -167,7 +164,7 @@ export function DayStaffPanel({
             </h3>
           </div>
           <div className="mb-2 flex flex-wrap gap-1 px-2 text-xs">
-            <ChipButton active={auto} onClick={() => onChoice(AUTO)} title={scope === "week" ? "Zaznacza osoby, które pracują w tym tygodniu" : "Zaznacza osoby, które pracują w wybranym dniu"}>
+            <ChipButton active={auto} onClick={() => onChoice(AUTO)} title="Zaznacza osoby, które pracują w wybranym dniu">
               Wg grafiku
             </ChipButton>
             <ChipButton active={!auto && selected.size === staff.length} onClick={all}>
@@ -178,14 +175,14 @@ export function DayStaffPanel({
         <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-2 pb-2">
           {atWork.length > 0 && (
             <>
-              <div className="px-2 pt-1 text-[11px] text-muted-foreground">{scope === "week" ? "Pracują w tym tygodniu" : "Pracują tego dnia"} ({atWork.length})</div>
+              <div className="px-2 pt-1 text-[11px] text-muted-foreground">Pracują tego dnia ({atWork.length})</div>
               <ul>{atWork.map(row)}</ul>
             </>
           )}
           {others.length > 0 && (
             <>
               <div className="px-2 pt-2 text-[11px] text-muted-foreground">
-                {atWork.length ? `Pozostali (${others.length})` : scope === "week" ? "Nikt nie ma grafiku w tym tygodniu" : "Nikt nie ma grafiku na ten dzień"}
+                {atWork.length ? `Pozostali (${others.length})` : "Nikt nie ma grafiku na ten dzień"}
               </div>
               <ul>{others.map(row)}</ul>
             </>
@@ -200,7 +197,7 @@ export function DayStaffPanel({
             onClick={onClose}
             className="h-10 w-full rounded-md bg-primary text-sm font-medium text-primary-foreground hover:bg-primary/90"
           >
-            {scope === "week" ? "Pokaż tydzień" : "Pokaż terminarz"} ({selected.size})
+            Pokaż terminarz ({selected.size})
           </button>
         </div>
       )}
