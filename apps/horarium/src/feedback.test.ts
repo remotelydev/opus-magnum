@@ -143,6 +143,13 @@ describe("Pomysły i uwagi", { skip: TEST_DATABASE_URL ? false : "TEST_DATABASE_
     assert.equal((await list()).some((p: { id: number }) => p.id === id), false);
   });
 
+  test("the menu's NEW shows until the login opens the page, per login", async () => {
+    assert.equal((await call("lekarz", "GET", "/api/feedback/count")).json().seen, false);
+    assert.equal((await call("lekarz", "POST", "/api/feedback/seen")).statusCode, 200);
+    assert.equal((await call("lekarz", "GET", "/api/feedback/count")).json().seen, true);
+    assert.equal((await call("recepcja", "GET", "/api/feedback/count")).json().seen, false);
+  });
+
   test("an empty post and an eleventh file are refused", async () => {
     assert.equal((await call("recepcja", "POST", "/api/feedback", { body: "   " })).statusCode, 400);
     const { id } = (await call("recepcja", "POST", "/api/feedback", { body: "Dużo zrzutów" })).json();

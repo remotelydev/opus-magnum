@@ -55,6 +55,11 @@ export function FeedbackPage({ user, onCountChanged }: { user: User; onCountChan
     onCountChanged?.();
   }, [onCountChanged]);
   useEffect(() => load(), [load]);
+  // Opened once: the menu's green "NEW" goes away for this login.
+  useEffect(() => {
+    api.feedbackSeen().then(() => onCountChanged?.()).catch(() => {});
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   const { open, closed } = splitPosts(posts ?? []);
   const shown = tab === "open" ? open : closed;

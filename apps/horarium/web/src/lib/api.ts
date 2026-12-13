@@ -826,7 +826,9 @@ export const api = {
   deleteIntake: (id: number) => request<{ ok: true }>("DELETE", `/api/intake/${id}`),
   botRequests: () => request<{ open: BotRequest[]; handled: BotRequest[] }>("GET", "/api/bot-requests"),
   feedback: () => request<FeedbackPost[]>("GET", "/api/feedback"),
-  feedbackCount: () => request<{ new: number }>("GET", "/api/feedback/count"),
+  /** `seen`: this login has opened the page (no green "NEW" on the menu item any more). */
+  feedbackCount: () => request<{ new: number; seen: boolean }>("GET", "/api/feedback/count"),
+  feedbackSeen: () => request<{ ok: true }>("POST", "/api/feedback/seen"),
   createFeedback: (body: { kind: FeedbackKind; body: string }) => request<{ id: number }>("POST", "/api/feedback", body),
   addFeedbackFile: (postId: number, file: File) =>
     request<{ id: number }>("POST", `/api/feedback/${postId}/attachments?${qs({ name: file.name, type: file.type || undefined })}`, file),
