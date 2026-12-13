@@ -260,7 +260,8 @@ state.visitsToolId = await upsertTool(state.visitsToolId, visitsTool);
 state.cancelToolId = await upsertTool(state.cancelToolId, cancelTool);
 
 const agent = {
-  name: `${location.name} (test)`,
+  // Live since 12 Dec: no "(test)" in the name (Bartosz renamed it in the panel; a sync must not put it back).
+  name: location.name,
   conversation_config: {
     agent: {
       first_message: agentFirstMessage(toVoiceLocation(location)),
