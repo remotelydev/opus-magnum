@@ -293,6 +293,35 @@ export interface Attachment {
 export const MAX_ATTACHMENT_MB = 20;
 export const attachmentUrl = (patientId: number, attachmentId: number, download = false) =>
   `/api/patients/${patientId}/attachments/${attachmentId}${download ? "?download" : ""}`;
+// ---- "Pomysły i uwagi" ----
+export type FeedbackKind = "idea" | "problem";
+export type FeedbackStatus = "new" | "in_progress" | "done" | "rejected";
+export interface FeedbackAttachment {
+  id: number;
+  kind: "photo" | "video" | "file";
+  name: string;
+  contentType: string;
+  size: number;
+}
+export interface FeedbackPost {
+  id: number;
+  kind: FeedbackKind;
+  body: string;
+  authorId: number | null;
+  authorName: string | null;
+  createdAt: string;
+  status: FeedbackStatus;
+  /** The admin's answer: why not, for a rejected post. */
+  answer: string | null;
+  answeredByName: string | null;
+  answeredAt: string | null;
+  attachments: FeedbackAttachment[];
+}
+/** Largest screenshot or recording for a post (the server says the same). */
+export const MAX_FEEDBACK_FILE_MB = 100;
+export const MAX_FEEDBACK_FILES = 10;
+export const feedbackFileUrl = (postId: number, attachmentId: number, download = false) =>
+  `/api/feedback/${postId}/attachments/${attachmentId}${download ? "?download" : ""}`;
 /** What the patient search returns: no notes or medical flags. */
 /** How far ahead a person's working hours go: the last day with hours (null: none at all). */
 export interface ScheduleCoverage {
@@ -796,6 +825,14 @@ export const api = {
     request<{ ok: true; patientId: number }>("POST", `/api/intake/${id}/accept`, patientId ? { patientId } : {}),
   deleteIntake: (id: number) => request<{ ok: true }>("DELETE", `/api/intake/${id}`),
   botRequests: () => request<{ open: BotRequest[]; handled: BotRequest[] }>("GET", "/api/bot-requests"),
+  feedback: () => request<FeedbackPost[]>("GET", "/api/feedback"),
+  feedbackCount: () => request<{ new: number }>("GET", "/api/feedback/count"),
+  createFeedback: (body: { kind: FeedbackKind; body: string }) => request<{ id: number }>("POST", "/api/feedback", body),
+  addFeedbackFile: (postId: number, file: File) =>
+    request<{ id: number }>("POST", `/api/feedback/${postId}/attachments?${qs({ name: file.name, type: file.type || undefined })}`, file),
+  answerFeedback: (postId: number, status: FeedbackStatus, answer?: string | null) =>
+    request<{ ok: true }>("POST", `/api/feedback/${postId}/status`, { status, answer: answer ?? null }),
+  deleteFeedback: (postId: number) => request<{ ok: true }>("DELETE", `/api/feedback/${postId}`),
   botRequestCount: () => request<{ open: number; urgent: number }>("GET", "/api/bot-requests/count"),
   handleBotRequest: (id: number, outcome: "called" | "dismissed" | "open") =>
     request<{ ok: true }>("POST", `/api/bot-requests/${id}/handle`, { outcome }),

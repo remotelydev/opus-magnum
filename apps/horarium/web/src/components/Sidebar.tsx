@@ -14,6 +14,7 @@ import {
   ClockIcon,
   IdentificationIcon,
   KeyIcon,
+  LightBulbIcon,
   PhoneArrowDownLeftIcon,
   TagIcon,
   TrashIcon,
@@ -23,7 +24,7 @@ import {
 import type { ComponentType, MouseEvent, ReactNode, SVGProps } from "react";
 import { worksAtDesk, type User } from "../lib/api.ts";
 import { useTheme } from "./ThemeToggle.tsx";
-import { VIEW_PATH, type View } from "../lib/routes.ts";
+import { VIEW_PATH, VIEW_TITLE, type View } from "../lib/routes.ts";
 
 export type { View };
 
@@ -50,7 +51,10 @@ export function Sidebar({
   className,
   botCount = 0,
   smsCount = 0,
+  feedbackCount = 0,
 }: {
+  /** Posts on "Pomysły i uwagi" nobody has answered yet (admins only): a number on the item. */
+  feedbackCount?: number;
   /** Requests from the reception bot nobody has handled yet: a number on "Od bota". */
   botCount?: number;
   /** SMS reminders reception still has to deal with (visits to call, unread texts): a number on "Przypomnienia SMS". */
@@ -167,6 +171,16 @@ export function Sidebar({
       </nav>
 
       <div className="flex flex-col gap-1 border-t border-border p-2 pb-[max(0.5rem,env(safe-area-inset-bottom))]">
+        {/* Ideas and problems from everyone, at the bottom where it is always in view. */}
+        <Item
+          icon={LightBulbIcon}
+          label={VIEW_TITLE.feedback}
+          collapsed={collapsed}
+          active={view === "feedback"}
+          href={VIEW_PATH.feedback}
+          onClick={() => onView("feedback")}
+          badge={feedbackCount}
+        />
         <div
           className={cx("mb-1 flex items-center gap-2.5 rounded-md py-1.5", collapsed ? "justify-center" : "px-2")}
           title={collapsed ? `${user.name} (${ROLE_LABEL[user.role]})` : undefined}

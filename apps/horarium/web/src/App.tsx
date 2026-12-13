@@ -7,6 +7,7 @@ import { DayStaffPanel } from "./components/DayStaffPanel.tsx";
 import { DayView } from "./components/DayView.tsx";
 import { WeekView } from "./components/WeekView.tsx";
 import { TrashPage } from "./components/TrashPage.tsx";
+import { FeedbackPage } from "./components/FeedbackPage.tsx";
 import { IntakePage } from "./components/IntakePage.tsx";
 import { BotRequestsPage } from "./components/BotRequestsPage.tsx";
 import { PatientsPage } from "./components/PatientsPage.tsx";
@@ -243,6 +244,7 @@ interface WorkspaceData {
   openView: (view: View) => void;
   refreshBotCount: () => void;
   refreshSmsCount: () => void;
+  refreshFeedbackCount: () => void;
 }
 
 const WorkspaceContext = createContext<WorkspaceData | null>(null);
@@ -269,6 +271,8 @@ function LoggedIn({ user, logout }: { user: User; logout: () => Promise<void> })
   // number on "Przypomnienia SMS"): checked every half minute and whenever the tab comes back into view.
   const [botCount, setBotCount] = useState(0);
   const [smsCount, setSmsCount] = useState(0);
+  // Posts on "Pomysły i uwagi" nobody has answered yet: a number for admins, who answer them.
+  const [feedbackCount, setFeedbackCount] = useState(0);
   const desk = worksAtDesk(user.role);
   const refreshBotCount = useCallback(() => {
     if (desk) api.botRequestCount().then((c) => setBotCount(c.open)).catch(() => {});
@@ -276,10 +280,15 @@ function LoggedIn({ user, logout }: { user: User; logout: () => Promise<void> })
   const refreshSmsCount = useCallback(() => {
     if (desk) api.smsReminderCount().then((c) => setSmsCount(c.open)).catch(() => {});
   }, [desk]);
+  const isAdmin = user.role === "admin";
+  const refreshFeedbackCount = useCallback(() => {
+    if (isAdmin) api.feedbackCount().then((c) => setFeedbackCount(c.new)).catch(() => {});
+  }, [isAdmin]);
   useEffect(() => {
     const refresh = () => {
       refreshBotCount();
       refreshSmsCount();
+      refreshFeedbackCount();
     };
     refresh();
     if (!desk) return;
@@ -292,7 +301,7 @@ function LoggedIn({ user, logout }: { user: User; logout: () => Promise<void> })
       clearInterval(timer);
       document.removeEventListener("visibilitychange", onVisible);
     };
-  }, [desk, view, refreshBotCount, refreshSmsCount]);
+  }, [desk, view, refreshBotCount, refreshSmsCount, refreshFeedbackCount]);
 
   useEffect(() => {
     if (!menuOpen) return;
@@ -358,6 +367,7 @@ function LoggedIn({ user, logout }: { user: User; logout: () => Promise<void> })
     },
     refreshBotCount,
     refreshSmsCount,
+    refreshFeedbackCount,
   };
 
   return (
@@ -374,6 +384,7 @@ function LoggedIn({ user, logout }: { user: User; logout: () => Promise<void> })
             onLogout={logout}
             botCount={botCount}
             smsCount={smsCount}
+            feedbackCount={feedbackCount}
           />
         </div>
         {menuOpen && (
@@ -389,6 +400,7 @@ function LoggedIn({ user, logout }: { user: User; logout: () => Promise<void> })
               onClose={() => setMenuOpen(false)}
               botCount={botCount}
               smsCount={smsCount}
+              feedbackCount={feedbackCount}
             />
           </div>
         )}
@@ -897,6 +909,15 @@ export function TrashRoute() {
   return (
     <Section view="trash">
       <TrashPage site={w.site} sites={w.sites} staff={w.staff} onOpenVisit={w.openVisit} />
+    </Section>
+  );
+}
+
+export function FeedbackRoute() {
+  const w = useWorkspace();
+  return (
+    <Section view="feedback">
+      <FeedbackPage user={w.user} onCountChanged={w.refreshFeedbackCount} />
     </Section>
   );
 }

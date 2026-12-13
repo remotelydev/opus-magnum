@@ -33,6 +33,7 @@ import { afterPassword, registerTwoFactor, type TwoFactorConfig } from "./two-fa
 import { registerAccounts } from "./accounts.js";
 import { loadDentalEntries, registerDentalChart } from "./dental.js";
 import { registerTreatmentPlans } from "./treatment-plans.js";
+import { registerFeedback } from "./feedback.js";
 
 declare module "fastify" {
   interface FastifyRequest {
@@ -459,6 +460,8 @@ export function buildApp(db: Db, opts: AppOptions = {}): FastifyInstance {
   // Plans are written and ticked off by doctors and hygienists; everyone reads them and records contacts.
   registerBot(app, db, { key: opts.botKey ?? null, desk: guard(WRITE_ROLES), sendSms: opts.sendSms });
   registerTreatmentPlans(app, db, { read: guard(ALL), plan: guard(["admin", "doctor", "hygienist"]), contact: guard(ALL) }, opts.sendSms);
+  // "Pomysły i uwagi": everyone writes and reads; an admin answers.
+  registerFeedback(app, db, { all: guard(ALL), admin: guard(ADMIN) });
 
   // --- patients ---------------------------------------------------------------------------
   app.get<{ Querystring: { q?: string; limit?: number } }>(
