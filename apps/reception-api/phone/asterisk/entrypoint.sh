@@ -54,5 +54,6 @@ CONF
 fi
 chmod 640 /etc/asterisk/*.conf
 chown -R asterisk:asterisk /etc/asterisk /var/lib/asterisk /var/spool/asterisk /var/log/asterisk /var/run/asterisk 2>/dev/null || true
+mkdir -p /var/lib/asterisk-db && chown asterisk:asterisk /var/lib/asterisk-db
 mkdir -p /recordings/tmp /recordings/done /recordings/test && chown -R asterisk:asterisk /recordings
 exec asterisk -f -U asterisk -G asterisk

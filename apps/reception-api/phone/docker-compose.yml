@@ -11,6 +11,8 @@ services:
     env_file: .env
     volumes:
       - recordings:/recordings
+      # Asterisk's small database (desk phone registrations), so a restart does not drop them.
+      - astdb:/var/lib/asterisk-db
   whisper:
     image: ghcr.io/ggml-org/whisper.cpp:main
     network_mode: host
@@ -39,6 +41,7 @@ services:
     depends_on:
       - whisper
 volumes:
+  astdb:
   # Call audio lives in memory only, never on disk or in backups.
   recordings:
     driver_opts:
