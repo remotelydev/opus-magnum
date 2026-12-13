@@ -23,7 +23,8 @@ const [publicUrlArg, siteArg = "turek"] = process.argv.slice(2);
 const apiKey = process.env.ELEVENLABS_API_KEY?.trim();
 const toolSecret = process.env.ELEVENLABS_TOOL_SECRET?.trim();
 const apiBase = process.env.ELEVENLABS_API_BASE?.trim() || "https://api.elevenlabs.io";
-const llm = process.env.ELEVENLABS_LLM?.trim() || "gemini-2.5-flash";
+// Gemini 2.5 Flash was retired by ElevenLabs on 30 Nov 2026 (calls fell back to 3.5 Flash).
+const llm = process.env.ELEVENLABS_LLM?.trim() || "gemini-3.5-flash";
 // Aleksandra, a native Polish voice from the ElevenLabs library (must be added to the account's voices).
 const voiceId = process.env.ELEVENLABS_VOICE_ID?.trim() || "NOWYzprzTwfZQqU76pBX";
 // Turn on only once TG200 sends the calls through the clinic's Asterisk: it takes the bot's SIP REFER
