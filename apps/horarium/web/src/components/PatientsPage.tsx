@@ -2,7 +2,7 @@ import { Button } from "@opus-magnum/dentaplus-ui/components/button";
 import { StatusBadge } from "@opus-magnum/dentaplus-ui/components/status";
 import { Input, Label } from "@opus-magnum/dentaplus-ui/components/field";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
-import { api, ApiError, type Appointment, type Patient, type PatientCardDetails, type PatientPage, type Service, type Site, type Staff } from "../lib/api.ts";
+import { api, ApiError, type Appointment, type Patient, type PatientCardDetails, type PatientListView, type PatientPage, type Service, type Site, type Staff } from "../lib/api.ts";
 import { ALL_SITES } from "../lib/sites.ts";
 import { formatMinutes, toClinicTime, todayInClinic } from "../lib/time.ts";
 import { BookingDialog } from "./BookingDialog.tsx";
@@ -20,6 +20,7 @@ import { TreatmentPlansTab } from "./TreatmentPlans.tsx";
 import { formatAddress } from "../lib/patient-print.ts";
 import { usePageTitle } from "../lib/usePageTitle.ts";
 import { MissingPage } from "./MissingPage.tsx";
+import { suspectLabel } from "../lib/suspect.ts";
 
 type PatientCard = Patient & PatientCardDetails & { appointments: Appointment[] };
 
@@ -69,6 +70,12 @@ const formatDate = (iso: string) => dateFmt.format(new Date(`${iso.slice(0, 10)}
 
 const PAGE_SIZE = 25;
 
+const LIST_TABS: { view: PatientListView; label: string }[] = [
+  { view: "all", label: "Pacjenci" },
+  { view: "suspect", label: "Do archiwizacji" },
+  { view: "archived", label: "Zarchiwizowani" },
+];
+
 export function PatientsPage({
   sites,
   staff,
@@ -99,6 +106,21 @@ export function PatientsPage({
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [reloadKey, setReloadKey] = useState(0);
+  const [view, setView] = useState<PatientListView>("all");
+  const [busy, setBusy] = useState<number | null>(null);
+
+  // "Archiwizuj" / "Przywróć" on a row of the two extra tabs (admins); the list and the tab counts reload.
+  const toggleArchive = async (id: number, archive: boolean) => {
+    setBusy(id);
+    try {
+      await (archive ? api.archivePatient(id) : api.restorePatient(id));
+      setReloadKey((k) => k + 1);
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setBusy(null);
+    }
+  };
 
   // Typing narrows the list after a short pause and starts again from page 1.
   useEffect(() => {
@@ -113,7 +135,7 @@ export function PatientsPage({
     let current = true;
     setLoading(true);
     api
-      .listPatients(query, page, PAGE_SIZE)
+      .listPatients(query, page, PAGE_SIZE, view)
       .then((r) => {
         if (!current) return;
         setResult(r);
@@ -124,7 +146,7 @@ export function PatientsPage({
     return () => {
       current = false;
     };
-  }, [query, page, reloadKey]);
+  }, [query, page, view, reloadKey]);
 
   // The list and the card share one scroll area: a card opens at its top, and the list comes back where it was.
   const scroller = useRef<HTMLDivElement>(null);
@@ -211,6 +233,40 @@ export function PatientsPage({
           )}
         </div>
 
+        <div className="flex flex-wrap overflow-hidden rounded-md border border-input w-fit" role="tablist" aria-label="Lista pacjentów">
+          {LIST_TABS.map((t) => {
+            const n = t.view === "suspect" ? result?.counts.suspect : t.view === "archived" ? result?.counts.archived : undefined;
+            return (
+              <button
+                key={t.view}
+                role="tab"
+                aria-selected={view === t.view}
+                data-testid={`patients-tab-${t.view}`}
+                onClick={() => {
+                  setView(t.view);
+                  setPage(1);
+                }}
+                className={`px-3 py-1 text-xs pointer-coarse:py-2 ${view === t.view ? "bg-primary text-primary-foreground" : "bg-surface hover:bg-muted"}`}
+              >
+                {t.label}
+                {n !== undefined ? ` (${n})` : ""}
+              </button>
+            );
+          })}
+        </div>
+        {view === "suspect" && (
+          <p className="text-sm text-muted-foreground">
+            Karty bez imienia, nazwiska, numeru telefonu albo bez żadnej wizyty. Archiwizacja zdejmuje pacjenta z listy, ale niczego nie
+            usuwa: karta, wizyty i cała historia zostają, a pacjenta można przywrócić w zakładce „Zarchiwizowani”.
+            {!isAdmin && " Archiwizuje administrator."}
+          </p>
+        )}
+        {view === "archived" && (
+          <p className="text-sm text-muted-foreground">
+            Pacjenci zdjęci z listy. Ich karty i historia są zachowane; „Przywróć” wraca pacjenta na listę.
+          </p>
+        )}
+
         {error && <p className="text-sm text-destructive">{error}</p>}
 
         <div className="overflow-hidden rounded-md border border-border bg-surface">
@@ -220,6 +276,7 @@ export function PatientsPage({
                 <th className="px-3 py-2 font-medium">Nazwisko i imię</th>
                 <th className="w-36 px-3 py-2 font-medium sm:w-44">Telefon</th>
                 <th className="hidden w-40 px-3 py-2 font-medium sm:table-cell">Data urodzenia</th>
+                {isAdmin && view !== "all" && <th className="w-32 px-3 py-2 font-medium" aria-label="Akcja" />}
               </tr>
             </thead>
             <tbody className={`divide-y divide-border ${loading ? "opacity-60" : ""}`}>
@@ -227,17 +284,34 @@ export function PatientsPage({
                 <tr
                   key={p.id}
                   tabIndex={0}
-                  className="cursor-pointer hover:bg-muted focus:bg-muted focus:outline-none"
+                  data-suspect={p.suspect.length ? "true" : undefined}
+                  className={`cursor-pointer hover:bg-muted focus:bg-muted focus:outline-none ${view === "all" && p.suspect.length ? "bg-amber-50/60 dark:bg-amber-950/20" : ""}`}
                   onClick={() => openCard(p.id)}
                   onKeyDown={(e) => {
+                    if (e.target !== e.currentTarget) return;
                     if (e.key === "Enter" || e.key === " ") {
                       e.preventDefault();
                       openCard(p.id);
                     }
                   }}
                 >
-                  <td className="px-3 py-2 font-medium">
-                    {p.lastName} {p.firstName}
+                  <td className="px-3 py-2">
+                    <span className="font-medium">
+                      {p.lastName.trim() || p.firstName.trim() ? (
+                        `${p.lastName} ${p.firstName}`
+                      ) : (
+                        <span className="text-muted-foreground">(bez imienia i nazwiska)</span>
+                      )}
+                    </span>
+                    {p.suspect.length > 0 && (
+                      <span
+                        className="mt-0.5 block text-xs text-amber-700 dark:text-amber-400"
+                        title="Podejrzana karta: kandydat do archiwizacji"
+                        data-testid="suspect-reasons"
+                      >
+                        ⚠ {suspectLabel(p.suspect)}
+                      </span>
+                    )}
                   </td>
                   <td className="px-3 py-2 tabular-nums">
                     {p.phone ?? <span className="text-muted-foreground">brak</span>}
@@ -245,18 +319,40 @@ export function PatientsPage({
                   <td className="hidden px-3 py-2 tabular-nums sm:table-cell">
                     {p.birthDate ? formatDate(p.birthDate) : <span className="text-muted-foreground">—</span>}
                   </td>
+                  {isAdmin && view !== "all" && (
+                    <td className="px-3 py-2 text-right">
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        disabled={busy === p.id}
+                        data-testid={view === "suspect" ? "archive-patient" : "restore-patient"}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          void toggleArchive(p.id, view === "suspect");
+                        }}
+                      >
+                        {view === "suspect" ? "Archiwizuj" : "Przywróć"}
+                      </Button>
+                    </td>
+                  )}
                 </tr>
               ))}
               {result && result.items.length === 0 && (
                 <tr>
-                  <td colSpan={3} className="px-3 py-6 text-center text-muted-foreground">
-                    {query ? `Nikogo nie znaleziono dla „${query}”.` : "Brak pacjentów."}
+                  <td colSpan={4} className="px-3 py-6 text-center text-muted-foreground">
+                    {query
+                      ? `Nikogo nie znaleziono dla „${query}”.`
+                      : view === "suspect"
+                        ? "Brak podejrzanych kart."
+                        : view === "archived"
+                          ? "Nikt nie jest zarchiwizowany."
+                          : "Brak pacjentów."}
                   </td>
                 </tr>
               )}
               {!result && !error && (
                 <tr>
-                  <td colSpan={3} className="px-3 py-6 text-center text-muted-foreground">
+                  <td colSpan={4} className="px-3 py-6 text-center text-muted-foreground">
                     Ładowanie…
                   </td>
                 </tr>
@@ -384,6 +480,33 @@ function PatientCardView({
 
   return (
     <div className="mx-auto max-w-6xl space-y-6">
+      {card.archivedAt && (
+        <div
+          className="flex flex-wrap items-center gap-3 rounded-md border border-amber-300 bg-amber-50 px-3 py-2 text-sm dark:border-amber-800 dark:bg-amber-950/30"
+          data-testid="archived-banner"
+        >
+          <span className="flex-1">
+            Pacjent zarchiwizowany {formatDate(card.archivedAt)}: nie ma go na liście pacjentów. Karta i historia są zachowane.
+          </span>
+          {isAdmin && (
+            <Button
+              size="sm"
+              variant="outline"
+              onClick={() =>
+                api
+                  .restorePatient(card.id)
+                  .then(() => {
+                    setCard({ ...card, archivedAt: null });
+                    onChanged(`${card.firstName} ${card.lastName}`);
+                  })
+                  .catch((e: Error) => setError(e.message))
+              }
+            >
+              Przywróć na listę
+            </Button>
+          )}
+        </div>
+      )}
       <section className="flex flex-wrap items-start justify-between gap-3">
         <div className="space-y-1 text-sm">
           <h1 className="text-lg font-semibold">

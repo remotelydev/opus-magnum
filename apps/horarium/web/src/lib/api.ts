@@ -252,6 +252,8 @@ export interface PatientCardDetails {
   /** The discreet staff-only mark: reasons (codes, see lib/attention.ts) and an optional note. */
   attention: string[];
   attentionNote: string | null;
+  /** Taken off the patient list by an admin ("Zarchiwizowani"); the card and its history stay. */
+  archivedAt: string | null;
 }
 export interface MedicalInfo {
   generalDiseases: string | null;
@@ -345,11 +347,20 @@ export interface PatientLookup extends PatientSummary {
 }
 
 export type PatientSummary = Pick<Patient, "id" | "firstName" | "lastName" | "phone" | "birthDate">;
+/** What is missing on a suspicious card ("Do archiwizacji"). */
+export type SuspectReason = "firstName" | "lastName" | "phone" | "visits";
+export type PatientListView = "all" | "suspect" | "archived";
+export interface PatientListItem extends PatientSummary {
+  suspect: SuspectReason[];
+  archivedAt: string | null;
+}
 export interface PatientPage {
-  items: PatientSummary[];
+  items: PatientListItem[];
   total: number;
   page: number;
   pageSize: number;
+  /** Sizes of the "Do archiwizacji" and "Zarchiwizowani" tabs, whatever the search. */
+  counts: { suspect: number; archived: number };
 }
 export interface HistoryEntry {
   id: number;
@@ -789,8 +800,11 @@ export const api = {
   deleteSchedule: (id: number) => request<{ ok: true }>("DELETE", `/api/schedules/${id}`),
   lookupPatients: (q: string) => request<PatientLookup[]>("GET", `/api/patients/lookup?${qs({ q })}`),
   searchPatients: (q: string) => request<PatientSummary[]>("GET", `/api/patients?${qs({ q, limit: 15 })}`),
-  listPatients: (q: string, page: number, pageSize: number) =>
-    request<PatientPage>("GET", `/api/patients/list?${qs({ q, page, pageSize })}`),
+  listPatients: (q: string, page: number, pageSize: number, view: PatientListView = "all") =>
+    request<PatientPage>("GET", `/api/patients/list?${qs({ q, page, pageSize, view })}`),
+  /** Admins: off the patient list ("Archiwizuj"), or back on it ("Przywróć"). Nothing is deleted. */
+  archivePatient: (id: number) => request<{ ok: true }>("POST", `/api/patients/${id}/archive`),
+  restorePatient: (id: number) => request<{ ok: true }>("DELETE", `/api/patients/${id}/archive`),
   patient: (id: number) => request<Patient & PatientCardDetails & { appointments: Appointment[] }>("GET", `/api/patients/${id}`),
   /** The same card for "Drukuj"; the server logs it as a printout. */
   patientPrint: (id: number) =>

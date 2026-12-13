@@ -166,6 +166,7 @@ function patientRow(r: Record<string, unknown>) {
     },
     attention: r.attention ?? [],
     attentionNote: r.attention_note ?? null,
+    archivedAt: r.archived_at instanceof Date ? r.archived_at.toISOString() : null,
   };
 }
 
@@ -180,6 +181,22 @@ function patientSummary(r: Record<string, unknown>) {
     birthDate: r.birth_date,
   };
 }
+
+/**
+ * The "podejrzany" marks of a patient (column suspect, text[]): no first name, no surname, no phone number or not a
+ * single visit. A name of only dots, dashes or question marks counts as missing (that is how a blank one is filled
+ * in on the go), and so does the import's "(brak nazwiska)" for a Versum card with no name at all. A visit is any visit row of theirs, past or booked, cancelled or not, except deleted ones and
+ * calendar notes. Reads the patients table as "patients".
+ */
+export const SUSPECT_SQL = `array_remove(ARRAY[
+    CASE WHEN btrim(first_name, ' .,-_?*/') = '' THEN 'firstName' END,
+    CASE WHEN btrim(last_name, ' .,-_?*/') IN ('', '(brak nazwiska)') THEN 'lastName' END,
+    CASE WHEN coalesce(phone, '') !~ '[0-9]' THEN 'phone' END,
+    CASE WHEN NOT EXISTS (
+      SELECT 1 FROM appointments a
+       WHERE a.patient_id = patients.id AND a.kind IS DISTINCT FROM 'note' AND a.status <> 'deleted'
+    ) THEN 'visits' END
+  ], NULL::text)`;
 
 /**
  * WHERE clause for the patient list. Text that is only digits and phone punctuation (3+ digits)
@@ -492,8 +509,10 @@ export function buildApp(db: Db, opts: AppOptions = {}): FastifyInstance {
     },
   );
 
-  // Paged list for the Patients view: everyone, or narrowed by name or phone digits.
-  app.get<{ Querystring: { q?: string; page?: number; pageSize?: number } }>(
+  // Paged list for the Patients view: everyone, or narrowed by name or phone digits. Three views: the list itself
+  // (archived patients left out, suspicious cards last, each with its reasons), "Do archiwizacji" (only the
+  // suspicious ones) and "Zarchiwizowani". The counts of the last two, without the search, label their tabs.
+  app.get<{ Querystring: { q?: string; page?: number; pageSize?: number; view?: "all" | "suspect" | "archived" } }>(
     "/api/patients/list",
     { config: { access: "staff" },
       preHandler: guard(ALL),
@@ -504,6 +523,7 @@ export function buildApp(db: Db, opts: AppOptions = {}): FastifyInstance {
             q: { type: "string", maxLength: 100 },
             page: { type: "integer", minimum: 1, default: 1 },
             pageSize: { type: "integer", minimum: 1, maximum: 100, default: 25 },
+            view: { type: "string", enum: ["all", "suspect", "archived"], default: "all" },
           },
         },
       },
@@ -511,19 +531,69 @@ export function buildApp(db: Db, opts: AppOptions = {}): FastifyInstance {
     async (req) => {
       const page = req.query.page ?? 1;
       const pageSize = req.query.pageSize ?? 25;
+      const view = req.query.view ?? "all";
       const { where, params } = patientFilter(req.query.q ?? "");
-      const [list, count] = await Promise.all([
+      const search = where ? `(${where.replace(/^WHERE /, "")})` : "TRUE";
+      const from = `(SELECT ${PATIENT_SUMMARY_COLUMNS}, pesel, card_number, archived_at, ${SUSPECT_SQL} AS suspect
+                       FROM patients) p`;
+      const inView = {
+        all: "archived_at IS NULL",
+        suspect: "archived_at IS NULL AND cardinality(suspect) > 0",
+        archived: "archived_at IS NOT NULL",
+      }[view];
+      const order = view === "all" ? "cardinality(suspect) > 0, " : view === "archived" ? "archived_at DESC, " : "";
+      const [list, count, tabs] = await Promise.all([
         db.query(
-          `SELECT ${PATIENT_SUMMARY_COLUMNS} FROM patients ${where}
-            ORDER BY lower(last_name), lower(first_name), id
+          `SELECT * FROM ${from} WHERE ${inView} AND ${search}
+            ORDER BY ${order}lower(last_name), lower(first_name), id
             LIMIT $${params.length + 1} OFFSET $${params.length + 2}`,
           [...params, pageSize, (page - 1) * pageSize],
         ),
-        db.query(`SELECT count(*)::int AS n FROM patients ${where}`, params),
+        db.query(`SELECT count(*)::int AS n FROM ${from} WHERE ${inView} AND ${search}`, params),
+        db.query(
+          `SELECT count(*) FILTER (WHERE archived_at IS NULL AND cardinality(suspect) > 0)::int AS suspect,
+                  count(*) FILTER (WHERE archived_at IS NOT NULL)::int AS archived
+             FROM ${from}`,
+        ),
       ]);
-      return { items: list.rows.map(patientSummary), total: count.rows[0].n, page, pageSize };
+      return {
+        items: list.rows.map((r) => ({
+          ...patientSummary(r),
+          suspect: r.suspect as string[],
+          archivedAt: r.archived_at instanceof Date ? r.archived_at.toISOString() : null,
+        })),
+        total: count.rows[0].n,
+        page,
+        pageSize,
+        counts: tabs.rows[0] as { suspect: number; archived: number },
+      };
     },
   );
+
+  // "Archiwizuj" / "Przywróć" (admins): takes a patient off the list, or puts them back. Nothing is deleted: the
+  // card, visits and history stay, and the card still opens from a visit or its address.
+  const archiveRoute = {
+    config: { access: "staff", audited: true },
+    preHandler: guard(ADMIN),
+    schema: { params: { type: "object", properties: { id: { type: "integer" } } } },
+  } as const;
+  app.post<{ Params: { id: number } }>("/api/patients/:id/archive", archiveRoute, async (req, reply) => {
+    const { rowCount } = await db.query(
+      "UPDATE patients SET archived_at = coalesce(archived_at, now()), archived_by = coalesce(archived_by, $2) WHERE id = $1",
+      [req.params.id, req.user!.id],
+    );
+    if (!rowCount) return reply.code(404).send({ error: "Nie ma takiego pacjenta." });
+    await audit(db, req.user!.id, "patient.archive", "patient", req.params.id);
+    return { ok: true };
+  });
+  app.delete<{ Params: { id: number } }>("/api/patients/:id/archive", archiveRoute, async (req, reply) => {
+    const { rowCount } = await db.query("UPDATE patients SET archived_at = NULL, archived_by = NULL WHERE id = $1", [
+      req.params.id,
+    ]);
+    if (!rowCount) return reply.code(404).send({ error: "Nie ma takiego pacjenta." });
+    await audit(db, req.user!.id, "patient.restore", "patient", req.params.id);
+    return { ok: true };
+  });
 
   // The search box in the calendar bar ("who is calling?"): a few patients by name or phone digits,
   // each with their next visits (from today on, not cancelled) and the date of their last visit.
