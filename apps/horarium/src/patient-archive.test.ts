@@ -77,8 +77,12 @@ describe("podejrzani pacjenci i archiwizacja", { skip: TEST_DATABASE_URL ? false
       noName: ["firstName", "lastName"],
     });
     const order = all.items.map((p: { id: number }) => p.id);
-    // Clean ones first, alphabetically; then the suspicious, alphabetically too.
-    assert.deepEqual(order, [ids.booked, ids.cancelled, ids.ok, ids.dashLast, ids.noName, ids.noPhone, ids.noFirst, ids.noVisit, ids.onlyDeleted]);
+    // Clean ones first, alphabetically; then the suspicious ones. Among those, names like " - " or "(brak nazwiska)"
+    // sort differently by database locale, so only the order of the ordinary surnames is checked.
+    assert.deepEqual(order.slice(0, 3), [ids.booked, ids.cancelled, ids.ok]);
+    assert.deepEqual(new Set(order.slice(3)), new Set([ids.dashLast, ids.noName, ids.noPhone, ids.noFirst, ids.noVisit, ids.onlyDeleted]));
+    const plain = order.filter((id: number) => [ids.noPhone, ids.noFirst, ids.noVisit, ids.onlyDeleted].includes(id));
+    assert.deepEqual(plain, [ids.noPhone, ids.noFirst, ids.noVisit, ids.onlyDeleted]);
     assert.deepEqual(all.counts, { suspect: 6, archived: 0 });
 
     const suspect = await list("&view=suspect");
