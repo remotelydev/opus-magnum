@@ -56,6 +56,7 @@ import {
   type CalendarSearch,
   type View,
 } from "./lib/routes.ts";
+import { readCompact, saveCompact } from "./lib/compact.ts";
 import { readCollapsed, saveCollapsed } from "./lib/sidebar.ts";
 import { ALL_SITES, calendarColumns, siteColor } from "./lib/sites.ts";
 import { addDays, formatDay, toClinicTime, todayInClinic } from "./lib/time.ts";
@@ -498,8 +499,10 @@ export function CalendarPage() {
   const all = site === ALL_SITES;
   const date = search.data ?? todayInClinic();
   // "Dzień": everyone at the site. "Tydzień": one person's seven days, in both clinics.
-  const mode: CalendarMode = search.widok ? (search.widok === "tydzien" ? "week" : "day") : readMode();
-  const week = mode === "week";
+  // "Kompaktowy" (a toggle beside the clinics): the day with narrow columns that all fit a phone's screen.
+  const compact = search.widok ? search.widok === "kompakt" : readCompact();
+  const mode: CalendarMode = search.widok && search.widok !== "kompakt" ? (search.widok === "tydzien" ? "week" : "day") : readMode();
+  const week = !compact && mode === "week";
   const weekStaff = search.osoba ?? null;
   // The visit whose panel is open: a link from the patient card, the search, or the user's own click.
   const focusVisit = search.wizyta ?? null;
@@ -516,6 +519,7 @@ export function CalendarPage() {
   const [moving, setMoving] = useState<Appointment | null>(null);
   const [showCancelled, setShowCancelled] = useRemembered("calendar.showCancelled", true);
   const day = useDayData(site, date, !week);
+  const monday = mondayOf(date);
 
   // Opened afresh (the menu, a jump to a visit) or back in the day view: no visit is waiting to be moved.
   useEffect(() => setMoving(null), [nav]);
@@ -566,16 +570,21 @@ export function CalendarPage() {
     const pick = (id: number | null | undefined) => (id ? staff.find((s) => s.id === id && s.active) : undefined);
     return pick(weekStaff) ?? pick(user.staffId) ?? columns[0]?.staff ?? siteStaff[0] ?? null;
   }, [staff, weekStaff, user.staffId, columns, siteStaff]);
-  const monday = mondayOf(date);
   const weekData = useWeekData(weekPerson?.id ?? null, monday, week);
   // The person picker: the site's people, plus the week's person when they belong to the other clinic.
   const pickable = weekPerson && !siteStaff.some((s) => s.id === weekPerson.id) ? [...siteStaff, weekPerson] : siteStaff;
   const setWeekStaff = (id: number) => setSearch({ osoba: id, wizyta: undefined });
 
+  const toggleCompact = () => {
+    saveCompact(!compact);
+    setMoving(null);
+    setSearch({ widok: compact ? "dzien" : "kompakt", wizyta: undefined });
+  };
   const chooseMode = (next: CalendarMode) => {
     saveMode(next);
     setMoving(null);
-    setSearch({ widok: next === "week" ? "tydzien" : "dzien", wizyta: undefined });
+    // Back to the day: narrow columns again when "Kompaktowy" is on.
+    setSearch({ widok: next === "week" ? "tydzien" : readCompact() ? "kompakt" : "dzien", wizyta: undefined });
   };
   const startReschedule = (a: Appointment) => {
     setMoving(a);
@@ -671,9 +680,9 @@ export function CalendarPage() {
               <button
                 key={m}
                 role="tab"
-                aria-selected={mode === m}
+                aria-selected={(week ? "week" : "day") === m}
                 onClick={() => chooseMode(m)}
-                className={`px-3 py-1 text-xs pointer-coarse:py-2 ${mode === m ? "bg-primary text-primary-foreground" : "bg-surface hover:bg-muted"}`}
+                className={`px-3 py-1 text-xs pointer-coarse:py-2 ${(week ? "week" : "day") === m ? "bg-primary text-primary-foreground" : "bg-surface hover:bg-muted"}`}
               >
                 {m === "day" ? "Dzień" : "Tydzień"}
               </button>
@@ -725,8 +734,24 @@ export function CalendarPage() {
             Pokaż odwołane
           </label>
         </div>
+        <div className="ml-auto flex items-center gap-2 max-sm:gap-1.5">
+        <button
+          type="button"
+          onClick={toggleCompact}
+          aria-pressed={compact}
+          title="Wąskie kolumny: wszyscy zaznaczeni naraz na ekranie telefonu"
+          className={`flex shrink-0 items-center gap-1.5 rounded-md border px-2 py-1 text-xs max-sm:gap-1 max-sm:px-1.5 pointer-coarse:py-2 ${compact ? "border-primary bg-primary-soft text-primary" : "border-input bg-surface hover:bg-muted"}`}
+        >
+          <span
+            className={`relative inline-block h-3 w-5 rounded-full transition-colors ${compact ? "bg-primary" : "bg-muted-foreground/40"}`}
+            aria-hidden="true"
+          >
+            <span className={`absolute top-0.5 size-2 rounded-full bg-white transition-all ${compact ? "left-2.5" : "left-0.5"}`} />
+          </span>
+          Kompaktowy
+        </button>
         <div
-          className="ml-auto flex overflow-hidden rounded-md border border-input"
+          className="flex overflow-hidden rounded-md border border-input"
           role="tablist"
           aria-label="Placówka"
         >
@@ -748,6 +773,7 @@ export function CalendarPage() {
               </button>
             );
           })}
+        </div>
         </div>
         <PatientSearch sites={sites} onOpenVisit={openVisit} onOpenPatient={(id) => openPatientCard(id)} />
       </header>
@@ -816,6 +842,7 @@ export function CalendarPage() {
           onOnly={showOnly}
           onShowAll={backFromOnly ? () => changeChoice(backFromOnly) : undefined}
           onOpenWeek={openWeekOf}
+          compact={compact}
           onShowEveryone={siteStaff.length ? () => changeChoice({ mode: "manual", ids: siteStaff.map((s) => s.id) }) : undefined}
         />
       </div>

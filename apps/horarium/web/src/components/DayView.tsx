@@ -5,7 +5,8 @@ import { useEffect, useMemo, useRef, useState, type CSSProperties, type DragEven
 import { useOnChange } from "../lib/useOnChange.ts";
 import { useRestoredScroll } from "../lib/view-memory.ts";
 import { api, isOverlap, SMS_REMINDER_LABEL, SMS_REMINDER_MARK, type Appointment, type ScheduleBlock, type Service, type Site, type Staff } from "../lib/api.ts";
-import { staffColor } from "../lib/columns.ts";
+import { staffColor, workHours } from "../lib/columns.ts";
+import { shortHours, shortName } from "../lib/compact.ts";
 import { ALL_SITES, siteColor, siteName, type CalendarColumn } from "../lib/sites.ts";
 import {
   DAY_END_MIN,
@@ -37,6 +38,10 @@ const PX_PER_MIN = calendar.pxPerMinute;
  *  rule, so the names always sit above their columns. */
 const COLUMN = "min-w-0 flex-1 basis-0";
 const ROW = "flex min-w-[calc(3.5rem+var(--cols)*9rem)] lg:min-w-[calc(3.5rem+var(--cols)*8rem)]";
+/** "Kompaktowy": every column fits the screen, however many there are (Versum's reception view). */
+const COMPACT_ROW = "flex";
+/** From this many columns on, a compact column is too narrow for text across: names and hours run up. */
+const UPRIGHT_FROM = 7;
 const HOURS = Array.from({ length: (DAY_END_MIN - DAY_START_MIN) / 60 }, (_, i) => DAY_START_MIN + i * 60);
 
 
@@ -81,6 +86,8 @@ interface Props {
   onShowAll?: () => void;
   /** One doctor shown alone: their week. */
   onOpenWeek?: (staffId: number) => void;
+  /** "Kompaktowy": narrow columns that all fit the screen, for a phone. */
+  compact?: boolean;
 }
 
 type Booking = { staffId: number; startMin: number; siteId: string | null; double?: boolean };
@@ -113,6 +120,7 @@ export function DayView({
   onOnly,
   onShowAll,
   onOpenWeek,
+  compact = false,
 }: Props) {
   const all = site === ALL_SITES;
   const [notice, setNotice] = useState<string | null>(null);
@@ -143,6 +151,11 @@ export function DayView({
   });
 
   // Each column's visits and hours.
+  // "Kompaktowy": each column's hours under the name, e.g. "8–14".
+  const dayHours = useMemo(() => (compact ? workHours(date, schedules) : new Map<number, string>()), [compact, date, schedules]);
+  const row = compact ? COMPACT_ROW : ROW;
+  const upright = compact && columns.length >= UPRIGHT_FROM;
+  const hourGutter = compact ? "w-9" : "w-12 sm:w-14";
   const byColumn = useMemo(() => {
     const map = new Map<string, { appts: Appointment[]; blocks: ScheduleBlock[] }>();
     for (const c of columns) {
@@ -257,12 +270,12 @@ export function DayView({
         <div
           ref={scroller}
           data-scroll-key="calendar-day"
-          className={`min-h-0 flex-1 overflow-auto overscroll-contain max-sm:snap-x max-sm:snap-mandatory max-sm:scroll-pl-12 ${columns.length ? "" : "hidden"}`}
+          className={`min-h-0 flex-1 overflow-auto overscroll-contain ${compact ? "" : "max-sm:snap-x max-sm:snap-mandatory max-sm:scroll-pl-12"} ${columns.length ? "" : "hidden"}`}
           style={{ "--cols": columns.length } as CSSProperties}
         >
           <div className={`sticky top-0 z-20 border-b border-border bg-surface`}>
-            <div className={ROW}>
-              <div className="sticky left-0 z-10 w-12 shrink-0 bg-surface sm:w-14" />
+            <div className={row}>
+              <div className={`sticky left-0 z-10 ${hourGutter} shrink-0 bg-surface`} />
               {columns.map((c) => {
                 // A tap on the name shows only that doctor (as Versum does); with one doctor left,
                 // the same tap, or "Wszyscy", brings the others back.
@@ -272,7 +285,26 @@ export function DayView({
                 const color = staffColor(c.staff);
                 // No hours entered for the day: said under the name, so a plain column is not taken for free time.
                 const noHours = !byColumn.get(c.key)!.blocks.some((b) => b.kind === "work");
-                const name = (
+                const [first, last] = shortName(c.staff.name);
+                const hoursText = shortHours(dayHours.get(c.staff.id) ?? "");
+                const name = compact ? (
+                  // Versum-like: first name over surname and the hours, or all of it running up when narrow.
+                  upright ? (
+                    // Narrow: the name and, beside it, the hours, both running up the column.
+                    <span className="mx-auto flex h-28 rotate-180 flex-col overflow-hidden text-[10px] leading-tight whitespace-nowrap [writing-mode:vertical-rl]">
+                      <span className="truncate">
+                        {first} {last}
+                      </span>
+                      <span className="truncate font-normal text-muted-foreground">{hoursText || (noHours ? "bez grafiku" : "")}</span>
+                    </span>
+                  ) : (
+                    <span className="block overflow-hidden text-[10px] leading-tight">
+                      <span className="block truncate">{first}</span>
+                      {last && <span className="block truncate">{last}</span>}
+                      <span className="block truncate font-normal text-muted-foreground">{hoursText || (noHours ? "bez grafiku" : "")}</span>
+                    </span>
+                  )
+                ) : (
                   <>
                     <span className="line-clamp-2">{c.staff.name}</span>
                     {noHours && <span className="block text-[10px] font-normal text-muted-foreground">bez grafiku</span>}
@@ -291,13 +323,13 @@ export function DayView({
                         onClick={action}
                         title={label}
                         aria-label={`${c.staff.name}. ${label}`}
-                        className="min-w-0 flex-1 px-2 py-1 text-left hover:bg-muted pointer-coarse:min-h-11 pointer-coarse:py-2"
+                        className={`min-w-0 flex-1 text-left hover:bg-muted ${compact ? "px-0.5 py-1" : "px-2 py-1 pointer-coarse:min-h-11 pointer-coarse:py-2"}`}
                         data-testid={`column-head-${c.key}`}
                       >
                         {name}
                       </button>
                     ) : (
-                      <span className="min-w-0 flex-1 px-2 py-1">{name}</span>
+                      <span className={`min-w-0 flex-1 ${compact ? "px-0.5 py-1" : "px-2 py-1"}`}>{name}</span>
                     )}
                     {alone && (onOpenWeek || onShowAll) && (
                       <div className="flex shrink-0 items-center gap-1 pr-1.5">
@@ -327,10 +359,10 @@ export function DayView({
               })}
             </div>
           </div>
-          <div className={`${ROW} relative`} style={{ height: (DAY_END_MIN - DAY_START_MIN) * PX_PER_MIN + 8 }}>
-            <div className="sticky left-0 z-[15] w-12 shrink-0 bg-surface text-[11px] text-muted-foreground sm:w-14">
+          <div className={`${row} relative`} style={{ height: (DAY_END_MIN - DAY_START_MIN) * PX_PER_MIN + 8 }}>
+            <div className={`sticky left-0 z-[15] ${hourGutter} shrink-0 bg-surface text-muted-foreground ${compact ? "text-[10px]" : "text-[11px]"}`}>
               {HOURS.map((h) => (
-                <div key={h} className="absolute right-1.5 sm:right-2" style={{ top: (h - DAY_START_MIN) * PX_PER_MIN + 2 }}>
+                <div key={h} className={`absolute ${compact ? "right-1" : "right-1.5 sm:right-2"}`} style={{ top: (h - DAY_START_MIN) * PX_PER_MIN + 2 }}>
                   {formatMinutes(h)}
                 </div>
               ))}
@@ -349,7 +381,8 @@ export function DayView({
               }));
               const placed = layoutVisits(items);
               // With editing, an empty strip on the right: a click there beside a visit books a double visit.
-              const gutter = canEdit ? DOUBLE_GUTTER_PX : 0;
+              // Too narrow for it in "Kompaktowy": a second visit is booked from the visit's panel there.
+              const gutter = canEdit && !compact ? DOUBLE_GUTTER_PX : 0;
               const color = staffColor(s);
               // With hours entered, the rest of the day is dark and hatched; without any, the column stays
               // plain (the header says "bez grafiku"), since nothing is known to be outside the hours.
@@ -357,7 +390,7 @@ export function DayView({
               return (
                 <div
                   key={c.key}
-                  className={`${COLUMN} relative mt-2 snap-start border-l border-border ${hasHours ? "calendar-off-hours" : "bg-calendar-on"}`}
+                  className={`${COLUMN} relative mt-2 border-l border-border ${compact ? "" : "snap-start"} ${hasHours ? "calendar-off-hours" : "bg-calendar-on"}`}
                   // The hatching outside the hours in the doctor's colour, as the clinic asked (not grey).
                   style={{ "--staff-color": color } as CSSProperties}
                   onClick={(e) => {
@@ -447,14 +480,14 @@ export function DayView({
                         hidePeek();
                         setSelected(a.id);
                       }}
-                      className={`absolute z-10 overflow-hidden rounded-sm border-l-4 px-1.5 py-0.5 text-left text-[11px] leading-tight shadow-sm ${
+                      className={`absolute z-10 overflow-hidden rounded-sm text-left leading-tight shadow-sm ${compact ? "border-l-2 px-0.5 text-[10px]" : "border-l-4 px-1.5 py-0.5 text-[11px]"} ${
                         isNote(a) ? NOTE_CLASSES : statusClasses(a.status)
                       } ${selected === a.id ? "ring-2 ring-ring" : ""} ${live ? "" : "whitespace-nowrap"}`}
                       style={{
                         top: top * PX_PER_MIN,
                         height: height * PX_PER_MIN - 1,
-                        left: `calc((100% - ${gutter}px) * ${left} + 2px)`,
-                        width: `calc((100% - ${gutter}px) * ${width} - 4px)`,
+                        left: `calc((100% - ${gutter}px) * ${left} + ${compact ? 1 : 2}px)`,
+                        width: `calc((100% - ${gutter}px) * ${width} - ${compact ? 2 : 4}px)`,
                         ...(live ? {} : { zIndex: 5 }),
                         // The stripe on the left edge in the doctor's colour, so in the combined calendar each
                         // visit says whose it is (the status shows in the tile's fill).
@@ -464,7 +497,10 @@ export function DayView({
                       data-appt={a.id}
                       data-kind={a.kind ?? "visit"}
                     >
-                      {isNote(a) ? (
+                      {compact ? (
+                        // Narrow: the start time only, and nothing at all once the columns run up; a tap opens the visit.
+                        !upright && <span className="font-medium">{formatMinutes(startMin)}</span>
+                      ) : isNote(a) ? (
                         // A note: its time, then the whole text, as many lines as the tile has room for.
                         <>
                           <span className="font-medium">
@@ -481,7 +517,7 @@ export function DayView({
                         {appointmentLabel(a)}
                       </span>
                       )}
-                      {all && !isNote(a) && (
+                      {!compact && all && !isNote(a) && (
                         // Both clinics: a dot in the clinic's colour (the stripe is the doctor's now).
                         <span
                           className="absolute top-1 right-1 size-2 rounded-full ring-1 ring-surface"
@@ -490,9 +526,9 @@ export function DayView({
                           data-site-dot
                         />
                       )}
-                      {a.status === "arrived" && <ArrivedMark />}
-                      {a.firstVisit && a.status !== "cancelled" && a.status !== "no_show" && <FirstVisitMark />}
-                      {a.patientNote && (
+                      {!compact && a.status === "arrived" && <ArrivedMark />}
+                      {!compact && a.firstVisit && a.status !== "cancelled" && a.status !== "no_show" && <FirstVisitMark />}
+                      {!compact && a.patientNote && (
                         <span
                           className="ml-1 font-semibold"
                           aria-label={`Notatka o pacjencie: ${a.patientNote}`}
@@ -501,17 +537,17 @@ export function DayView({
                           ✎
                         </span>
                       )}
-                      {a.smsReminder && (
+                      {!compact && a.smsReminder && (
                         <span className="ml-1 font-semibold" aria-label={SMS_REMINDER_LABEL[a.smsReminder]} data-sms={a.smsReminder}>
                           {SMS_REMINDER_MARK[a.smsReminder]}
                         </span>
                       )}
-                      {a.noSms && !a.smsReminder && (
+                      {!compact && a.noSms && !a.smsReminder && (
                         <span className="ml-1 font-semibold line-through" aria-label="Bez SMS dla tej wizyty" title="Bez SMS dla tej wizyty" data-no-sms>
                           ✉
                         </span>
                       )}
-                      {height >= 30 && !isNote(a) && (
+                      {!compact && height >= 30 && !isNote(a) && (
                         <span className="block truncate opacity-80">
                           {a.serviceName ?? (a.patientName ? a.title ?? "Usługa spoza cennika" : "")}
                           {a.source === "bot" ? " · bot" : ""}
