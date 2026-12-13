@@ -94,11 +94,26 @@ export function registerFeedback(
     }));
   });
 
-  // Posts nobody has answered yet: a number on the menu item for admins.
-  app.get("/api/feedback/count", { config: { access: "staff" }, preHandler: guards.all }, async () => {
-    const { rows } = await db.query<{ n: number }>("SELECT count(*)::int AS n FROM feedback_posts WHERE status = 'new'");
-    return { new: rows[0].n };
+  // Posts nobody has answered yet (a number on the menu item for admins), and whether this login has opened
+  // the page at all (a green "NEW" on the menu item until it has).
+  app.get("/api/feedback/count", { config: { access: "staff" }, preHandler: guards.all }, async (req) => {
+    const { rows } = await db.query<{ n: number; seen: boolean }>(
+      `SELECT (SELECT count(*)::int FROM feedback_posts WHERE status = 'new') AS n,
+              (SELECT feedback_seen_at IS NOT NULL FROM users WHERE id = $1) AS seen`,
+      [req.user!.id],
+    );
+    return { new: rows[0].n, seen: rows[0].seen ?? true };
   });
+
+  // The page was opened: the "NEW" goes away for this login, on every computer.
+  app.post(
+    "/api/feedback/seen",
+    { config: { access: "staff", audited: "only hides the menu's NEW mark for this login" }, preHandler: guards.all },
+    async (req) => {
+      await db.query("UPDATE users SET feedback_seen_at = now() WHERE id = $1 AND feedback_seen_at IS NULL", [req.user!.id]);
+      return { ok: true };
+    },
+  );
 
   app.post<{ Body: { kind?: (typeof FEEDBACK_KINDS)[number]; body: string } }>(
     "/api/feedback",

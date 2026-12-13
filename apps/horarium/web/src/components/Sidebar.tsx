@@ -52,7 +52,10 @@ export function Sidebar({
   botCount = 0,
   smsCount = 0,
   feedbackCount = 0,
+  feedbackNew = false,
 }: {
+  /** This login has not opened "Pomysły i uwagi" yet: a green "NEW" on the item. */
+  feedbackNew?: boolean;
   /** Posts on "Pomysły i uwagi" nobody has answered yet (admins only): a number on the item. */
   feedbackCount?: number;
   /** Requests from the reception bot nobody has handled yet: a number on "Od bota". */
@@ -180,6 +183,7 @@ export function Sidebar({
           href={VIEW_PATH.feedback}
           onClick={() => onView("feedback")}
           badge={feedbackCount}
+          isNew={feedbackNew}
         />
         <div
           className={cx("mb-1 flex items-center gap-2.5 rounded-md py-1.5", collapsed ? "justify-center" : "px-2")}
@@ -229,7 +233,10 @@ function Item({
   badge,
   badgeLabel = "nowych",
   href,
+  isNew = false,
 }: {
+  /** A section this login has not opened yet: a green "NEW" (a green dot when the panel is collapsed). */
+  isNew?: boolean;
   /** A section's address: a real link, so a middle click or Ctrl+click opens it in a new tab. */
   href?: string;
   badge?: number;
@@ -269,8 +276,23 @@ function Item({
       <span className="relative shrink-0">
         <Icon className="size-5" aria-hidden="true" />
         {collapsed && !!badge && <span className="absolute -top-1 -right-1 size-2.5 rounded-full bg-destructive" aria-hidden="true" />}
+        {collapsed && isNew && !badge && (
+          <span className="absolute -top-1 -right-1 size-2.5 rounded-full bg-emerald-500" aria-hidden="true" />
+        )}
       </span>
       {!collapsed && <span className="truncate">{label}</span>}
+      {isNew && (
+        <span
+          className={cx(
+            "rounded-full bg-emerald-600 px-1.5 text-[10px] font-bold leading-5 tracking-wide text-white",
+            collapsed ? "sr-only" : "ml-auto",
+          )}
+          aria-label="nowość"
+          data-new
+        >
+          NEW
+        </span>
+      )}
       {!!badge && (
         <span
           className={cx("rounded-full bg-destructive px-1.5 text-[11px] font-semibold leading-5 text-white", collapsed ? "sr-only" : "ml-auto")}

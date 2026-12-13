@@ -273,6 +273,8 @@ function LoggedIn({ user, logout }: { user: User; logout: () => Promise<void> })
   const [smsCount, setSmsCount] = useState(0);
   // Posts on "Pomysły i uwagi" nobody has answered yet: a number for admins, who answer them.
   const [feedbackCount, setFeedbackCount] = useState(0);
+  // A green "NEW" on the item until this login first opens the page (remembered on the server, per login).
+  const [feedbackNew, setFeedbackNew] = useState(false);
   const desk = worksAtDesk(user.role);
   const refreshBotCount = useCallback(() => {
     if (desk) api.botRequestCount().then((c) => setBotCount(c.open)).catch(() => {});
@@ -282,7 +284,13 @@ function LoggedIn({ user, logout }: { user: User; logout: () => Promise<void> })
   }, [desk]);
   const isAdmin = user.role === "admin";
   const refreshFeedbackCount = useCallback(() => {
-    if (isAdmin) api.feedbackCount().then((c) => setFeedbackCount(c.new)).catch(() => {});
+    api
+      .feedbackCount()
+      .then((c) => {
+        setFeedbackCount(isAdmin ? c.new : 0);
+        setFeedbackNew(!c.seen);
+      })
+      .catch(() => {});
   }, [isAdmin]);
   useEffect(() => {
     const refresh = () => {
@@ -385,6 +393,7 @@ function LoggedIn({ user, logout }: { user: User; logout: () => Promise<void> })
             botCount={botCount}
             smsCount={smsCount}
             feedbackCount={feedbackCount}
+            feedbackNew={feedbackNew}
           />
         </div>
         {menuOpen && (
@@ -401,6 +410,7 @@ function LoggedIn({ user, logout }: { user: User; logout: () => Promise<void> })
               botCount={botCount}
               smsCount={smsCount}
               feedbackCount={feedbackCount}
+            feedbackNew={feedbackNew}
             />
           </div>
         )}
