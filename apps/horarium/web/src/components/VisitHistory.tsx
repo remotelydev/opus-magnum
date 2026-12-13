@@ -53,8 +53,19 @@ export function VisitHistory({ visits, staff, sites, limit, compact = false, onO
                   {formatDate(t.date)}, {formatMinutes(t.minutes)}
                 </span>
               )}
-              <span className="min-w-0 flex-1 font-medium">{a.serviceName ?? a.title ?? "Wizyta"}</span>
-              {!compact && <StatusBadge status={a.status} />}
+              {compact ? (
+                <span className="min-w-0 flex-1 font-medium">{a.serviceName ?? a.title ?? "Wizyta"}</span>
+              ) : (
+                <>
+                  {/* Date and status on the first line, the service on its own line below, so a narrow column reads cleanly. */}
+                  <span className="ml-auto">
+                    <StatusBadge status={a.status} />
+                  </span>
+                  <span className="basis-full font-medium" data-testid="visit-service">
+                    {a.serviceName ?? a.title ?? "Wizyta"}
+                  </span>
+                </>
+              )}
             </div>
             <div className={`space-y-1 ${pad} ${compact ? "py-1.5" : "py-2"}`}>
               <p className="text-muted-foreground">
