@@ -1027,6 +1027,28 @@ async function demoBotRequests(db: Db) {
   );
 }
 
+/** A few made-up posts on "Pomysły i uwagi", one in each state. Added once. */
+async function demoFeedback(db: Pick<Db, "query">) {
+  const has = await db.query("SELECT 1 FROM feedback_posts LIMIT 1");
+  if (has.rowCount) return;
+  const id = async (login: string) => (await db.query("SELECT id FROM users WHERE login = $1", [login])).rows[0]?.id ?? null;
+  const [recepcja, lekarz, higienistka, bartosz] = await Promise.all(["recepcja", "lekarz", "higienistka", "bartosz"].map(id));
+  const posts: [string, string, number | null, string, string, string | null, number][] = [
+    ["idea", "Przy umawianiu wizyty chciałabym od razu widzieć numer telefonu pacjenta, bez otwierania karty.", recepcja, "new", "", null, 40],
+    ["problem", "Na tablecie w gabinecie 2 terminarz czasem nie przewija się w dół po dotknięciu.", higienistka, "in_progress", "", null, 60 * 26],
+    ["idea", "Ciemny motyw także na wydruku karty pacjenta.", lekarz, "rejected", "Wydruk zostaje jasny: ciemne tło zużywa dużo tonera i gorzej się czyta na papierze.", bartosz, 60 * 24 * 4],
+    ["idea", "Liczba nieobsłużonych zgłoszeń od bota przy pozycji w menu.", recepcja, "done", "Jest od wersji z piątku: czerwona liczba przy „Od bota”.", bartosz, 60 * 24 * 9],
+  ];
+  for (const [kind, body, author, status, answer, answeredBy, minutesAgo] of posts) {
+    await db.query(
+      `INSERT INTO feedback_posts (kind, body, author_id, status, answer, answered_by, answered_at, created_at)
+       VALUES ($1, $2, $3, $4, $5, $6, CASE WHEN $6::int IS NULL THEN NULL ELSE now() - $7 * interval '1 minute' / 2 END,
+               now() - $7 * interval '1 minute')`,
+      [kind, body, author, status, answer || null, answeredBy, minutesAgo],
+    );
+  }
+}
+
 /** Demo logins, all with the demo password: reception, admin, Bartosz (admin who also sees the reports the
  *  clinic does not use yet), a doctor tied to the first person in the calendar, and a hygienist tied to the first
  *  hygienist (both close their own visits). "nowy" is a login made on the server with a temporary password: it
@@ -1083,6 +1105,7 @@ try {
       await demoScheduleNotes(db);
       await demoMedical(db);
       await demoTreatmentPlans(db);
+      await demoFeedback(db);
       console.log("demo data already at full scale");
       process.exit(0);
     }
@@ -1116,6 +1139,7 @@ try {
   await demoPatientNotes(db);
   await demoScheduleNotes(db);
   await demoTreatmentPlans(db);
+  await demoFeedback(db);
   console.log(
     `demo data: ${counts.staff} staff, ${counts.services} services, ${counts.patients} patients, ${counts.visits} visits, logins recepcja/admin/bartosz/lekarz/higienistka/nowy`,
   );

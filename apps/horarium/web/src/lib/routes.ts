@@ -13,6 +13,7 @@ export type View =
   | "sms"
   | "stats"
   | "trash"
+  | "feedback"
   | "services"
   | "staff"
   | "schedule"
@@ -28,6 +29,7 @@ export const VIEW_PATH: Record<View, string> = {
   sms: "/sms",
   stats: "/statystyki",
   trash: "/kosz",
+  feedback: "/pomysly",
   schedule: "/ustawienia/grafik",
   staff: "/ustawienia/pracownicy",
   opening: "/ustawienia/godziny",
@@ -44,6 +46,7 @@ export const VIEW_TITLE: Record<View, string> = {
   sms: "Przypomnienia SMS",
   stats: "Statystyki",
   trash: "Kosz",
+  feedback: "Pomysły i uwagi",
   schedule: "Grafik pracy",
   staff: "Pracownicy",
   opening: "Godziny otwarcia",
