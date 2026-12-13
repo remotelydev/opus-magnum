@@ -138,7 +138,7 @@ function DateField({
             onStep(e.key === "ArrowUp" ? 1 : -1);
           }
         }}
-        className={`h-8 w-[7.5rem] rounded-md border bg-surface pr-7 pl-2 tabular-nums pointer-coarse:h-9 ${bad ? "border-destructive outline-destructive" : "border-input"}`}
+        className={`h-7 w-[7.5rem] rounded-md border bg-surface pr-7 pl-2 tabular-nums pointer-coarse:h-9 ${bad ? "border-destructive outline-destructive" : "border-input"}`}
       />
       <button
         type="button"
