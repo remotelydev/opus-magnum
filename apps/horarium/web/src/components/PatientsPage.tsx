@@ -608,8 +608,9 @@ function PatientCardView({
       )}
 
       <div className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_20rem]">
-        {/* Always in view: first on a phone, a sticky column beside the card on a wide screen. */}
-        <aside className="order-first lg:order-last lg:sticky lg:top-0 lg:self-start">
+        {/* Always in view: first on a phone, a sticky column beside the card on a wide screen, with the upcoming
+            visits under the medical panel. The column scrolls on its own when a long list does not fit the screen. */}
+        <aside className="order-first space-y-6 lg:order-last lg:sticky lg:top-0 lg:max-h-dvh lg:self-start lg:overflow-y-auto">
           <MedicalPanel
             patientId={card.id}
             medical={card.medical}
@@ -617,6 +618,10 @@ function PatientCardView({
             canEdit
             onSaved={(medical) => setCard({ ...card, medical })}
           />
+          <section className="space-y-2" data-testid="upcoming-visits">
+            <h2 className="text-sm font-medium">Nadchodzące wizyty</h2>
+            {upcoming.length ? visitList(upcoming) : <p className="text-sm text-muted-foreground">Brak.</p>}
+          </section>
         </aside>
         {/* "Plan leczenia" in the main column, the medical panel staying beside it. */}
         {tab === "plan" && (
@@ -665,11 +670,6 @@ function PatientCardView({
               />
             </section>
           )}
-
-          <section className="space-y-2">
-            <h2 className="text-sm font-medium">Nadchodzące wizyty</h2>
-            {upcoming.length ? visitList(upcoming) : <p className="text-sm text-muted-foreground">Brak.</p>}
-          </section>
 
           <section className="space-y-2">
             <h2 className="text-sm font-medium">Wcześniejsze wizyty ({past.length})</h2>
