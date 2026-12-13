@@ -422,9 +422,11 @@ export function WeekView({
                         {isNote(a) && <span aria-hidden="true">✎ </span>}
                         {formatMinutes(startMin)}
                       </span>{" "}
-                      {a.status === "tentative" && <TentativeMark />}<span className={isNote(a) ? "whitespace-pre-line" : ""}>{appointmentLabel(a)}</span>
+                      {a.status === "tentative" && <TentativeMark />}<span className={isNote(a) ? "whitespace-pre-line" : ""}>
+                        {appointmentLabel(a)}
+                        {a.firstVisit && a.status !== "cancelled" && a.status !== "no_show" && <FirstVisitMark />}
+                      </span>
                       {a.status === "arrived" && <ArrivedMark />}
-                      {a.firstVisit && a.status !== "cancelled" && a.status !== "no_show" && <FirstVisitMark />}
                       {a.smsReminder && (
                         <span className="ml-1 font-semibold" aria-label={SMS_REMINDER_LABEL[a.smsReminder]}>
                           {SMS_REMINDER_MARK[a.smsReminder]}

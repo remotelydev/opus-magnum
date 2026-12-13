@@ -150,6 +150,24 @@ export function DayView({
     el.scrollIntoView({ block: "center", inline: "center" });
   });
 
+  // Opened on a day (not on one visit, not back from the card): start where the work is. Today, an hour before
+  // now; other days, at the first working hour, so the empty early morning does not take the screen.
+  const scrolledDay = useRef<string | null>(null);
+  useEffect(() => {
+    const el = scroller.current;
+    if (!el || initialSelected || restored || scrolledDay.current === date || columns.length === 0) return;
+    const shown = new Set(columns.map((c) => c.staff.id));
+    const starts = schedules
+      .filter((b) => b.kind === "work" && shown.has(b.staffId) && toClinicTime(b.startsAt).date === date)
+      .map((b) => toClinicTime(b.startsAt).minutes);
+    const now = toClinicTime(new Date());
+    const target =
+      now.date === date && now.minutes > DAY_START_MIN ? now.minutes - 60 : starts.length ? Math.min(...starts) - 15 : null;
+    if (target === null) return;
+    scrolledDay.current = date;
+    el.scrollTop = Math.max(0, (target - DAY_START_MIN) * PX_PER_MIN);
+  }, [date, columns, schedules, initialSelected, restored]);
+
   // Each column's visits and hours.
   // "Kompaktowy": each column's hours under the name, e.g. "8–14".
   const dayHours = useMemo(() => (compact ? workHours(date, schedules) : new Map<number, string>()), [compact, date, schedules]);
@@ -515,6 +533,7 @@ export function DayView({
                         {formatMinutes(startMin)}–{formatMinutes(endMin)}{" "}
                         {a.status === "tentative" && <TentativeMark />}
                         {appointmentLabel(a)}
+                        {!compact && a.firstVisit && a.status !== "cancelled" && a.status !== "no_show" && <FirstVisitMark />}
                       </span>
                       )}
                       {!compact && all && !isNote(a) && (
@@ -527,7 +546,6 @@ export function DayView({
                         />
                       )}
                       {!compact && a.status === "arrived" && <ArrivedMark />}
-                      {!compact && a.firstVisit && a.status !== "cancelled" && a.status !== "no_show" && <FirstVisitMark />}
                       {!compact && a.patientNote && (
                         <span
                           className="ml-1 font-semibold"

@@ -25,6 +25,29 @@ export function statusActions(status: AppointmentStatus, hasPatient: boolean, da
   return hasPatient && dayStarted && (status === "booked" || status === "confirmed") ? ["arrived", ...others] : others;
 }
 
+/**
+ * What a status button says: a verb for what it does, not the status it sets ("Odwołana" on a red button read
+ * as the visit's state). "booked" undoes: a confirmation, or a cancellation / no-show.
+ */
+export function statusActionLabel(target: AppointmentStatus, current: AppointmentStatus): string {
+  switch (target) {
+    case "arrived":
+      return "Pacjent przyszedł";
+    case "confirmed":
+      return "Potwierdź";
+    case "cancelled":
+      return "Odwołaj";
+    case "no_show":
+      return "Nie przyszedł";
+    case "done":
+      return "Zakończ";
+    case "booked":
+      return current === "confirmed" ? "Cofnij potwierdzenie" : current === "cancelled" || current === "no_show" ? "Przywróć wizytę" : "Przywróć";
+    default:
+      return target;
+  }
+}
+
 /** "Notatka w grafiku": a note in a doctor's column, with no patient (so no SMS) and no slot held. */
 export const isNote = (a: Pick<Appointment, "kind">) => a.kind === "note";
 

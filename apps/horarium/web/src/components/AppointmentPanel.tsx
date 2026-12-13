@@ -27,7 +27,7 @@ import { PatientNote } from "./PatientNote.tsx";
 import { PatientHistory } from "./PatientHistory.tsx";
 import { VisitHistory } from "./VisitHistory.tsx";
 import { formatMinutes, fromClinicTime, parseHhmm, toClinicTime } from "../lib/time.ts";
-import { isNote, statusActions } from "../lib/visits.ts";
+import { isNote, statusActionLabel, statusActions } from "../lib/visits.ts";
 import { useResizableWidth } from "../lib/useResizableWidth.ts";
 import { NotePanel } from "./NotePanel.tsx";
 import { SmsLog } from "./SmsLog.tsx";
@@ -170,7 +170,9 @@ function VisitPanel({
     }
   };
 
+  // Saved when the field is left, as the note: no separate "Zapisz" buttons to forget.
   const saveTreatment = async () => {
+    if (treatment.trim() === (a.treatmentNotes ?? "").trim()) return;
     setBusy(true);
     setError(null);
     try {
@@ -246,7 +248,7 @@ function VisitPanel({
     <>
       {(showTreatment || canFinish || canCorrect) && (
         <section
-          className={`space-y-2 ${canFinish ? "rounded-lg border border-green-600/40 bg-green-50/70 p-3 dark:border-green-400/30 dark:bg-green-950/30" : ""}`}
+          className={`space-y-2 ${canFinish ? "rounded-lg border border-border p-3" : ""}`}
           data-testid="finish-visit"
         >
           {showTreatment && (
@@ -259,17 +261,14 @@ function VisitPanel({
                     rows={4}
                     value={treatment}
                     onChange={(e) => setTreatment(e.target.value)}
+                    onBlur={() => void saveTreatment()}
                     className="w-full rounded-md border border-input bg-surface px-3 py-2 text-sm"
                     placeholder="Co zostało zrobione, zalecenia, plan na następną wizytę"
+                    data-testid="treatment-notes"
                   />
-                  <Button
-                    size="sm"
-                    variant="outline"
-                    disabled={busy || treatment.trim() === (a.treatmentNotes ?? "")}
-                    onClick={saveTreatment}
-                  >
-                    Zapisz opis
-                  </Button>
+                  <p className="text-xs text-muted-foreground">
+                    {treatment.trim() === (a.treatmentNotes ?? "").trim() ? (a.treatmentNotes ? "Zapisany." : "Zapisuje się sam po wyjściu z pola.") : "Niezapisane zmiany: zapiszą się po wyjściu z pola."}
+                  </p>
                 </>
               ) : (
                 <p id="p-treatment" className="whitespace-pre-line">
@@ -279,16 +278,15 @@ function VisitPanel({
             </div>
           )}
           {canFinish && (
-            // Its own colour, not the teal of the other buttons (a Button variant would paint over it).
-            <button
-              type="button"
-              className="inline-flex h-11 w-full items-center justify-center gap-1.5 rounded-md bg-green-600 text-base font-semibold text-white shadow-sm transition-colors hover:bg-green-700 disabled:pointer-events-none disabled:opacity-50 dark:bg-green-500 dark:text-green-950 dark:hover:bg-green-400 pointer-coarse:h-12"
+            // The panel's one main action: the same colour as every other main action, and the only one this big.
+            <Button
+              className="h-11 w-full text-base font-semibold pointer-coarse:h-12"
               disabled={busy}
               onClick={() => setCheckout(true)}
               data-testid="finish-visit-button"
             >
-              ✓ Zakończ wizytę
-            </button>
+              Zakończ wizytę
+            </Button>
           )}
           {canCorrect && (
             <Button size="sm" variant="outline" disabled={busy} onClick={() => setCheckout(true)}>
@@ -441,12 +439,13 @@ function VisitPanel({
                 <Button
                   key={s}
                   size="sm"
-                  variant={s === "cancelled" ? "destructive" : s === "arrived" ? "primary" : "outline"}
+                  // Outlined verbs; only "Pacjent przyszedł" is filled, and red is kept for deleting.
+                  variant={s === "arrived" ? "primary" : "outline"}
                   disabled={busy}
                   onClick={() => run({ status: s }, s === "arrived" ? "Pacjent przyszedł: status Obecny." : `Status: ${STATUS_LABEL[s]}.`)}
                   data-status-action={s}
                 >
-                  {s === "arrived" ? "Pacjent przyszedł" : s === "booked" ? "Przywróć" : STATUS_LABEL[s]}
+                  {statusActionLabel(s, a.status)}
                 </Button>
               ))}
               {a.status === "arrived" && (
@@ -463,57 +462,6 @@ function VisitPanel({
         {canEdit && (
           <>
 
-            {a.patientId && a.status !== "done" && a.status !== "tentative" && (
-              <section data-testid="swap-patient">
-                {!swapping ? (
-                  <Button size="sm" variant="outline" disabled={busy} onClick={() => setSwapping(true)}>
-                    Zamień pacjenta…
-                  </Button>
-                ) : (
-                  <div className="space-y-2 rounded-md border border-border p-2">
-                    <PatientPicker
-                      label="Zamień na pacjenta"
-                      patient={swapTo}
-                      onPick={(p) => setSwapTo(p && p.id === a.patientId ? null : p)}
-                    />
-                    {swapTo && (
-                      <p>
-                        Ten sam termin, lekarz i usługa, ale dla: <strong>{swapTo.firstName} {swapTo.lastName}</strong> zamiast{" "}
-                        {a.patientName}.
-                      </p>
-                    )}
-                    <div className="flex gap-2">
-                      <Button size="sm" disabled={busy || !swapTo} onClick={swapPatient}>
-                        Zamień
-                      </Button>
-                      <Button
-                        size="sm"
-                        variant="outline"
-                        disabled={busy}
-                        onClick={() => {
-                          setSwapping(false);
-                          setSwapTo(null);
-                        }}
-                      >
-                        Anuluj
-                      </Button>
-                    </div>
-                  </div>
-                )}
-              </section>
-            )}
-
-            {onBookAlongside && a.status !== "cancelled" && a.status !== "no_show" && (
-              <section>
-                <Button size="sm" variant="outline" disabled={busy} onClick={() => onBookAlongside(a)} data-testid="book-alongside">
-                  + Druga wizyta w tym czasie
-                </Button>
-                <p className="mt-1 text-xs text-muted-foreground">
-                  Podwójna wizyta u {doctor || "tego lekarza"}, obok tej (np. drugi fotel, asystentka).
-                </p>
-              </section>
-            )}
-
             {onBookInPlace && (a.status === "cancelled" || a.status === "no_show") && (
               <section>
                 <Button size="sm" disabled={busy} onClick={() => onBookInPlace(a)} data-testid="book-in-place">
@@ -527,7 +475,7 @@ function VisitPanel({
 
             {onReschedule && a.status !== "done" && a.status !== "cancelled" && (
               <section>
-                <Button size="sm" disabled={busy} onClick={() => onReschedule(a)}>
+                <Button size="sm" variant="outline" disabled={busy} onClick={() => onReschedule(a)}>
                   Zmień termin
                 </Button>
                 <p className="mt-1 text-xs text-muted-foreground">
@@ -536,61 +484,119 @@ function VisitPanel({
               </section>
             )}
 
-            <section className="space-y-2">
-              <div className="grid grid-cols-2 gap-2">
-                <div className="space-y-1">
-                  <Label htmlFor="p-time">Godzina</Label>
-                  <Input id="p-time" value={time} onChange={(e) => setTime(e.target.value)} />
-                </div>
-                <div className="space-y-1">
-                  <Label htmlFor="p-len">Czas (min)</Label>
-                  <Input
-                    id="p-len"
-                    type="number"
-                    min={5}
-                    step={5}
-                    value={length}
-                    onChange={(e) => setLength(Number(e.target.value))}
-                  />
-                </div>
-              </div>
-              <Button size="sm" variant="outline" disabled={busy} onClick={saveTime}>
-                Zapisz godzinę
-              </Button>
-            </section>
-
             <section className="space-y-1">
               <Label htmlFor="p-notes">Notatka</Label>
-              <Input id="p-notes" value={notes} onChange={(e) => setNotes(e.target.value)} />
-              <Button
-                size="sm"
-                variant="outline"
-                disabled={busy || notes === (a.notes ?? "")}
-                onClick={() => run({ notes: notes.trim() || null }, "Zapisano notatkę.")}
-              >
-                Zapisz notatkę
-              </Button>
+              <Input
+                id="p-notes"
+                value={notes}
+                onChange={(e) => setNotes(e.target.value)}
+                onBlur={() => {
+                  if (notes.trim() !== (a.notes ?? "").trim()) void run({ notes: notes.trim() || null }, "Zapisano notatkę.");
+                }}
+                onKeyDown={(e) => e.key === "Enter" && e.currentTarget.blur()}
+                placeholder="Zapisuje się sama po wyjściu z pola"
+              />
             </section>
 
-            <section className="border-t border-border pt-3" data-testid="delete-visit">
-              {confirmDelete ? (
-                <div className="space-y-2 rounded-md border border-destructive/40 bg-destructive/5 p-2">
-                  <p>Usunąć tę wizytę? Zniknie z terminarza, ale zostanie w koszu i można ją stamtąd przywrócić.</p>
-                  <div className="flex gap-2">
-                    <Button size="sm" variant="destructive" disabled={busy} onClick={deleteVisit}>
-                      Usuń wizytę
-                    </Button>
-                    <Button size="sm" variant="outline" disabled={busy} onClick={() => setConfirmDelete(false)}>
-                      Nie usuwaj
-                    </Button>
+            {/* Rarely used: kept out of the way so the panel fits on one screen. */}
+            <details className="border-t border-border pt-3" data-testid="visit-more">
+              <summary className="cursor-pointer text-xs font-medium text-muted-foreground">Więcej: godzina, zamiana pacjenta, druga wizyta, usunięcie</summary>
+              <div className="mt-3 space-y-4">
+                <section className="space-y-2">
+                  <div className="grid grid-cols-2 gap-2">
+                    <div className="space-y-1">
+                      <Label htmlFor="p-time">Godzina</Label>
+                      <Input id="p-time" value={time} onChange={(e) => setTime(e.target.value)} />
+                    </div>
+                    <div className="space-y-1">
+                      <Label htmlFor="p-len">Czas (min)</Label>
+                      <Input
+                        id="p-len"
+                        type="number"
+                        min={5}
+                        step={5}
+                        value={length}
+                        onChange={(e) => setLength(Number(e.target.value))}
+                      />
+                    </div>
                   </div>
-                </div>
-              ) : (
-                <Button size="sm" variant="outline" disabled={busy} onClick={() => setConfirmDelete(true)} className="text-destructive">
-                  Usuń wizytę…
-                </Button>
-              )}
-            </section>
+                  <Button size="sm" variant="outline" disabled={busy} onClick={saveTime}>
+                    Zmień godzinę…
+                  </Button>
+                </section>
+
+                {a.patientId && a.status !== "done" && a.status !== "tentative" && (
+                  <section data-testid="swap-patient">
+                    {!swapping ? (
+                      <Button size="sm" variant="outline" disabled={busy} onClick={() => setSwapping(true)}>
+                        Zamień pacjenta…
+                      </Button>
+                    ) : (
+                      <div className="space-y-2 rounded-md border border-border p-2">
+                        <PatientPicker
+                          label="Zamień na pacjenta"
+                          patient={swapTo}
+                          onPick={(p) => setSwapTo(p && p.id === a.patientId ? null : p)}
+                        />
+                        {swapTo && (
+                          <p>
+                            Ten sam termin, lekarz i usługa, ale dla: <strong>{swapTo.firstName} {swapTo.lastName}</strong> zamiast{" "}
+                            {a.patientName}.
+                          </p>
+                        )}
+                        <div className="flex gap-2">
+                          <Button size="sm" disabled={busy || !swapTo} onClick={swapPatient}>
+                            Zamień
+                          </Button>
+                          <Button
+                            size="sm"
+                            variant="outline"
+                            disabled={busy}
+                            onClick={() => {
+                              setSwapping(false);
+                              setSwapTo(null);
+                            }}
+                          >
+                            Anuluj
+                          </Button>
+                        </div>
+                      </div>
+                    )}
+                  </section>
+                )}
+
+                {onBookAlongside && a.status !== "cancelled" && a.status !== "no_show" && (
+                  <section>
+                    <Button size="sm" variant="outline" disabled={busy} onClick={() => onBookAlongside(a)} data-testid="book-alongside">
+                      + Druga wizyta w tym czasie
+                    </Button>
+                    <p className="mt-1 text-xs text-muted-foreground">
+                      Podwójna wizyta u {doctor || "tego lekarza"}, obok tej (np. drugi fotel, asystentka).
+                    </p>
+                  </section>
+                )}
+
+                <section className="border-t border-border pt-3" data-testid="delete-visit">
+                  {confirmDelete ? (
+                    <div className="space-y-2 rounded-md border border-destructive/40 bg-destructive/5 p-2">
+                      <p>Usunąć tę wizytę? Zniknie z terminarza, ale zostanie w koszu i można ją stamtąd przywrócić.</p>
+                      <div className="flex gap-2">
+                        <Button size="sm" variant="destructive" disabled={busy} onClick={deleteVisit}>
+                          Usuń wizytę
+                        </Button>
+                        <Button size="sm" variant="outline" disabled={busy} onClick={() => setConfirmDelete(false)}>
+                          Nie usuwaj
+                        </Button>
+                      </div>
+                    </div>
+                  ) : (
+                    <Button size="sm" variant="outline" disabled={busy} onClick={() => setConfirmDelete(true)} className="text-destructive">
+                      Usuń wizytę…
+                    </Button>
+                  )}
+                </section>
+              </div>
+            </details>
           </>
         )}
 

@@ -60,7 +60,7 @@ export function BotConfirm({
           <p>
             Dzwonił(a): <strong>{caller.name}</strong>, <a href={`tel:${caller.phone}`}>{caller.phone}</a>
             {caller.urgent && <span className="ml-1 rounded-sm bg-destructive px-1 text-[10px] font-semibold uppercase text-white">pilne</span>}
-            {caller.returning === true && <span className="text-muted-foreground"> · był(a) już u nas</span>}
+            {caller.returning === true && <span className="text-muted-foreground"> · stały pacjent</span>}
             {caller.returning === false && <span className="text-muted-foreground"> · nowy pacjent</span>}
           </p>
           {caller.preferred && <p className="text-muted-foreground">Prosił(a) o: {caller.preferred}</p>}

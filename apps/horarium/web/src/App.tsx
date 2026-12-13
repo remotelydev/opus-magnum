@@ -11,6 +11,7 @@ import { FeedbackPage } from "./components/FeedbackPage.tsx";
 import { IntakePage } from "./components/IntakePage.tsx";
 import { BotRequestsPage } from "./components/BotRequestsPage.tsx";
 import { PatientsPage } from "./components/PatientsPage.tsx";
+import { CalendarLegend } from "./components/CalendarLegend.tsx";
 import { PatientSearch } from "./components/PatientSearch.tsx";
 import { TreatmentPlansPage } from "./components/TreatmentPlansPage.tsx";
 import { OpeningHoursPage } from "./components/OpeningHoursPage.tsx";
@@ -80,12 +81,19 @@ const SITE_KEY = "horarium.site";
 /** Whether the day-and-staff panel is shown beside the calendar on wide screens. */
 const DAY_PANEL_KEY = "horarium.dayPanel";
 
+/** Below this width the day-and-staff panel starts hidden, so the doctors' columns get the room. */
+const ROOMY_SCREEN_PX = 1600;
+
 function readPanelPinned(): boolean {
+  let saved: string | null = null;
   try {
-    return localStorage.getItem(DAY_PANEL_KEY) !== "hidden";
+    saved = localStorage.getItem(DAY_PANEL_KEY);
   } catch {
-    return true;
+    /* storage blocked */
   }
+  if (saved === "hidden") return false;
+  if (saved === "shown") return true;
+  return typeof window === "undefined" || window.innerWidth >= ROOMY_SCREEN_PX;
 }
 
 function readSite(): string | null {
@@ -654,7 +662,7 @@ export function CalendarPage() {
         </div>
       )}
       <header className="flex min-h-14 flex-wrap items-center gap-x-3 gap-y-2 border-b border-border bg-surface px-3 py-2 sm:px-4">
-        <h1 className={`mr-1 text-base font-semibold ${week ? "" : "capitalize"}`}>{week ? formatWeek(monday) : formatDay(date)}</h1>
+        <h1 className={`mr-1 text-base font-semibold max-sm:text-sm ${week ? "" : "first-letter:uppercase"}`}>{week ? formatWeek(monday) : formatDay(date)}</h1>
         <div className="flex items-center gap-1 max-sm:order-last max-sm:w-full">
           <Button
             variant="outline"
@@ -703,9 +711,10 @@ export function CalendarPage() {
             </select>
           ) : (
           <Button
-            variant={panelShown ? "primary" : "outline"}
+            // A toggle, not an action: pressed looks like "Kompaktowy", never like a filled main button.
+            variant="outline"
             size="sm"
-            className="ml-1 max-sm:ml-auto"
+            className={`ml-1 max-sm:ml-auto ${panelShown ? "border-primary bg-primary-soft text-primary hover:bg-primary-soft" : ""}`}
             onClick={togglePanel}
             aria-expanded={panelShown}
             title={panelShown ? "Ukryj panel dnia i pracowników" : "Wybierz dzień i pracowników"}
@@ -715,7 +724,8 @@ export function CalendarPage() {
           </Button>
           )}
         </div>
-        <div className="flex items-center gap-3 text-xs text-muted-foreground">
+        {/* On a phone this row gives way to the calendar itself (the switches are remembered from a bigger screen). */}
+        <div className="flex items-center gap-3 text-xs text-muted-foreground max-sm:hidden">
           {week ? (
             <span>{weekData.appointments.filter((a) => a.status !== "cancelled" && a.kind !== "note").length} wizyt w tygodniu</span>
           ) : (
@@ -733,6 +743,7 @@ export function CalendarPage() {
             <input type="checkbox" checked={showCancelled} onChange={(e) => setShowCancelled(e.target.checked)} />
             Pokaż odwołane
           </label>
+          <CalendarLegend />
         </div>
         <div className="ml-auto flex items-center gap-2 max-sm:gap-1.5">
         <button
@@ -740,7 +751,8 @@ export function CalendarPage() {
           onClick={toggleCompact}
           aria-pressed={compact}
           title="Wąskie kolumny: wszyscy zaznaczeni naraz na ekranie telefonu"
-          className={`flex shrink-0 items-center gap-1.5 rounded-md border px-2 py-1 text-xs max-sm:gap-1 max-sm:px-1.5 pointer-coarse:py-2 ${compact ? "border-primary bg-primary-soft text-primary" : "border-input bg-surface hover:bg-muted"}`}
+          // Narrow columns are for phones and tablets; on a big screen the switch only shows while it is on, to turn it off.
+          className={`flex shrink-0 items-center gap-1.5 rounded-md border px-2 py-1 text-xs max-sm:gap-1 max-sm:px-1.5 pointer-coarse:py-2 ${compact ? "border-primary bg-primary-soft text-primary" : "border-input bg-surface hover:bg-muted xl:hidden"}`}
         >
           <span
             className={`relative inline-block h-3 w-5 rounded-full transition-colors ${compact ? "bg-primary" : "bg-muted-foreground/40"}`}
@@ -756,7 +768,8 @@ export function CalendarPage() {
           aria-label="Placówka"
         >
           {[...sites, { id: ALL_SITES, name: "Wszystkie" }].map((s) => {
-            // Each clinic in its own colour, the same as on the calendar: filled when chosen, a dot otherwise.
+            // Each clinic keeps its colour as a dot, the same as on the calendar; the chosen one is filled with the
+            // app's one action colour, like "Dzień" / "Tydzień", so blue and orange only ever mean a clinic.
             const color = s.id === ALL_SITES ? null : siteColor(s.id);
             const on = s.id === site;
             return (
@@ -765,10 +778,9 @@ export function CalendarPage() {
                 role="tab"
                 aria-selected={on}
                 onClick={() => chooseSite(s.id)}
-                className={`flex items-center gap-1.5 px-3 py-1 text-xs pointer-coarse:py-2 ${on ? (color ? "text-white" : "bg-primary text-primary-foreground") : "bg-surface hover:bg-muted"}`}
-                style={on && color ? { background: color } : undefined}
+                className={`flex items-center gap-1.5 px-3 py-1 text-xs pointer-coarse:py-2 ${on ? "bg-primary text-primary-foreground" : "bg-surface hover:bg-muted"}`}
               >
-                {color && !on && <span className="size-2 rounded-full" style={{ background: color }} aria-hidden="true" />}
+                {color && <span className={`size-2 rounded-full ${on ? "ring-1 ring-white" : ""}`} style={{ background: color }} aria-hidden="true" />}
                 {s.name}
               </button>
             );
