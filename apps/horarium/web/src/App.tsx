@@ -3,6 +3,7 @@ import { ChevronLeftIcon, ChevronRightIcon } from "@heroicons/react/20/solid";
 import { UserGroupIcon } from "@heroicons/react/24/outline";
 import { Outlet, useLocation, useNavigate, useParams, useRouter, type HistoryState } from "@tanstack/react-router";
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { CompactView } from "./components/CompactView.tsx";
 import { DayStaffPanel } from "./components/DayStaffPanel.tsx";
 import { DayView } from "./components/DayView.tsx";
 import { WeekView } from "./components/WeekView.tsx";
@@ -56,6 +57,7 @@ import {
   type CalendarSearch,
   type View,
 } from "./lib/routes.ts";
+import { readCompact, saveCompact, workingInWeek } from "./lib/compact.ts";
 import { readCollapsed, saveCollapsed } from "./lib/sidebar.ts";
 import { ALL_SITES, calendarColumns, siteColor } from "./lib/sites.ts";
 import { addDays, formatDay, toClinicTime, todayInClinic } from "./lib/time.ts";
@@ -76,6 +78,8 @@ declare module "@tanstack/react-router" {
 }
 
 const SITE_KEY = "horarium.site";
+/** "Kompaktowy" lists no hours beside the names in the panel: they differ from day to day. */
+const NO_HOURS = new Map<number, string>();
 /** Whether the day-and-staff panel is shown beside the calendar on wide screens. */
 const DAY_PANEL_KEY = "horarium.dayPanel";
 
@@ -498,8 +502,10 @@ export function CalendarPage() {
   const all = site === ALL_SITES;
   const date = search.data ?? todayInClinic();
   // "Dzień": everyone at the site. "Tydzień": one person's seven days, in both clinics.
-  const mode: CalendarMode = search.widok ? (search.widok === "tydzien" ? "week" : "day") : readMode();
-  const week = mode === "week";
+  // "Kompaktowy" (a toggle beside the clinics) shows the ticked people's week instead of either.
+  const compact = search.widok ? search.widok === "kompakt" : readCompact();
+  const mode: CalendarMode = search.widok && search.widok !== "kompakt" ? (search.widok === "tydzien" ? "week" : "day") : readMode();
+  const week = !compact && mode === "week";
   const weekStaff = search.osoba ?? null;
   // The visit whose panel is open: a link from the patient card, the search, or the user's own click.
   const focusVisit = search.wizyta ?? null;
@@ -515,7 +521,9 @@ export function CalendarPage() {
   // "Zmień termin" in a visit: the week of its doctor, waiting for the new slot.
   const [moving, setMoving] = useState<Appointment | null>(null);
   const [showCancelled, setShowCancelled] = useRemembered("calendar.showCancelled", true);
-  const day = useDayData(site, date, !week);
+  const day = useDayData(site, date, !week && !compact);
+  const monday = mondayOf(date);
+  const range = useDayData(site, monday, compact, 7);
 
   // Opened afresh (the menu, a jump to a visit) or back in the day view: no visit is waiting to be moved.
   useEffect(() => setMoving(null), [nav]);
@@ -556,7 +564,16 @@ export function CalendarPage() {
     return (lastWorking.current = workingIds(date, day.schedules, day.appointments));
   }, [day.loaded, day.schedules, day.appointments, date]);
   const hours = useMemo(() => workHours(date, day.schedules), [date, day.schedules]);
-  const selected = useMemo(() => selectedIds(siteStaff, choice, working), [siteStaff, choice, working]);
+  // "Kompaktowy" ticks by the week: whoever works or is booked on any of its days.
+  const lastWeekWorking = useRef<Set<number>>(new Set());
+  const weekWorking = useMemo(() => {
+    if (!range.loaded) return lastWeekWorking.current;
+    return (lastWeekWorking.current = workingInWeek(monday, range.schedules, range.appointments));
+  }, [range.loaded, range.schedules, range.appointments, monday]);
+  const selected = useMemo(
+    () => selectedIds(siteStaff, choice, compact ? weekWorking : working),
+    [siteStaff, choice, compact, weekWorking, working],
+  );
   const columns = useMemo(
     () => calendarColumns(siteStaff.filter((s) => selected.has(s.id))),
     [siteStaff, selected],
@@ -566,12 +583,16 @@ export function CalendarPage() {
     const pick = (id: number | null | undefined) => (id ? staff.find((s) => s.id === id && s.active) : undefined);
     return pick(weekStaff) ?? pick(user.staffId) ?? columns[0]?.staff ?? siteStaff[0] ?? null;
   }, [staff, weekStaff, user.staffId, columns, siteStaff]);
-  const monday = mondayOf(date);
   const weekData = useWeekData(weekPerson?.id ?? null, monday, week);
   // The person picker: the site's people, plus the week's person when they belong to the other clinic.
   const pickable = weekPerson && !siteStaff.some((s) => s.id === weekPerson.id) ? [...siteStaff, weekPerson] : siteStaff;
   const setWeekStaff = (id: number) => setSearch({ osoba: id, wizyta: undefined });
 
+  const toggleCompact = () => {
+    saveCompact(!compact);
+    setMoving(null);
+    setSearch({ widok: compact ? (mode === "week" ? "tydzien" : "dzien") : "kompakt", wizyta: undefined });
+  };
   const chooseMode = (next: CalendarMode) => {
     saveMode(next);
     setMoving(null);
@@ -592,6 +613,7 @@ export function CalendarPage() {
   // Notes in the calendar are not visits: they do not count.
   const liveVisits = day.appointments.filter((a) => a.status !== "cancelled" && a.kind !== "note");
   const visitCount = liveVisits.filter((a) => selected.has(a.staffId)).length;
+  const compactVisits = range.appointments.filter((a) => a.status !== "cancelled" && a.kind !== "note" && selected.has(a.staffId)).length;
   const hiddenVisits = liveVisits.length - visitCount;
 
   const changeChoice = (next: ColumnChoice) => {
@@ -627,8 +649,9 @@ export function CalendarPage() {
       }}
       staff={siteStaff}
       selected={selected}
-      working={working}
-      hours={hours}
+      working={compact ? weekWorking : working}
+      hours={compact ? NO_HOURS : hours}
+      scope={compact ? "week" : "day"}
       auto={choice.mode === "auto"}
       onChoice={changeChoice}
       onOnly={showOnly}
@@ -645,13 +668,15 @@ export function CalendarPage() {
         </div>
       )}
       <header className="flex min-h-14 flex-wrap items-center gap-x-3 gap-y-2 border-b border-border bg-surface px-3 py-2 sm:px-4">
-        <h1 className={`mr-1 text-base font-semibold ${week ? "" : "capitalize"}`}>{week ? formatWeek(monday) : formatDay(date)}</h1>
+        <h1 className={`mr-1 text-base font-semibold ${week || compact ? "" : "capitalize"}`}>
+          {week || compact ? formatWeek(monday) : formatDay(date)}
+        </h1>
         <div className="flex items-center gap-1 max-sm:order-last max-sm:w-full">
           <Button
             variant="outline"
             size="icon"
-            aria-label={week ? "Poprzedni tydzień" : "Poprzedni dzień"}
-            onClick={() => (week ? setDate(addDays(date, -7)) : goTo(addDays(date, -1)))}
+            aria-label={week || compact ? "Poprzedni tydzień" : "Poprzedni dzień"}
+            onClick={() => (week || compact ? setDate(addDays(date, -7)) : goTo(addDays(date, -1)))}
           >
             <ChevronLeftIcon />
           </Button>
@@ -661,11 +686,12 @@ export function CalendarPage() {
           <Button
             variant="outline"
             size="icon"
-            aria-label={week ? "Następny tydzień" : "Następny dzień"}
-            onClick={() => (week ? setDate(addDays(date, 7)) : goTo(addDays(date, 1)))}
+            aria-label={week || compact ? "Następny tydzień" : "Następny dzień"}
+            onClick={() => (week || compact ? setDate(addDays(date, 7)) : goTo(addDays(date, 1)))}
           >
             <ChevronRightIcon />
           </Button>
+          {!compact && (
           <div className="ml-1 flex overflow-hidden rounded-md border border-input" role="tablist" aria-label="Widok">
             {(["day", "week"] as const).map((m) => (
               <button
@@ -679,6 +705,7 @@ export function CalendarPage() {
               </button>
             ))}
           </div>
+          )}
           {week ? (
             <select
               aria-label="Czyj tydzień"
@@ -707,7 +734,9 @@ export function CalendarPage() {
           )}
         </div>
         <div className="flex items-center gap-3 text-xs text-muted-foreground">
-          {week ? (
+          {compact ? (
+            <span>{compactVisits} wizyt w tygodniu</span>
+          ) : week ? (
             <span>{weekData.appointments.filter((a) => a.status !== "cancelled" && a.kind !== "note").length} wizyt w tygodniu</span>
           ) : (
           <span>
@@ -720,13 +749,29 @@ export function CalendarPage() {
             )}
           </span>
           )}
-          <label className="flex items-center gap-1 pointer-coarse:py-1">
+          <label className={`flex items-center gap-1 pointer-coarse:py-1 ${compact ? "hidden" : ""}`}>
             <input type="checkbox" checked={showCancelled} onChange={(e) => setShowCancelled(e.target.checked)} />
             Pokaż odwołane
           </label>
         </div>
+        <div className="ml-auto flex items-center gap-2 max-sm:gap-1.5">
+        <button
+          type="button"
+          onClick={toggleCompact}
+          aria-pressed={compact}
+          title="Tydzień zaznaczonych osób w skrócie: kto, kiedy i w jakich godzinach"
+          className={`flex shrink-0 items-center gap-1.5 rounded-md border px-2 py-1 text-xs max-sm:gap-1 max-sm:px-1.5 pointer-coarse:py-2 ${compact ? "border-primary bg-primary-soft text-primary" : "border-input bg-surface hover:bg-muted"}`}
+        >
+          <span
+            className={`relative inline-block h-3 w-5 rounded-full transition-colors ${compact ? "bg-primary" : "bg-muted-foreground/40"}`}
+            aria-hidden="true"
+          >
+            <span className={`absolute top-0.5 size-2 rounded-full bg-white transition-all ${compact ? "left-2.5" : "left-0.5"}`} />
+          </span>
+          Kompaktowy
+        </button>
         <div
-          className="ml-auto flex overflow-hidden rounded-md border border-input"
+          className="flex overflow-hidden rounded-md border border-input"
           role="tablist"
           aria-label="Placówka"
         >
@@ -749,10 +794,32 @@ export function CalendarPage() {
             );
           })}
         </div>
+        </div>
         <PatientSearch sites={sites} onOpenVisit={openVisit} onOpenPatient={(id) => openPatientCard(id)} />
       </header>
       {
-      week ? (
+      compact ? (
+      <div className="flex min-h-0 min-w-0 flex-1">
+        {wide && panelPinned && (
+          <aside className="w-64 shrink-0 border-r border-border" aria-label="Dzień i pracownicy">
+            {panel(false)}
+          </aside>
+        )}
+        <CompactView
+          monday={monday}
+          people={siteStaff.filter((s) => selected.has(s.id))}
+          sites={sites}
+          allSites={all}
+          schedules={range.schedules}
+          appointments={range.appointments}
+          loaded={range.loaded}
+          error={range.error}
+          onOpenDay={openDay}
+          onOpenWeek={openWeekOf}
+          onPickPeople={togglePanel}
+        />
+      </div>
+      ) : week ? (
         weekPerson ? (
           <WeekView
             key={`${weekPerson.id}-${monday}-${nav}`}

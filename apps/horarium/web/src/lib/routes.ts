@@ -90,7 +90,8 @@ export function canOpen(view: View, user: Pick<User, "role">): boolean {
 export interface CalendarSearch {
   data?: string;
   placowka?: string;
-  widok?: "dzien" | "tydzien";
+  /** "kompakt": the ticked people's week, one line each per day ("Kompaktowy"). */
+  widok?: "dzien" | "tydzien" | "kompakt";
   osoba?: number;
   wizyta?: number;
 }
@@ -114,7 +115,7 @@ export function parseCalendarSearch(raw: Record<string, unknown>): CalendarSearc
   const data = validDate(raw.data);
   if (data) out.data = data;
   if (typeof raw.placowka === "string" && /^[a-z0-9_-]{1,40}$/.test(raw.placowka)) out.placowka = raw.placowka;
-  if (raw.widok === "dzien" || raw.widok === "tydzien") out.widok = raw.widok;
+  if (raw.widok === "dzien" || raw.widok === "tydzien" || raw.widok === "kompakt") out.widok = raw.widok;
   const osoba = positiveInt(raw.osoba);
   if (osoba) out.osoba = osoba;
   const wizyta = positiveInt(raw.wizyta);
