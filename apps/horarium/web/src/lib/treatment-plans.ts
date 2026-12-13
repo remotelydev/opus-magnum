@@ -25,10 +25,11 @@ export const PLAN_STATE_CLASS: Record<PlanState, string> = {
 export const PLAN_STATUS_LABEL: Record<PlanStatus, string> = { active: "W realizacji", completed: "Zakończony", cancelled: "Anulowany" };
 
 /** The tabs of the "Plany leczenia" list. "Umówieni" comes first and is the tab the page opens on. */
+// The work first: "Przerwali leczenie" is who reception calls, so the page opens on it.
 export const PLAN_LIST_TABS: { state: PlanListState; label: string }[] = [
-  { state: "scheduled", label: "Umówieni" },
   { state: "stalled", label: "Przerwali leczenie" },
   { state: "follow_up", label: "Ponowny kontakt" },
+  { state: "scheduled", label: "Umówieni" },
   { state: "on_break", label: "Przerwa terapeutyczna" },
   { state: "in_progress", label: "Bez umówionej wizyty" },
   { state: "completed", label: "Zakończone" },

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { appointmentLabel, isNote, splitVisits, statusActions } from "./visits.ts";
+import { appointmentLabel, isNote, splitVisits, statusActionLabel, statusActions } from "./visits.ts";
 
 const now = Date.parse("2026-12-01T08:00:00Z");
 const v = (id: number, startsAt: string, status: "booked" | "confirmed" | "done" | "no_show" | "cancelled") => ({ id, startsAt, status });
@@ -44,4 +44,13 @@ test("a note in the calendar is named by its text, a visit by the patient, a pat
 test("a visit from the bot is confirmed in its own box; the status buttons only cancel it", () => {
   assert.deepEqual(statusActions("tentative", true, true), ["cancelled"]);
   assert.deepEqual(statusActions("tentative", false, false), ["cancelled"]);
+});
+
+test("status buttons say what they do, not the status they set", () => {
+  assert.equal(statusActionLabel("cancelled", "confirmed"), "Odwołaj");
+  assert.equal(statusActionLabel("confirmed", "booked"), "Potwierdź");
+  assert.equal(statusActionLabel("booked", "confirmed"), "Cofnij potwierdzenie");
+  assert.equal(statusActionLabel("booked", "cancelled"), "Przywróć wizytę");
+  assert.equal(statusActionLabel("booked", "no_show"), "Przywróć wizytę");
+  assert.equal(statusActionLabel("arrived", "booked"), "Pacjent przyszedł");
 });

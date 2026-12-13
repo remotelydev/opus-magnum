@@ -1,7 +1,7 @@
 import { Button } from "@opus-magnum/dentaplus-ui/components/button";
 import { Input, Label, Select } from "@opus-magnum/dentaplus-ui/components/field";
 import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
-import { api, EMPTY_PATIENT_FIELDS, isOverlap, type Patient, type PatientSummary, type Service, type Site, type Staff } from "../lib/api.ts";
+import { api, EMPTY_PATIENT_FIELDS, isOverlap, type Patient, type PatientLookup, type Service, type Site, type Staff } from "../lib/api.ts";
 import { ALL_SITES } from "../lib/sites.ts";
 import { addDays, formatMinutes, fromClinicTime, parseHhmm, toClinicTime } from "../lib/time.ts";
 import { Modal } from "@opus-magnum/dentaplus-ui/components/modal";
@@ -25,6 +25,9 @@ interface Props {
 }
 
 const CUSTOM = "custom";
+
+const DAY_FMT = new Intl.DateTimeFormat("pl-PL", { timeZone: "Europe/Warsaw", weekday: "short", day: "numeric", month: "long" });
+const LAST_FMT = new Intl.DateTimeFormat("pl-PL", { timeZone: "Europe/Warsaw", day: "numeric", month: "short", year: "numeric" });
 
 export function BookingDialog({
   siteId,
@@ -73,11 +76,8 @@ export function BookingDialog({
   // Only people working at the chosen clinic, plus whoever is already picked, so the choice never vanishes.
   const staffOptions = site ? staff.filter((s) => s.sites.includes(site) || s.id === staffId) : staff;
   const [start, setStart] = useState(formatMinutes(initial.startMin));
-  // Starts on the first item of the price list, as before the treatment stages were added.
-  const [serviceId, setServiceId] = useState<string>(() => {
-    const first = services.find((s) => s.priced !== false) ?? services[0];
-    return first ? String(first.id) : CUSTOM;
-  });
+  // Starts empty: a preselected first item of the price list ("Ekstrakcja zęba") went through unnoticed.
+  const [serviceId, setServiceId] = useState<string>("");
   const [customTitle, setCustomTitle] = useState("");
   const [customMinutes, setCustomMinutes] = useState(30);
   const [notes, setNotes] = useState("");
@@ -141,6 +141,10 @@ export function BookingDialog({
         setBusy(false);
         return setError("Wybierz pacjenta albo dodaj nowego.");
       }
+      if (!serviceId) {
+        setBusy(false);
+        return setError("Wybierz usługę lub etap leczenia.");
+      }
       const startsAt = fromClinicTime(date, startMin);
       const custom = serviceId === CUSTOM;
       const res = await api.createAppointment({
@@ -188,10 +192,18 @@ export function BookingDialog({
   };
 
   const note = mode === "note";
+  // The day and clinic stay in view while booking, so a visit never lands on the wrong day or in the wrong clinic.
+  const siteLabel = sites.find((s) => s.id === site)?.name ?? null;
+  const dayLabel = /^\d{4}-\d{2}-\d{2}$/.test(date) ? DAY_FMT.format(fromClinicTime(date, 12 * 60)) : null;
 
   return (
     <Modal title={initialDouble ? "Druga wizyta w tym czasie" : note ? "Notatka w grafiku" : "Nowa wizyta"} onClose={onClose}>
       <form onSubmit={submit} className="space-y-4">
+        {(dayLabel || siteLabel) && (
+          <p className="-mt-2 text-sm font-medium text-muted-foreground" data-testid="booking-when">
+            {[dayLabel, siteLabel].filter(Boolean).join(" · ")}
+          </p>
+        )}
         {canNote && (
           <div role="radiogroup" aria-label="Co dodać" className="grid grid-cols-2 rounded-md border border-border p-0.5 text-sm">
             {(["visit", "note"] as const).map((m) => (
@@ -344,7 +356,11 @@ export function BookingDialog({
                 className="h-8 w-full border border-border bg-background px-2 text-sm"
                 value={serviceId}
                 onChange={(e) => setServiceId(e.target.value)}
+                required
               >
+                <option value="" disabled>
+                  Wybierz usługę…
+                </option>
                 {byCategory.map(([category, list]) => (
                   <optgroup key={category} label={category}>
                     {list.map((s) => (
@@ -442,16 +458,18 @@ export function PatientPicker({
   label?: string;
 }) {
   const [q, setQ] = useState("");
-  const [results, setResults] = useState<PatientSummary[]>([]);
+  // null while searching; the same lookup as the calendar search, so people with the same name can be told apart.
+  const [results, setResults] = useState<PatientLookup[] | null>([]);
 
   useEffect(() => {
     if (q.trim().length < 2) {
       setResults([]);
       return;
     }
+    setResults(null);
     const timer = setTimeout(() => {
       api
-        .searchPatients(q.trim())
+        .lookupPatients(q.trim())
         .then(setResults)
         .catch(() => setResults([]));
     }, 250);
@@ -494,13 +512,18 @@ export function PatientPicker({
         autoFocus
         autoComplete="off"
       />
-      {results.length > 0 && (
-        <ul className="max-h-48 overflow-auto rounded-md border border-border text-sm">
+      {results === null && <p className="px-1 text-xs text-muted-foreground">Szukam…</p>}
+      {results?.length === 0 && q.trim().length >= 2 && (
+        <p className="px-1 text-xs text-muted-foreground">Nie ma takiego pacjenta.</p>
+      )}
+      {results && results.length > 0 && (
+        <ul className="max-h-64 divide-y divide-border overflow-auto rounded-md border border-border text-sm">
           {results.map((p) => (
             <li key={p.id}>
               <button
                 type="button"
                 className="w-full px-3 py-1.5 text-left hover:bg-muted"
+                data-testid="picker-hit"
                 // Pick loads the full card, so reception sees medical flags before booking.
                 onClick={() =>
                   api
@@ -509,7 +532,18 @@ export function PatientPicker({
                     .catch(() => onPick({ ...p, ...EMPTY_PATIENT_FIELDS }))
                 }
               >
-                {p.lastName} {p.firstName} <span className="text-muted-foreground">{p.phone}</span>
+                <span className="font-medium">
+                  {p.lastName} {p.firstName}
+                </span>
+                {p.phone && <span className="ml-2 text-muted-foreground tabular-nums">{p.phone}</span>}
+                {p.birthDate && <span className="ml-2 text-xs text-muted-foreground">ur. {p.birthDate.slice(0, 4)}</span>}
+                <span className="block text-xs text-muted-foreground">
+                  {p.upcoming[0]
+                    ? `Następna wizyta ${LAST_FMT.format(new Date(p.upcoming[0].startsAt))} · ${p.upcoming[0].staffName}`
+                    : p.lastVisit
+                      ? `Ostatnia wizyta ${LAST_FMT.format(new Date(p.lastVisit))}`
+                      : "Bez wcześniejszych wizyt"}
+                </span>
               </button>
             </li>
           ))}

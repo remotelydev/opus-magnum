@@ -73,7 +73,7 @@ export function BotRequestsPage({
       </div>
       <p>
         <strong>{r.name}</strong>, <a href={`tel:${r.phone}`} className="tabular-nums">{r.phone}</a>
-        {r.returning === true && <span className="text-muted-foreground"> · był(a) już u nas</span>}
+        {r.returning === true && <span className="text-muted-foreground"> · stały pacjent</span>}
         {r.returning === false && <span className="text-muted-foreground"> · nowy pacjent</span>}
         {r.patientId && (
           <Button size="sm" variant="link" className="ml-1 h-auto px-0" onClick={() => onOpenPatient(r.patientId!)}>

@@ -67,6 +67,9 @@ type CardTab = "card" | "plan";
 
 const dateFmt = new Intl.DateTimeFormat("pl-PL", { timeZone: "UTC", day: "numeric", month: "short", year: "numeric" });
 const formatDate = (iso: string) => dateFmt.format(new Date(`${iso.slice(0, 10)}T12:00:00Z`));
+// The short month of May is "maj", which reads wrong in a date ("23 maj"): the card's header spells the month out.
+const longDateFmt = new Intl.DateTimeFormat("pl-PL", { timeZone: "UTC", day: "numeric", month: "long", year: "numeric" });
+const formatLongDate = (iso: string) => longDateFmt.format(new Date(`${iso.slice(0, 10)}T12:00:00Z`));
 
 const PAGE_SIZE = 25;
 
@@ -534,7 +537,7 @@ function PatientCardView({
             )}
           </p>
           {card.email && <p>E-mail: {card.email}</p>}
-          {card.birthDate && <p>Data urodzenia: {formatDate(card.birthDate)}</p>}
+          {card.birthDate && <p>Data urodzenia: {formatLongDate(card.birthDate)}</p>}
           {card.notes && <p className="whitespace-pre-line text-muted-foreground">{card.notes}</p>}
           <div className="pt-1">
             <PatientNote note={card.description} noReminders={card.noReminders} />

@@ -135,7 +135,7 @@ export function TreatmentPlansTab({
       )}
       {open.length === 0 && !creating && (
         <p className="text-sm text-muted-foreground">
-          {canPlan ? "Pacjent nie ma planu leczenia w realizacji. Dodaj go przyciskiem „Nowy plan leczenia”." : "Pacjent nie ma planu leczenia w realizacji."}
+          {canPlan ? "Pacjent nie ma planu leczenia w realizacji. Dodaj go przyciskiem „Nowy plan leczenia”." : "Pacjent nie ma planu leczenia w realizacji. Plan zakłada lekarz albo higienistka na karcie pacjenta."}
         </p>
       )}
       {open.map((p) => (

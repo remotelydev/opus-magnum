@@ -1,16 +1,19 @@
 /**
  * "Pacjent pierwszorazowy" on a calendar tile: none of the patient's earlier visits took place (closed or
- * "Obecny"), the Versum history included. A solid amber pill, so it reads at a glance across the day.
+ * "Obecny"), the Versum history included. A small amber dot after the name: a third of the tiles carry it,
+ * and a solid pill on each of them drowned out everything else. The visit's panel spells it out.
+ * A text character joined to the name by a no-break space, so it never drops to a line of its own.
  */
 export function FirstVisitMark() {
   return (
     <span
-      className="ml-1 inline-block rounded-sm bg-warning px-1 text-[10px] font-semibold uppercase leading-4 tracking-wide text-white"
+      className="text-[0.85em] leading-none text-warning"
       title="Pacjent pierwszorazowy: pierwsza wizyta w klinice"
       aria-label="Pacjent pierwszorazowy"
+      role="img"
       data-first-visit
     >
-      nowy
+      {" ●"}
     </span>
   );
 }
