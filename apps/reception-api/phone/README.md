@@ -53,7 +53,7 @@ Back: step 2 to the ElevenLabs trunk again. Leave that trunk in the TG200 for th
 
 ## Desk phones (Yealink)
 
-Two phones in Turek ring together. Account → Register: SIP server `<server LAN IP>`, port 5060, UDP, user and register name `recepcja` on the first phone and `recepcja2` on the second, password `PHONE_DESK_PASSWORD` from `phone/.env` on both. Calls out go through the TG200; dial `700` to hear what a caller gets.
+Two phones in Turek ring together. Account → Register: SIP server `<server LAN IP>`, port 5060, UDP, user and register name `recepcja` on the first phone and `recepcja2` on the second, password `PHONE_DESK_PASSWORD` from `phone/.env` on both. Calls out go through the TG200; dial `700` to hear what a caller gets. Asterisk caps registrations at 120 s, so after a restart (`install.sh`) the phones are back within two minutes; until then calls skip the desk and go to the bot.
 
 ## Useful
 
