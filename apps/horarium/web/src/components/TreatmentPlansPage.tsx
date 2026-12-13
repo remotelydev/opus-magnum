@@ -12,7 +12,7 @@ const GAPS = [30, 60, 90, 180];
 
 export function TreatmentPlansPage({ onOpenPatient }: { onOpenPatient: (patientId: number) => void }) {
   // The tab, the gap and the open contact form are there again after "Powróć" from a patient's card.
-  const [state, setState] = useRemembered<PlanListState>("plans.state", "stalled");
+  const [state, setState] = useRemembered<PlanListState>("plans.state", PLAN_LIST_TABS[0].state);
   const [days, setDays] = useRemembered("plans.days", 60);
   const [rows, setRows] = useState<TreatmentPlanRow[] | null>(null);
   const [error, setError] = useState<string | null>(null);
