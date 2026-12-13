@@ -516,8 +516,16 @@ export function DayView({
                       data-kind={a.kind ?? "visit"}
                     >
                       {compact ? (
-                        // Narrow: the start time only, and nothing at all once the columns run up; a tap opens the visit.
-                        !upright && <span className="font-medium">{formatMinutes(startMin)}</span>
+                        // Narrow columns: by the tile's own width (a container query), not by how many columns there are.
+                        // Wide enough (a big screen): the time and the whole name. Narrow (a phone): the surname alone on one
+                        // line, cut at the edge, never broken letter by letter. A tile with nothing on it read as lost data.
+                        <span className="@container block">
+                          <span className="hidden break-words @[5rem]:block">
+                            <span className="font-medium">{formatMinutes(startMin)} </span>
+                            {appointmentLabel(a)}
+                          </span>
+                          <span className="block truncate @[5rem]:hidden">{isNote(a) ? "✎" : appointmentLabel(a).split(" ").pop()}</span>
+                        </span>
                       ) : isNote(a) ? (
                         // A note: its time, then the whole text, as many lines as the tile has room for.
                         <>
