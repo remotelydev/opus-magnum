@@ -1,36 +1,159 @@
 // Helpers for the statistics screen: date ranges, durations and the Excel download.
 import { addDays } from "./time.ts";
 
-export type Preset = "today" | "week" | "month" | "lastMonth" | "year" | "custom";
-export const PRESET_LABEL: Record<Preset, string> = {
-  today: "Dziś",
-  week: "Ten tydzień",
-  month: "Ten miesiąc",
-  lastMonth: "Poprzedni miesiąc",
-  year: "Ten rok",
-  custom: "Własny zakres",
-};
+/** How long the statistics period is: one day, week, month or year, or any range typed by hand. */
+export type Unit = "day" | "week" | "month" | "year" | "range";
+export const UNIT_LABEL: Record<Unit, string> = { day: "Dzień", week: "Tydzień", month: "Miesiąc", year: "Rok", range: "Zakres" };
 
-/** Whole clinic days of a preset, given today's clinic date "YYYY-MM-DD". Weeks start on Monday. */
-export function presetRange(preset: Exclude<Preset, "custom">, today: string): { from: string; to: string } {
-  const [y, m] = today.split("-").map(Number);
-  const pad = (n: number) => String(n).padStart(2, "0");
-  const monthStart = (yy: number, mm: number) => `${yy}-${pad(mm)}-01`;
-  switch (preset) {
-    case "today":
-      return { from: today, to: today };
+/**
+ * The period on screen. For a day, week, month or year, `anchor` is any date inside it (what the user
+ * typed or stepped to); for a range, `from` and `to` are its first and last day.
+ */
+export type Period = { unit: Exclude<Unit, "range">; anchor: string } | { unit: "range"; from: string; to: string };
+
+const pad = (n: number) => String(n).padStart(2, "0");
+const daysInMonth = (y: number, m: number) => new Date(Date.UTC(y, m, 0)).getUTCDate();
+
+/** Moves a date by whole months, keeping the day where the month has it (31 Jan + 1 → 28 Feb). */
+export function addMonths(date: string, months: number): string {
+  const [y, m, d] = date.split("-").map(Number);
+  const total = y * 12 + (m - 1) + months;
+  const yy = Math.floor(total / 12);
+  const mm = (total % 12) + 1;
+  return `${yy}-${pad(mm)}-${pad(Math.min(d, daysInMonth(yy, mm)))}`;
+}
+
+/** Whole days between two dates, `to` included: 1 for a single day. */
+export function rangeDays(from: string, to: string): number {
+  return Math.round((Date.parse(`${to}T12:00:00Z`) - Date.parse(`${from}T12:00:00Z`)) / 86_400_000) + 1;
+}
+
+/**
+ * The clinic days a period covers. A day, week (from Monday), month or year in full, except that the
+ * one still running ends today: there is nothing to count after it.
+ */
+export function periodRange(period: Period, today: string): { from: string; to: string } {
+  if (period.unit === "range") return { from: period.from, to: period.to };
+  const a = period.anchor;
+  const [y, m] = a.split("-").map(Number);
+  let from: string;
+  let to: string;
+  switch (period.unit) {
+    case "day":
+      from = to = a;
+      break;
     case "week": {
-      const weekday = (new Date(`${today}T12:00:00Z`).getUTCDay() + 6) % 7;
-      return { from: addDays(today, -weekday), to: today };
+      const weekday = (new Date(`${a}T12:00:00Z`).getUTCDay() + 6) % 7;
+      from = addDays(a, -weekday);
+      to = addDays(from, 6);
+      break;
     }
     case "month":
-      return { from: monthStart(y, m), to: today };
-    case "lastMonth": {
-      const [py, pm] = m === 1 ? [y - 1, 12] : [y, m - 1];
-      return { from: monthStart(py, pm), to: addDays(monthStart(y, m), -1) };
-    }
+      from = `${y}-${pad(m)}-01`;
+      to = `${y}-${pad(m)}-${pad(daysInMonth(y, m))}`;
+      break;
     case "year":
-      return { from: `${y}-01-01`, to: today };
+      from = `${y}-01-01`;
+      to = `${y}-12-31`;
+      break;
+  }
+  return { from, to: from <= today && to > today ? today : to };
+}
+
+/**
+ * The period before (-1) or after (+1): a day, week, month or year further, and a typed range by its
+ * own length (1–14 Dec → 15–28 Dec).
+ */
+export function stepPeriod(period: Period, by: -1 | 1): Period {
+  switch (period.unit) {
+    case "day":
+      return { ...period, anchor: addDays(period.anchor, by) };
+    case "week":
+      return { ...period, anchor: addDays(period.anchor, 7 * by) };
+    case "month":
+      return { ...period, anchor: addMonths(period.anchor, by) };
+    case "year":
+      return { ...period, anchor: addMonths(period.anchor, 12 * by) };
+    case "range": {
+      const { from, to } = period;
+      // Whole months stay whole months (1 Jan–31 Mar → 1 Apr–30 Jun), whatever their lengths.
+      const [fy, fm, fd] = from.split("-").map(Number);
+      const [ty, tm, td] = to.split("-").map(Number);
+      if (fd === 1 && td === daysInMonth(ty, tm)) {
+        const months = ty * 12 + tm - (fy * 12 + fm) + 1;
+        const start = addMonths(from, months * by);
+        const end = addDays(addMonths(start, months), -1);
+        return { unit: "range", from: start, to: end };
+      }
+      const days = rangeDays(from, to) * by;
+      return { unit: "range", from: addDays(from, days), to: addDays(to, days) };
+    }
+  }
+}
+
+/** The same kind of period around today: what "Dziś" goes back to. */
+export function currentPeriod(period: Period, today: string): Period {
+  if (period.unit !== "range") return { unit: period.unit, anchor: today };
+  const days = rangeDays(period.from, period.to);
+  return { unit: "range", from: addDays(today, 1 - days), to: today };
+}
+
+/** Another length for the period on screen, starting from where it is now. */
+export function switchUnit(period: Period, unit: Unit, today: string): Period {
+  const { from, to } = periodRange(period, today);
+  if (unit === "range") return { unit, from, to };
+  // From a typed range, the day/week/month around its end; otherwise keep the date the user is at.
+  return { unit, anchor: period.unit === "range" ? to : period.anchor };
+}
+
+/**
+ * A date typed by hand, as people write it in Poland: "5.12.2026", "05.12.26", "5.12" (this year),
+ * "5 12 2026", "5/12/2026" or "2026-12-05". Null when it is not a real day.
+ */
+export function parseDate(text: string, today: string): string | null {
+  const t = text.trim();
+  let y: number;
+  let m: number;
+  let d: number;
+  const iso = /^(\d{4})[-./ ](\d{1,2})[-./ ](\d{1,2})$/.exec(t);
+  const pl = /^(\d{1,2})[-./ ]+(\d{1,2})(?:[-./ ]+(\d{2}|\d{4}))?\.?$/.exec(t);
+  if (iso) [y, m, d] = [Number(iso[1]), Number(iso[2]), Number(iso[3])];
+  else if (pl) {
+    [d, m] = [Number(pl[1]), Number(pl[2])];
+    y = pl[3] === undefined ? Number(today.slice(0, 4)) : pl[3].length === 2 ? 2000 + Number(pl[3]) : Number(pl[3]);
+  } else return null;
+  if (m < 1 || m > 12 || d < 1 || d > daysInMonth(y, m) || y < 1900 || y > 2200) return null;
+  return `${y}-${pad(m)}-${pad(d)}`;
+}
+
+/** "2026-12-05" → "05.12.2026", how the date fields show it. */
+export function formatDate(date: string): string {
+  const [y, m, d] = date.split("-");
+  return `${d}.${m}.${y}`;
+}
+
+const MONTHS = ["styczeń", "luty", "marzec", "kwiecień", "maj", "czerwiec", "lipiec", "sierpień", "wrzesień", "październik", "listopad", "grudzień"];
+const WEEKDAYS = ["niedziela", "poniedziałek", "wtorek", "środa", "czwartek", "piątek", "sobota"];
+
+/** What the period is, in words beside the date: "grudzień 2026", "7.12 – 13.12.2026", "sobota". */
+export function describePeriod(period: Period, today: string): string {
+  const { from, to } = periodRange(period, today);
+  const [y, m] = from.split("-").map(Number);
+  const short = (date: string) => formatDate(date).slice(0, 5);
+  const span = from.slice(0, 4) === to.slice(0, 4) ? `${short(from)} – ${formatDate(to)}` : `${formatDate(from)} – ${formatDate(to)}`;
+  switch (period.unit) {
+    case "day":
+      return from === today ? "dziś" : WEEKDAYS[new Date(`${from}T12:00:00Z`).getUTCDay()];
+    case "week":
+      return span;
+    case "month":
+      return `${MONTHS[m - 1]} ${y}`;
+    case "year":
+      return String(y);
+    case "range": {
+      const n = rangeDays(from, to);
+      return n === 1 ? "1 dzień" : `${n} dni`;
+    }
   }
 }
 

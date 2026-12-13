@@ -17,9 +17,10 @@ import {
   seesHiddenReports,
 } from "../lib/api.ts";
 import { formatMoney } from "../lib/money.ts";
-import { downloadCsv, formatDuration, percent, PRESET_LABEL, presetRange, type Preset } from "../lib/reports.ts";
+import { downloadCsv, formatDuration, percent, periodRange, type Period } from "../lib/reports.ts";
 import { ALL_SITES, siteColor, siteName } from "../lib/sites.ts";
 import { todayInClinic } from "../lib/time.ts";
+import { PeriodPicker } from "./PeriodPicker.tsx";
 
 export type Tab = "financial" | "employees" | "services" | "returning" | "worktime" | "cash" | "origins" | "commissions";
 const TABS: { id: Tab; label: string; adminOnly?: boolean; hidden?: boolean }[] = [
@@ -57,12 +58,9 @@ export function StatisticsPage({
 }) {
   const admin = user.role === "admin";
   const [site, setSite] = useState<string>(ALL_SITES);
-  const [preset, setPreset] = useState<Preset>("month");
-  const [custom, setCustom] = useState(() => presetRange("month", todayInClinic()));
-  const range: StatsRange = useMemo(() => {
-    const r = preset === "custom" ? custom : presetRange(preset, todayInClinic());
-    return { site, ...r };
-  }, [site, preset, custom]);
+  const today = todayInClinic();
+  const [period, setPeriod] = useState<Period>(() => ({ unit: "month", anchor: todayInClinic() }));
+  const range: StatsRange = useMemo(() => ({ site, ...periodRange(period, today) }), [site, period, today]);
   const [csv, setCsv] = useState<Csv | null>(null);
   const staffName = useCallback((id: number) => staff.find((s) => s.id === id)?.name ?? `#${id}`, [staff]);
   const hidden = seesHiddenReports(user);
@@ -95,29 +93,7 @@ export function StatisticsPage({
             );
           })}
         </div>
-        <select
-          aria-label="Okres"
-          value={preset}
-          onChange={(e) => setPreset(e.target.value as Preset)}
-          className="h-8 rounded-md border border-input bg-surface px-2 text-xs"
-        >
-          {(Object.keys(PRESET_LABEL) as Preset[]).map((p) => (
-            <option key={p} value={p}>
-              {PRESET_LABEL[p]}
-            </option>
-          ))}
-        </select>
-        {preset === "custom" ? (
-          <span className="flex items-center gap-1 text-xs">
-            <input type="date" aria-label="Od" value={custom.from} max={custom.to} onChange={(e) => e.target.value && setCustom((c) => ({ ...c, from: e.target.value }))} className="h-8 rounded-md border border-input bg-surface px-2" />
-            –
-            <input type="date" aria-label="Do" value={custom.to} min={custom.from} onChange={(e) => e.target.value && setCustom((c) => ({ ...c, to: e.target.value }))} className="h-8 rounded-md border border-input bg-surface px-2" />
-          </span>
-        ) : (
-          <span className="text-xs text-muted-foreground">
-            {range.from === range.to ? range.from : `${range.from} – ${range.to}`}
-          </span>
-        )}
+        <PeriodPicker period={period} today={today} onChange={setPeriod} />
         <Button
           size="sm"
           variant="outline"
