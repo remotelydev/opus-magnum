@@ -33,6 +33,7 @@ describe("podejrzani pacjenci i archiwizacja", { skip: TEST_DATABASE_URL ? false
       ["noVisit", "Piotr", "Dudek", "+48600100205", null],
       ["onlyDeleted", "Marek", "Ekiert", "+48600100206", "deleted"],
       ["cancelled", "Iga", "Fik", "+48600100207", "cancelled"],
+      ["noName", "", "(brak nazwiska)", "+48600100208", "done"],
     ] as const) {
       const { rows } = await db.query("INSERT INTO patients (first_name, last_name, phone) VALUES ($1, $2, $3) RETURNING id", [
         first,
@@ -63,7 +64,7 @@ describe("podejrzani pacjenci i archiwizacja", { skip: TEST_DATABASE_URL ? false
 
   test("marks what is missing and puts suspicious cards at the end of the list", async () => {
     const all = await list();
-    assert.equal(all.total, 8);
+    assert.equal(all.total, 9);
     assert.deepEqual(reasons(all), {
       ok: [],
       booked: [],
@@ -73,14 +74,15 @@ describe("podejrzani pacjenci i archiwizacja", { skip: TEST_DATABASE_URL ? false
       noVisit: ["visits"],
       onlyDeleted: ["visits"],
       cancelled: [],
+      noName: ["firstName", "lastName"],
     });
     const order = all.items.map((p: { id: number }) => p.id);
     // Clean ones first, alphabetically; then the suspicious, alphabetically too.
-    assert.deepEqual(order, [ids.booked, ids.cancelled, ids.ok, ids.dashLast, ids.noPhone, ids.noFirst, ids.noVisit, ids.onlyDeleted]);
-    assert.deepEqual(all.counts, { suspect: 5, archived: 0 });
+    assert.deepEqual(order, [ids.booked, ids.cancelled, ids.ok, ids.dashLast, ids.noName, ids.noPhone, ids.noFirst, ids.noVisit, ids.onlyDeleted]);
+    assert.deepEqual(all.counts, { suspect: 6, archived: 0 });
 
     const suspect = await list("&view=suspect");
-    assert.equal(suspect.total, 5);
+    assert.equal(suspect.total, 6);
     assert.ok(suspect.items.every((p: { suspect: string[] }) => p.suspect.length > 0));
     assert.equal((await list("&view=suspect&q=dudek")).total, 1);
   });
@@ -91,9 +93,9 @@ describe("podejrzani pacjenci i archiwizacja", { skip: TEST_DATABASE_URL ? false
     assert.equal((await call("admin", "POST", "/api/patients/999999/archive")).statusCode, 404);
 
     const all = await list();
-    assert.equal(all.total, 7);
+    assert.equal(all.total, 8);
     assert.ok(!all.items.some((p: { id: number }) => p.id === ids.noVisit));
-    assert.deepEqual(all.counts, { suspect: 4, archived: 1 });
+    assert.deepEqual(all.counts, { suspect: 5, archived: 1 });
     const archived = await list("&view=archived");
     assert.deepEqual(archived.items.map((p: { id: number }) => p.id), [ids.noVisit]);
     assert.ok(archived.items[0].archivedAt);
@@ -108,7 +110,7 @@ describe("podejrzani pacjenci i archiwizacja", { skip: TEST_DATABASE_URL ? false
 
     assert.equal((await call("recepcja", "DELETE", `/api/patients/${ids.noVisit}/archive`)).statusCode, 403);
     assert.equal((await call("admin", "DELETE", `/api/patients/${ids.noVisit}/archive`)).statusCode, 200);
-    assert.equal((await list()).total, 8);
+    assert.equal((await list()).total, 9);
     assert.equal((await call("recepcja", "GET", `/api/patients/${ids.noVisit}`)).json().archivedAt, null);
   });
 });

@@ -185,12 +185,12 @@ function patientSummary(r: Record<string, unknown>) {
 /**
  * The "podejrzany" marks of a patient (column suspect, text[]): no first name, no surname, no phone number or not a
  * single visit. A name of only dots, dashes or question marks counts as missing (that is how a blank one is filled
- * in on the go). A visit is any visit row of theirs, past or booked, cancelled or not, except deleted ones and
+ * in on the go), and so does the import's "(brak nazwiska)" for a Versum card with no name at all. A visit is any visit row of theirs, past or booked, cancelled or not, except deleted ones and
  * calendar notes. Reads the patients table as "patients".
  */
 export const SUSPECT_SQL = `array_remove(ARRAY[
     CASE WHEN btrim(first_name, ' .,-_?*/') = '' THEN 'firstName' END,
-    CASE WHEN btrim(last_name, ' .,-_?*/') = '' THEN 'lastName' END,
+    CASE WHEN btrim(last_name, ' .,-_?*/') IN ('', '(brak nazwiska)') THEN 'lastName' END,
     CASE WHEN coalesce(phone, '') !~ '[0-9]' THEN 'phone' END,
     CASE WHEN NOT EXISTS (
       SELECT 1 FROM appointments a
