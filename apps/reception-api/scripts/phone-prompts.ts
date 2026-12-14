@@ -10,9 +10,9 @@ loadLocalEnv();
 
 export const PROMPTS: Record<string, string> = {
   zapis:
-    "Tu DentaPlus Turek. Rozmowa będzie zapisywana, szczegóły na dentaplus kropka pl ukośnik rodo. Łączę z recepcją.",
+    "Rozmowa z recepcją jest zapisywana w formie tekstu przez trzydzieści dwa dni. Szczegóły na stronie dentaplus kropka pl ukośnik rodo. Łączę z recepcją.",
   "zapis-wychodzace":
-    "Tu DentaPlus Turek. Rozmowa będzie zapisywana, szczegóły na dentaplus kropka pl ukośnik rodo.",
+    "Dzień dobry, tu gabinet DentaPlus. Rozmowa jest zapisywana w formie tekstu przez trzydzieści dwa dni. Szczegóły na stronie dentaplus kropka pl ukośnik rodo.",
   oddzwonimy:
     "Dzień dobry, tu gabinet DentaPlus. W tej chwili nie możemy odebrać. Mamy Pana lub Pani numer i oddzwonimy najszybciej, jak to możliwe. Do usłyszenia.",
   "zadzwon-pozniej":
@@ -28,8 +28,6 @@ if (!apiKey) {
   console.error("Needs ELEVENLABS_API_KEY in apps/reception-api/.env.");
   process.exit(1);
 }
-// 0.8 s of u-law silence (0xFF) before every prompt.
-const LEAD_SILENCE = Buffer.alloc(6400, 0xff);
 await mkdir(out, { recursive: true });
 for (const [name, text] of Object.entries(PROMPTS)) {
   // ulaw_8000 is what the GSM line carries; Asterisk plays .ulaw files without converting.
@@ -42,8 +40,7 @@ for (const [name, text] of Object.entries(PROMPTS)) {
     console.error(`${name}: ElevenLabs answered ${response.status} ${await response.text()}`);
     process.exit(1);
   }
-  // The GSM leg opens its audio a moment after answer, so the first syllables were lost ("...sywana").
-  const audio = Buffer.concat([LEAD_SILENCE, Buffer.from(await response.arrayBuffer())]);
+  const audio = Buffer.from(await response.arrayBuffer());
   await writeFile(join(out, `${name}.ulaw`), audio);
   console.log(`${name}.ulaw ${(audio.length / 8000).toFixed(1)} s`);
 }
