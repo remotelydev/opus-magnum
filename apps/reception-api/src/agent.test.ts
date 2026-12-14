@@ -111,7 +111,7 @@ describe("agent prompt", () => {
     assert.match(prompt, /SOR/);
     assert.match(prompt, /nie zapisuj/);
     assert.match(agentFirstMessage(turek), /Rozmowa jest zapisywana, szczegóły na dentaplus kropka pl ukośnik rodo\. Do którego lekarza szukać terminu\?$/);
-    assert.match(prompt, /32 dni/);
+    assert.doesNotMatch(prompt, /32 dni|trzydzieści dwa/);
     assert.match(prompt, /Czy wszystko się zgadza/);
     assert.match(prompt, /mów bezosobowo/);
     assert.match(prompt, /rejestracja telefonicznie lub SMS-em/);
