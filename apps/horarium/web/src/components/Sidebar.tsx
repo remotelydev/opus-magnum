@@ -56,7 +56,7 @@ export function Sidebar({
 }: {
   /** This login has not opened "Pomysły i uwagi" yet: a green "NEW" on the item. */
   feedbackNew?: boolean;
-  /** Posts on "Pomysły i uwagi" nobody has answered yet (admins only): a number on the item. */
+  /** Posts on "Pomysły i uwagi" nobody has answered yet (admins only) and new replies to this login: a number on the item. */
   feedbackCount?: number;
   /** Requests from the reception bot nobody has handled yet: a number on "Od bota". */
   botCount?: number;

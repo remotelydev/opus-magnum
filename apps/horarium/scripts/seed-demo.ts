@@ -1049,6 +1049,25 @@ async function demoFeedback(db: Pick<Db, "query">) {
   }
 }
 
+/** A question from Bartosz under the first post and the author's answer. Added once (also to older previews). */
+async function demoFeedbackComments(db: Pick<Db, "query">) {
+  const has = await db.query("SELECT 1 FROM feedback_comments LIMIT 1");
+  if (has.rowCount) return;
+  const post = await db.query("SELECT id FROM feedback_posts WHERE body LIKE 'Przy umawianiu wizyty%' LIMIT 1");
+  if (!post.rowCount) return;
+  const comments: [string, string, number][] = [
+    ["bartosz", "W którym oknie: przy nowej wizycie czy też przy przesuwaniu? I numer z karty, czy ostatni, z którego dzwonił?", 30],
+    ["recepcja", "Przy nowej wizycie, numer z karty. Przy przesuwaniu nie trzeba.", 20],
+  ];
+  for (const [login, body, minutesAgo] of comments) {
+    await db.query(
+      `INSERT INTO feedback_comments (post_id, author_id, body, created_at)
+       VALUES ($1, (SELECT id FROM users WHERE login = $2), $3, now() - $4 * interval '1 minute')`,
+      [post.rows[0].id, login, body, minutesAgo],
+    );
+  }
+}
+
 /** Demo logins, all with the demo password: reception, admin, Bartosz (admin who also sees the reports the
  *  clinic does not use yet), a doctor tied to the first person in the calendar, and a hygienist tied to the first
  *  hygienist (both close their own visits). "nowy" is a login made on the server with a temporary password: it
@@ -1106,6 +1125,7 @@ try {
       await demoMedical(db);
       await demoTreatmentPlans(db);
       await demoFeedback(db);
+      await demoFeedbackComments(db);
       console.log("demo data already at full scale");
       process.exit(0);
     }
@@ -1140,6 +1160,7 @@ try {
   await demoScheduleNotes(db);
   await demoTreatmentPlans(db);
   await demoFeedback(db);
+  await demoFeedbackComments(db);
   console.log(
     `demo data: ${counts.staff} staff, ${counts.services} services, ${counts.patients} patients, ${counts.visits} visits, logins recepcja/admin/bartosz/lekarz/higienistka/nowy`,
   );

@@ -282,7 +282,8 @@ function LoggedIn({ user, logout }: { user: User; logout: () => Promise<void> })
   // number on "Przypomnienia SMS"): checked every half minute and whenever the tab comes back into view.
   const [botCount, setBotCount] = useState(0);
   const [smsCount, setSmsCount] = useState(0);
-  // Posts on "Pomysły i uwagi" nobody has answered yet: a number for admins, who answer them.
+  // Posts on "Pomysły i uwagi" nobody has answered yet (for admins, who answer them) plus new replies under
+  // the posts this login takes part in (for everyone): one number on the item.
   const [feedbackCount, setFeedbackCount] = useState(0);
   // A green "NEW" on the item until this login first opens the page (remembered on the server, per login).
   const [feedbackNew, setFeedbackNew] = useState(false);
@@ -298,7 +299,7 @@ function LoggedIn({ user, logout }: { user: User; logout: () => Promise<void> })
     api
       .feedbackCount()
       .then((c) => {
-        setFeedbackCount(isAdmin ? c.new : 0);
+        setFeedbackCount((isAdmin ? c.new : 0) + c.replies);
         setFeedbackNew(!c.seen);
       })
       .catch(() => {});

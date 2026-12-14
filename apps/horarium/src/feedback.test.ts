@@ -158,4 +158,50 @@ describe("Pomysły i uwagi", { skip: TEST_DATABASE_URL ? false : "TEST_DATABASE_
     }
     assert.equal((await upload("recepcja", id, Buffer.from([1]), "z.png", "image/png")).statusCode, 400);
   });
+
+  test("comments: the admin asks, the author answers; new replies count for those taking part until they open the page", async () => {
+    const { id } = (await call("recepcja", "POST", "/api/feedback", { body: "Numer telefonu przy umawianiu" })).json();
+    for (const who of ["recepcja", "lekarz", "admin"]) await call(who, "POST", "/api/feedback/seen");
+    const count = async (who: string) => (await call(who, "GET", "/api/feedback/count")).json().replies;
+
+    assert.equal((await call("admin", "POST", `/api/feedback/${id}/comments`, { body: "   " })).statusCode, 400);
+    assert.equal((await call("admin", "POST", "/api/feedback/999999/comments", { body: "?" })).statusCode, 404);
+    const ask = await call("admin", "POST", `/api/feedback/${id}/comments`, { body: "  W którym oknie: nowa wizyta czy przesunięcie?  " });
+    assert.equal(ask.statusCode, 201, ask.body);
+
+    // The author has a reply waiting; someone who never touched the post does not; the admin wrote it himself.
+    assert.equal(await count("recepcja"), 1);
+    assert.equal(await count("lekarz"), 0);
+    assert.equal(await count("admin"), 0);
+    const seenByAuthor = (await list("recepcja")).find((p: { id: number }) => p.id === id);
+    assert.deepEqual(
+      seenByAuthor.comments.map((c: { body: string; authorName: string; authorIsAdmin: boolean; unread: boolean }) => [
+        c.body,
+        c.authorName,
+        c.authorIsAdmin,
+        c.unread,
+      ]),
+      [["W którym oknie: nowa wizyta czy przesunięcie?", "admin", true, true]],
+    );
+    await call("recepcja", "POST", "/api/feedback/seen");
+    assert.equal(await count("recepcja"), 0);
+    assert.equal((await list("recepcja")).find((p: { id: number }) => p.id === id).comments[0].unread, false);
+
+    // The answer is new for the admin, who follows every post; the doctor joins in and then follows it too.
+    const answer = (await call("recepcja", "POST", `/api/feedback/${id}/comments`, { body: "Nowa wizyta." })).json();
+    assert.equal(await count("admin"), 1);
+    await call("lekarz", "POST", `/api/feedback/${id}/comments`, { body: "U mnie też by się przydało." });
+    assert.equal(await count("admin"), 2);
+    assert.equal(await count("recepcja"), 1);
+    await call("admin", "POST", `/api/feedback/${id}/comments`, { body: "Dzięki, zrobię." });
+    // Everything the others wrote since he last opened the page, the question before he joined included.
+    assert.equal(await count("lekarz"), 3);
+
+    // Only its author or an admin deletes a comment; deleting the post takes its comments along.
+    assert.equal((await call("lekarz", "DELETE", `/api/feedback/${id}/comments/${answer.id}`)).statusCode, 403);
+    assert.equal((await call("recepcja", "DELETE", `/api/feedback/${id}/comments/${answer.id}`)).statusCode, 200);
+    assert.equal((await list()).find((p: { id: number }) => p.id === id).comments.length, 3);
+    assert.equal((await call("admin", "DELETE", `/api/feedback/${id}`)).statusCode, 200);
+    assert.equal((await db.query("SELECT 1 FROM feedback_comments")).rowCount, 0);
+  });
 });
