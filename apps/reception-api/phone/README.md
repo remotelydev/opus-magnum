@@ -23,7 +23,7 @@ Calls with reception start with a notice (`zapis`), are recorded on tmpfs (memor
 
 Calls from the desk phones to patients (through the TG200) are recorded and transcribed the same way. The patient hears `zapis-wychodzace` when they answer; reception does not. Calls that never pass through this Asterisk (a Yealink registered elsewhere, a mobile phone) are not recorded.
 
-The prompts (`asterisk/sounds/*.ulaw`) are recorded in the bot's ElevenLabs voice by `pnpm --filter reception-api phone:prompts` (texts in `scripts/phone-prompts.ts`) and committed.
+The prompts (`asterisk/sounds/<prompt>-<site>.ulaw`, one set per site, each starting with 1 s of silence so the GSM line does not swallow the first words) are recorded in the bot's ElevenLabs voice by `pnpm --filter reception-api phone:prompts` (texts in `scripts/phone-prompts.ts`) and committed.
 
 ## Install and update
 
