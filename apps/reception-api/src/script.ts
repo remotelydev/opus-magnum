@@ -190,7 +190,7 @@ export function toVoiceLocation(location: LocationConfig): VoiceLocation {
 export function noticeLine(location: VoiceLocation): string {
   // Short opening Bartosz chose on 9.12: says it is an AI, that the call is kept and where the rest of the
   // RODO clause is. It is kept as text, not audio (record_voice is off), so "zapisywana", not "nagrywana".
-  // Who processes, the 32 days and the opt-out the bot gives when asked.
+  // Who processes and the opt-out the bot gives when asked; how long data is kept only the RODO clause says.
   return `Dzień dobry, tu ${location.name}. Jestem Ola, wirtualna asystentka. Rozmowa jest zapisywana, szczegóły na dentaplus kropka pl ukośnik rodo. Do którego lekarza szukać terminu?`;
 }
 
