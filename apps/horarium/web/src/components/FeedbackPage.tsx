@@ -1,12 +1,14 @@
 // "Pomysły i uwagi": everyone on the staff writes an idea or a problem, with screenshots (pasted straight from
 // the clipboard with Ctrl+V) or a short screen recording, and reads what the others wrote. An admin answers each
-// post: "W trakcie", "Wdrożone", or "Nie będziemy robić" with the reason.
+// post: "W trakcie", "Wdrożone", or "Nie będziemy robić" with the reason. Under each post anyone comments: the admin
+// asks what exactly was meant, the author answers; replies new to this login are marked until the page is opened.
 import { Button } from "@opus-magnum/dentaplus-ui/components/button";
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import {
   api,
   feedbackFileUrl,
   MAX_FEEDBACK_FILE_MB,
+  type FeedbackComment,
   type FeedbackKind,
   type FeedbackPost,
   type FeedbackStatus,
@@ -44,25 +46,31 @@ export function FeedbackPage({ user, onCountChanged }: { user: User; onCountChan
   const [tab, setTab] = useState<"open" | "closed">("open");
   const admin = user.role === "admin";
 
+  // The list is read, then marked as seen: the menu's green "NEW" and its number of new replies go away, while
+  // the replies stay marked "nowy" on the page until it is opened again.
   const load = useCallback(() => {
     api
       .feedback()
       .then((p) => {
         setPosts(p);
         setError(null);
+        return api.feedbackSeen();
       })
-      .catch((e: Error) => setError(e.message));
-    onCountChanged?.();
+      .catch((e: Error) => setError(e.message))
+      .finally(() => onCountChanged?.());
   }, [onCountChanged]);
   useEffect(() => load(), [load]);
-  // Opened once: the menu's green "NEW" goes away for this login.
+
+  // Marks once read stay marked while the page is open, even after it reloads the list for a new comment.
+  const [unread, setUnread] = useState<Set<number>>(new Set());
   useEffect(() => {
-    api.feedbackSeen().then(() => onCountChanged?.()).catch(() => {});
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+    if (!posts) return;
+    setUnread((was) => new Set([...was, ...posts.flatMap((p) => p.comments.filter((c) => c.unread).map((c) => c.id))]));
+  }, [posts]);
 
   const { open, closed } = splitPosts(posts ?? []);
   const shown = tab === "open" ? open : closed;
+  const withNew = (list: FeedbackPost[]) => list.filter((p) => p.comments.some((c) => unread.has(c.id))).length;
 
   return (
     <div className="min-h-0 flex-1 overflow-y-auto">
@@ -82,10 +90,10 @@ export function FeedbackPage({ user, onCountChanged }: { user: User; onCountChan
           <div className="flex gap-1 border-b border-border" role="tablist" aria-label="Wpisy">
             {(
               [
-                ["open", `Otwarte (${open.length})`],
-                ["closed", `Wdrożone i odrzucone (${closed.length})`],
+                ["open", `Otwarte (${open.length})`, withNew(open)],
+                ["closed", `Wdrożone i odrzucone (${closed.length})`, withNew(closed)],
               ] as const
-            ).map(([id, label]) => (
+            ).map(([id, label, fresh]) => (
               <button
                 key={id}
                 type="button"
@@ -98,6 +106,11 @@ export function FeedbackPage({ user, onCountChanged }: { user: User; onCountChan
                 )}
               >
                 {label}
+                {fresh > 0 && (
+                  <span className="ml-1.5 rounded-full bg-primary px-1.5 py-px text-[11px] font-medium text-primary-foreground">
+                    {fresh === 1 ? "nowa odpowiedź" : `nowe odpowiedzi: ${fresh}`}
+                  </span>
+                )}
               </button>
             ))}
           </div>
@@ -115,7 +128,7 @@ export function FeedbackPage({ user, onCountChanged }: { user: User; onCountChan
           <ul className="space-y-3">
             {shown.map((p) => (
               <li key={p.id}>
-                <PostCard post={p} user={user} admin={admin} onChanged={load} />
+                <PostCard post={p} user={user} admin={admin} unread={unread} onChanged={load} />
               </li>
             ))}
           </ul>
@@ -372,7 +385,19 @@ function WindowsHowTo() {
   );
 }
 
-function PostCard({ post, user, admin, onChanged }: { post: FeedbackPost; user: User; admin: boolean; onChanged: () => void }) {
+function PostCard({
+  post,
+  user,
+  admin,
+  unread,
+  onChanged,
+}: {
+  post: FeedbackPost;
+  user: User;
+  admin: boolean;
+  unread: Set<number>;
+  onChanged: () => void;
+}) {
   const [answering, setAnswering] = useState<FeedbackStatus | null>(null);
   const [answer, setAnswer] = useState(post.answer ?? "");
   const [busy, setBusy] = useState(false);
@@ -484,6 +509,8 @@ function PostCard({ post, user, admin, onChanged }: { post: FeedbackPost; user: 
         </div>
       )}
 
+      <Comments post={post} user={user} admin={admin} unread={unread} onChanged={onChanged} />
+
       {admin && answering === null && (
         <div className="flex flex-wrap gap-2 border-t border-border pt-3">
           {post.status !== "in_progress" && (
@@ -542,5 +569,132 @@ function PostCard({ post, user, admin, onChanged }: { post: FeedbackPost; user: 
         </p>
       )}
     </article>
+  );
+}
+
+/** Questions and answers under a post, and the box to write one. */
+function Comments({
+  post,
+  user,
+  admin,
+  unread,
+  onChanged,
+}: {
+  post: FeedbackPost;
+  user: User;
+  admin: boolean;
+  unread: Set<number>;
+  onChanged: () => void;
+}) {
+  const [writing, setWriting] = useState(false);
+  const [text, setText] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const comments = post.comments;
+  const open = writing || comments.length > 0;
+
+  async function send() {
+    if (!text.trim() || busy) return;
+    setBusy(true);
+    setError(null);
+    try {
+      await api.commentFeedback(post.id, text);
+      setText("");
+      setWriting(false);
+      onChanged();
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function remove(c: FeedbackComment) {
+    if (!window.confirm("Usunąć ten komentarz?")) return;
+    try {
+      await api.deleteFeedbackComment(post.id, c.id);
+      onChanged();
+    } catch (e) {
+      setError((e as Error).message);
+    }
+  }
+
+  if (!open) {
+    return (
+      <button
+        type="button"
+        onClick={() => setWriting(true)}
+        className="text-sm text-muted-foreground underline-offset-2 hover:text-foreground hover:underline"
+      >
+        💬 Skomentuj albo dopytaj
+      </button>
+    );
+  }
+
+  return (
+    <section className="space-y-2 border-t border-border pt-3" aria-label="Komentarze">
+      {comments.length > 0 && (
+        <ul className="space-y-2">
+          {comments.map((c) => {
+            const fresh = unread.has(c.id);
+            return (
+              <li
+                key={c.id}
+                className={cx(
+                  "rounded-md px-3 py-2 text-sm",
+                  c.authorIsAdmin ? "bg-primary-soft" : "bg-muted",
+                  fresh && "ring-2 ring-primary",
+                )}
+              >
+                <p className="flex flex-wrap items-center gap-x-1.5 text-xs text-muted-foreground">
+                  <span className="font-medium text-foreground">{c.authorName ?? "konto usunięte"}</span>
+                  {c.authorIsAdmin && <span>(administrator)</span>}
+                  {c.authorId === post.authorId && !c.authorIsAdmin && <span>(autor)</span>}
+                  <span>· {when.format(new Date(c.createdAt))}</span>
+                  {fresh && <span className="rounded-full bg-primary px-1.5 text-[11px] font-medium text-primary-foreground">nowy</span>}
+                  {(admin || c.authorId === user.id) && (
+                    <button
+                      type="button"
+                      onClick={() => remove(c)}
+                      className="ml-auto text-destructive underline-offset-2 hover:underline"
+                    >
+                      usuń
+                    </button>
+                  )}
+                </p>
+                <p className="whitespace-pre-wrap">{c.body}</p>
+              </li>
+            );
+          })}
+        </ul>
+      )}
+      <div className="flex items-start gap-2">
+        <textarea
+          rows={writing ? 2 : 1}
+          value={text}
+          maxLength={5000}
+          autoFocus={writing && comments.length === 0}
+          onFocus={() => setWriting(true)}
+          onChange={(e) => setText(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) {
+              e.preventDefault();
+              void send();
+            }
+          }}
+          placeholder={post.authorId === user.id ? "Odpowiedz…" : "Napisz komentarz albo dopytaj…"}
+          aria-label="Komentarz"
+          className="min-w-0 flex-1 rounded-md border border-input bg-surface px-3 py-1.5 text-sm"
+        />
+        <Button size="sm" disabled={!text.trim() || busy} onClick={send}>
+          {busy ? "Wysyłanie…" : "Wyślij"}
+        </Button>
+      </div>
+      {error && (
+        <p className="text-sm text-destructive" role="alert">
+          {error}
+        </p>
+      )}
+    </section>
   );
 }

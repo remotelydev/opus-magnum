@@ -318,6 +318,18 @@ export interface FeedbackPost {
   answeredByName: string | null;
   answeredAt: string | null;
   attachments: FeedbackAttachment[];
+  /** Questions and answers under the post, oldest first. */
+  comments: FeedbackComment[];
+}
+export interface FeedbackComment {
+  id: number;
+  authorId: number | null;
+  authorName: string | null;
+  authorIsAdmin: boolean;
+  body: string;
+  createdAt: string;
+  /** Written by someone else since this login last opened the page, on a post it takes part in. */
+  unread: boolean;
 }
 /** Largest screenshot or recording for a post (the server says the same). */
 export const MAX_FEEDBACK_FILE_MB = 100;
@@ -840,8 +852,9 @@ export const api = {
   deleteIntake: (id: number) => request<{ ok: true }>("DELETE", `/api/intake/${id}`),
   botRequests: () => request<{ open: BotRequest[]; handled: BotRequest[] }>("GET", "/api/bot-requests"),
   feedback: () => request<FeedbackPost[]>("GET", "/api/feedback"),
-  /** `seen`: this login has opened the page (no green "NEW" on the menu item any more). */
-  feedbackCount: () => request<{ new: number; seen: boolean }>("GET", "/api/feedback/count"),
+  /** `seen`: this login has opened the page (no green "NEW" on the menu item any more). `replies`: new comments
+   *  under the posts it takes part in. */
+  feedbackCount: () => request<{ new: number; replies: number; seen: boolean }>("GET", "/api/feedback/count"),
   feedbackSeen: () => request<{ ok: true }>("POST", "/api/feedback/seen"),
   createFeedback: (body: { kind: FeedbackKind; body: string }) => request<{ id: number }>("POST", "/api/feedback", body),
   addFeedbackFile: (postId: number, file: File) =>
@@ -849,6 +862,9 @@ export const api = {
   answerFeedback: (postId: number, status: FeedbackStatus, answer?: string | null) =>
     request<{ ok: true }>("POST", `/api/feedback/${postId}/status`, { status, answer: answer ?? null }),
   deleteFeedback: (postId: number) => request<{ ok: true }>("DELETE", `/api/feedback/${postId}`),
+  commentFeedback: (postId: number, body: string) => request<{ id: number }>("POST", `/api/feedback/${postId}/comments`, { body }),
+  deleteFeedbackComment: (postId: number, commentId: number) =>
+    request<{ ok: true }>("DELETE", `/api/feedback/${postId}/comments/${commentId}`),
   botRequestCount: () => request<{ open: number; urgent: number }>("GET", "/api/bot-requests/count"),
   handleBotRequest: (id: number, outcome: "called" | "dismissed" | "open") =>
     request<{ ok: true }>("POST", `/api/bot-requests/${id}/handle`, { outcome }),
