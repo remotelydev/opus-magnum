@@ -2,6 +2,7 @@ import { Button } from "@opus-magnum/dentaplus-ui/components/button";
 import { Input, Label } from "@opus-magnum/dentaplus-ui/components/field";
 import { StatusBadge } from "@opus-magnum/dentaplus-ui/components/status";
 import { useEffect, useRef, useState, type CSSProperties } from "react";
+import { useSwapsInPlace } from "../lib/presence.ts";
 import {
   api,
   isOverlap,
@@ -303,11 +304,14 @@ function VisitPanel({
     </>
   );
 
+  const swapsInPlace = useSwapsInPlace();
+
   return (
     // Wide screens: a panel beside the calendar. Phones and tablets: slides over it, full width on a phone.
     // From a tablet up its left edge can be dragged to widen it for reading the history (remembered per computer).
     <aside
-      className="fixed inset-0 z-40 flex bg-surface text-sm shadow-xl sm:left-auto sm:w-[var(--panel-w,24rem)] sm:border-l sm:border-border xl:relative xl:z-auto xl:w-[var(--panel-w,20rem)] xl:shrink-0 xl:shadow-none"
+      data-instant={swapsInPlace || undefined}
+      className="panel-right fixed inset-0 z-40 flex bg-surface text-sm shadow-xl sm:left-auto sm:w-[var(--panel-w,24rem)] sm:border-l sm:border-border xl:relative xl:z-auto xl:w-[var(--panel-w,20rem)] xl:shrink-0 xl:shadow-none"
       style={panel.width ? ({ "--panel-w": `${panel.width}px` } as CSSProperties) : undefined}
       aria-label="Szczegóły wizyty"
     >

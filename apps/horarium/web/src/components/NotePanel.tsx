@@ -1,6 +1,7 @@
 import { Button } from "@opus-magnum/dentaplus-ui/components/button";
 import { Input, Label } from "@opus-magnum/dentaplus-ui/components/field";
 import { useEffect, useState } from "react";
+import { useSwapsInPlace } from "../lib/presence.ts";
 import { api, type Appointment, type Site, type Staff, type VisitHistoryData } from "../lib/api.ts";
 import { siteName } from "../lib/sites.ts";
 import { formatMinutes, fromClinicTime, parseHhmm, toClinicTime } from "../lib/time.ts";
@@ -103,11 +104,13 @@ export function NotePanel({ note: a, staff, sites, canEdit, onClose, onChanged, 
       return "Usunięto notatkę.";
     });
 
+  const swapsInPlace = useSwapsInPlace();
   const created = history?.createdAt ? `Dodana ${formatStamp(history.createdAt)}${history.createdBy ? ` · ${history.createdBy}` : ""}` : null;
 
   return (
     <aside
-      className="fixed inset-0 z-40 flex flex-col gap-4 overflow-auto bg-surface p-4 pb-[max(1rem,env(safe-area-inset-bottom))] text-sm shadow-xl sm:left-auto sm:w-96 sm:border-l sm:border-border xl:static xl:z-auto xl:w-80 xl:shrink-0 xl:shadow-none"
+      data-instant={swapsInPlace || undefined}
+      className="panel-right fixed inset-0 z-40 flex flex-col gap-4 overflow-auto bg-surface p-4 pb-[max(1rem,env(safe-area-inset-bottom))] text-sm shadow-xl sm:left-auto sm:w-96 sm:border-l sm:border-border xl:static xl:z-auto xl:w-80 xl:shrink-0 xl:shadow-none"
       aria-label="Notatka w grafiku"
     >
       <div className="flex items-start justify-between">

@@ -182,3 +182,105 @@ html.kiosk textarea {
     color-mix(in oklab, var(--dp-muted-foreground) 30%, transparent) 6px 12px
   );
 }
+
+/* ---- Motion ----
+   Only where it tells you where something came from or that a press was heard, mostly on phones,
+   tablets and the patient iPad. The desktop calendar, which reception uses all day, stays instant.
+   New elements animate in with @starting-style (no JS); browsers without it just show them.
+   With reduced motion, slides become short fades. Curves: --ease-out and --ease-drawer (dentaplus-ui). */
+
+/* Patient iPad: each screen of the form slides in from the side the patient is heading to. */
+.kiosk-stage {
+  transition:
+    opacity 250ms var(--ease-out),
+    transform 250ms var(--ease-out);
+  @starting-style {
+    opacity: 0;
+    transform: translateX(16px);
+  }
+}
+.kiosk-stage[data-back] {
+  @starting-style {
+    transform: translateX(-16px);
+  }
+}
+/* "Dziękujemy!": the tick settles in, then the two lines below follow, once per patient. */
+.kiosk-thanks-icon {
+  transition:
+    opacity 500ms var(--ease-out),
+    transform 500ms var(--ease-out);
+  @starting-style {
+    opacity: 0;
+    transform: scale(0.85);
+  }
+}
+.kiosk-thanks-line {
+  transition:
+    opacity 400ms var(--ease-out) var(--delay, 60ms),
+    transform 400ms var(--ease-out) var(--delay, 60ms);
+  @starting-style {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+}
+
+/* Phone menu and the "Dzień i pracownicy" panel: slide in from the left edge over a fading backdrop,
+   and back out the same way (lib/presence.ts keeps them on screen while they leave). */
+.drawer-backdrop {
+  transition: opacity 200ms var(--ease-out);
+  @starting-style {
+    opacity: 0;
+  }
+}
+.drawer-left {
+  transition: transform 300ms var(--ease-drawer);
+  @starting-style {
+    transform: translateX(-100%);
+  }
+}
+[data-closing] {
+  pointer-events: none;
+}
+[data-closing] .drawer-backdrop {
+  opacity: 0;
+}
+[data-closing] .drawer-left {
+  transform: translateX(-100%);
+  transition-duration: 200ms;
+}
+
+/* Visit panel on phones and tablets, where it covers the calendar: slides in from the right edge when
+   it opens (not when another visit is picked while it is open). Beside the calendar on wide screens
+   it just appears. */
+@media (width < 80rem) {
+  .panel-right:not([data-instant]) {
+    transition: transform 250ms var(--ease-drawer);
+    @starting-style {
+      transform: translateX(100%);
+    }
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .kiosk-stage,
+  .kiosk-stage[data-back],
+  .kiosk-thanks-icon,
+  .kiosk-thanks-line {
+    transition: opacity 150ms var(--ease-out);
+    @starting-style {
+      transform: none;
+    }
+  }
+  .drawer-left,
+  .panel-right:not([data-instant]) {
+    transition: opacity 150ms var(--ease-out);
+    @starting-style {
+      transform: none;
+      opacity: 0;
+    }
+  }
+  [data-closing] .drawer-left {
+    transform: none;
+    opacity: 0;
+  }
+}

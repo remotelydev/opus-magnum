@@ -26,7 +26,8 @@ export function Button({ variant = "primary", size = "md", className, type = "bu
     <button
       type={type}
       className={cx(
-        "inline-flex shrink-0 items-center justify-center rounded-md font-medium whitespace-nowrap transition-colors disabled:pointer-events-none disabled:opacity-50",
+        // A press shrinks the button a touch (160 ms), so a click or tap is felt even before anything loads.
+        "inline-flex shrink-0 items-center justify-center rounded-md font-medium whitespace-nowrap transition-[color,background-color,border-color,scale] duration-160 ease-out active:scale-[0.97] disabled:pointer-events-none disabled:opacity-50",
         VARIANTS[variant],
         SIZES[size],
         className,

@@ -29,7 +29,7 @@ const cx = (...parts: Array<string | false | undefined>) => parts.filter(Boolean
 type Stage = { kind: "welcome" } | { kind: "step"; index: number } | { kind: "review" } | { kind: "thanks" };
 
 const bigButton =
-  "inline-flex min-h-14 items-center justify-center gap-2 rounded-xl px-7 text-[1.1rem] font-semibold transition-colors disabled:opacity-50";
+  "inline-flex min-h-14 items-center justify-center gap-2 rounded-xl px-7 text-[1.1rem] font-semibold transition-[color,background-color,border-color,scale] duration-160 ease-out enabled:active:scale-[0.97] disabled:opacity-50";
 const primaryButton = `${bigButton} bg-primary text-primary-foreground active:bg-primary/85`;
 const outlineButton = `${bigButton} border-2 border-input bg-surface text-foreground active:bg-muted`;
 
@@ -182,6 +182,14 @@ function Registration({ form, siteName, onDeviceLost }: { form: IntakeForm; site
 
   const total = form.steps.length + 1;
   const position = stage.kind === "step" ? stage.index + 1 : stage.kind === "review" ? total : 0;
+  // Each screen slides in from the side the patient is heading to: from the right going on, from the
+  // left going back (styles.css, .kiosk-stage). Comparing with the screen shown before tells which.
+  const order = stage.kind === "thanks" ? total + 1 : position;
+  const shown = useRef(order);
+  const goingBack = order < shown.current;
+  useEffect(() => {
+    shown.current = order;
+  }, [order]);
 
   return (
     <div className="kiosk-root flex h-full flex-col bg-background text-foreground">
@@ -199,12 +207,12 @@ function Registration({ form, siteName, onDeviceLost }: { form: IntakeForm; site
       </header>
       {position > 0 && (
         <div className="h-1.5 shrink-0 bg-muted" aria-hidden="true">
-          <div className="h-full bg-primary transition-[width] duration-300" style={{ width: `${(position / total) * 100}%` }} />
+          <div className="h-full bg-primary transition-[width] duration-300 ease-out" style={{ width: `${(position / total) * 100}%` }} />
         </div>
       )}
 
       <div ref={content} className="min-h-0 flex-1 overflow-y-auto overscroll-contain" key={round}>
-        <div className="mx-auto w-full max-w-2xl px-5 py-8 sm:px-8">
+        <div key={order} data-back={goingBack || undefined} className="kiosk-stage mx-auto w-full max-w-2xl px-5 py-8 sm:px-8">
           {stage.kind === "welcome" && (
             <section className="flex min-h-[60vh] flex-col items-center justify-center text-center">
               <h1 className="text-[2rem] font-bold text-foreground">Witamy w DentaPlus+</h1>
@@ -283,9 +291,9 @@ function Registration({ form, siteName, onDeviceLost }: { form: IntakeForm; site
 
           {stage.kind === "thanks" && (
             <section className="flex min-h-[60vh] flex-col items-center justify-center text-center" aria-live="polite">
-              <CheckCircleIcon className="size-20 text-primary" aria-hidden="true" />
-              <h1 className="mt-4 text-[2rem] font-bold">Dziękujemy!</h1>
-              <p className="mt-3 max-w-md text-[1.15rem] text-muted-foreground">
+              <CheckCircleIcon className="kiosk-thanks-icon size-20 text-primary" aria-hidden="true" />
+              <h1 className="kiosk-thanks-line mt-4 text-[2rem] font-bold">Dziękujemy!</h1>
+              <p className="kiosk-thanks-line mt-3 max-w-md text-[1.15rem] text-muted-foreground [--delay:120ms]">
                 Formularz został przekazany do recepcji. Prosimy oddać tablet w recepcji.
               </p>
               <button type="button" className={cx(outlineButton, "mt-10")} onClick={reset}>
