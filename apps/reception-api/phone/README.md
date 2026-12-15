@@ -10,7 +10,7 @@ GSM (Play SIM) → TG200 (192.168.1.182) → Asterisk (this server) ─┬→ El
 
 What a caller gets (`asterisk/conf/extensions.conf`):
 
-Switches in `phone/.env`: `PHONE_BOT=off` takes the bot out (the desk rings `PHONE_DESK_RING` + `PHONE_DESK_FALLBACK_RING` seconds in opening hours, then 4.), `PHONE_RECORD=off` stops the notice, recording and transcription of reception calls, and `PHONE_AI_HOURS` (e.g. `08:00-19:59`, Warsaw time, `*` = always) limits both to those hours. Change, then `install.sh`.
+Switches in `phone/.env`: `PHONE_BOT=off` takes the bot out (the desk rings `PHONE_DESK_RING` + `PHONE_DESK_FALLBACK_RING` seconds in opening hours, then 4.), `PHONE_RECORD=off` stops the notice, recording and transcription of reception calls, `PHONE_AI_HOURS` (e.g. `08:00-19:59`, Warsaw time, `*` = always) limits both to those hours, and `PHONE_BOT_OPEN=off` (default) keeps the bot out while `PHONE_DESK_SITE` is open by Horarium's opening hours and closed dates: the desk answers then, and Ola only takes calls when the clinic is closed. Sites without desk phones (Poddębice) keep the bot. Change, then `install.sh`; `dialplan show globals` shows the values.
 
 1. `PHONE_DESK_FIRST=on` only: in opening hours the desk phone rings `PHONE_DESK_RING` (15) seconds first.
 2. The bot. Not recorded here: Ola tells callers the call is kept as text only, and ElevenLabs sends that text to reception-api.
