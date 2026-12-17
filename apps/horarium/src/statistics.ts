@@ -449,8 +449,9 @@ export function registerStatistics(
         return reply.code(400).send({ error: "Każda forma płatności tylko raz." });
       }
       const total = money(items.reduce((sum, i) => sum + money(i.price), 0));
-      if (!items.length && payments.length) return reply.code(400).send({ error: "Wizyta bez usług nie ma płatności." });
-      if (items.length && !payments.length) return reply.code(400).send({ error: "Wybierz formę płatności." });
+      // Nothing to pay (no services, or only free ones, e.g. a check-up at 0 zł): the visit closes without a payment.
+      if (total === 0 && payments.length) return reply.code(400).send({ error: "Wizyta bez opłaty nie ma płatności." });
+      if (total > 0 && !payments.length) return reply.code(400).send({ error: "Wybierz formę płatności." });
       if (Math.abs(money(payments.reduce((sum, p) => sum + money(p.amount), 0)) - total) > 0.001) {
         return reply.code(400).send({ error: "Płatności nie sumują się do kwoty usług." });
       }
