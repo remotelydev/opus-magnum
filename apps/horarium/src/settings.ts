@@ -10,6 +10,15 @@ const PUBLIC_CACHE_SECONDS = 60;
 export const MAX_GENERATE_DAYS = 800;
 const MAX_PUBLIC_DAYS = 62;
 
+/**
+ * SQL condition: day `d` (from generate_series) falls in pattern range `p`'s cycle: on or after its first day,
+ * and in a working week of an "every N weeks" range (weeks run Monday to Sunday, counted from the week of
+ * valid_from). Seeding the demo data uses it too.
+ */
+export const IN_CYCLE = `(p.valid_from IS NULL OR d::date >= p.valid_from)
+  AND (p.every_weeks = 1
+       OR ((date_trunc('week', d::date::timestamp)::date - date_trunc('week', p.valid_from::timestamp)::date) / 7) % p.every_weeks = 0)`;
+
 export const WEEKDAYS = ["poniedziałek", "wtorek", "środa", "czwartek", "piątek", "sobota", "niedziela"] as const;
 
 const hhmm = { type: "string", pattern: "^([01]\\d|2[0-3]):[0-5]\\d$" } as const;
@@ -111,7 +120,18 @@ function staffRow(r: Record<string, unknown>) {
 }
 
 type Week = Array<{ weekday: number; opens: string; closes: string }>;
-type PatternDay = { weekday: number; siteId: string; starts: string; ends: string };
+/**
+ * One range of the weekly pattern. `everyWeeks` 2 = every other week, counted from the week of `validFrom`
+ * (which is a working week); `validFrom` is also the first day the range applies.
+ */
+export type PatternDay = {
+  weekday: number;
+  siteId: string;
+  starts: string;
+  ends: string;
+  everyWeeks?: number;
+  validFrom?: string | null;
+};
 
 function checkRanges<T extends { weekday: number }>(rows: T[], start: (r: T) => string, end: (r: T) => string) {
   for (const r of rows) {
@@ -119,11 +139,18 @@ function checkRanges<T extends { weekday: number }>(rows: T[], start: (r: T) => 
   }
 }
 
-/** Two ranges of the same person on the same weekday may not overlap. */
-export function overlappingDay(days: PatternDay[]): number | null {
+/**
+ * Two ranges of the same person on the same weekday may not overlap. A calendar column (Higieny) is a chair in
+ * each clinic, so with `perSite` only ranges in the same clinic are compared: Poddębice 9–18 and Turek 14–20 on a
+ * Friday are fine.
+ */
+export function overlappingDay(days: PatternDay[], perSite = false): number | null {
   const sorted = [...days].sort((a, b) => a.weekday - b.weekday || a.starts.localeCompare(b.starts));
-  for (let i = 1; i < sorted.length; i++) {
-    if (sorted[i].weekday === sorted[i - 1].weekday && sorted[i].starts < sorted[i - 1].ends) return sorted[i].weekday;
+  for (let i = 0; i < sorted.length; i++) {
+    for (let j = i + 1; j < sorted.length && sorted[j].weekday === sorted[i].weekday; j++) {
+      if (perSite && sorted[j].siteId !== sorted[i].siteId) continue;
+      if (sorted[j].starts < sorted[i].ends) return sorted[i].weekday;
+    }
   }
   return null;
 }
@@ -141,6 +168,39 @@ export function twoSitesOneDay(days: Pick<PatternDay, "weekday" | "siteId">[]): 
     site.set(d.weekday, d.siteId);
   }
   return null;
+}
+
+/**
+ * Writes a person's saved weekly pattern into `schedules` for every day from..to (both included). Work hours
+ * already in that range are replaced; absences stay; days the site is closed (opening exceptions) are skipped.
+ */
+export async function layOutSchedule(client: Db | pg.PoolClient, staffId: number, from: string, to: string) {
+  const removed = await client.query(
+    `DELETE FROM schedules
+      WHERE staff_id = $1 AND kind = 'work'
+        AND starts_at >= ($2::date)::timestamp AT TIME ZONE '${CLINIC_TZ}'
+        AND starts_at < ($3::date + 1)::timestamp AT TIME ZONE '${CLINIC_TZ}'`,
+    [staffId, from, to],
+  );
+  const created = await client.query(
+    `INSERT INTO schedules (staff_id, site_id, starts_at, ends_at, kind)
+     SELECT p.staff_id, p.site_id,
+            (d::date + p.starts) AT TIME ZONE '${CLINIC_TZ}',
+            (d::date + p.ends) AT TIME ZONE '${CLINIC_TZ}', 'work'
+       FROM generate_series($2::date, $3::date, interval '1 day') d
+       JOIN work_patterns p ON p.staff_id = $1 AND p.weekday = extract(isodow FROM d) AND ${IN_CYCLE}
+      WHERE NOT EXISTS (SELECT 1 FROM opening_exceptions e
+                         WHERE e.site_id = p.site_id AND e.day = d::date AND e.opens IS NULL)`,
+    [staffId, from, to],
+  );
+  const skipped = await client.query<{ n: number }>(
+    `SELECT count(*)::int AS n
+       FROM generate_series($2::date, $3::date, interval '1 day') d
+       JOIN work_patterns p ON p.staff_id = $1 AND p.weekday = extract(isodow FROM d) AND ${IN_CYCLE}
+       JOIN opening_exceptions e ON e.site_id = p.site_id AND e.day = d::date AND e.opens IS NULL`,
+    [staffId, from, to],
+  );
+  return { created: created.rowCount ?? 0, removed: removed.rowCount ?? 0, skippedClosed: skipped.rows[0].n };
 }
 
 function daysBetween(from: string, to: string): number {
@@ -365,8 +425,16 @@ export function registerSettings(app: FastifyInstance, db: Db, guards: Guards, p
   // --- work pattern and schedule -----------------------------------------------------------
   // Everyone reads the schedule; only an admin changes it (the clinic's decision of 3.12.2026).
   async function pattern(staffId: number): Promise<PatternDay[]> {
-    const { rows } = await db.query("SELECT * FROM work_patterns WHERE staff_id = $1 ORDER BY weekday, starts", [staffId]);
-    return rows.map((r) => ({ weekday: r.weekday, siteId: r.site_id, starts: shortTime(r.starts)!, ends: shortTime(r.ends)! }));
+    const { rows } = await db.query(`SELECT *, to_char(valid_from, 'YYYY-MM-DD') AS valid_from_day FROM work_patterns
+        WHERE staff_id = $1 ORDER BY weekday, starts, site_id`, [staffId]);
+    return rows.map((r) => ({
+      weekday: r.weekday,
+      siteId: r.site_id,
+      starts: shortTime(r.starts)!,
+      ends: shortTime(r.ends)!,
+      everyWeeks: r.every_weeks,
+      validFrom: r.valid_from_day ?? null,
+    }));
   }
 
   app.get<{ Params: { id: number } }>(
@@ -391,7 +459,14 @@ export function registerSettings(app: FastifyInstance, db: Db, guards: Guards, p
               items: {
                 type: "object",
                 required: ["weekday", "siteId", "starts", "ends"],
-                properties: { weekday: { type: "integer", minimum: 1, maximum: 7 }, siteId: { type: "string" }, starts: hhmm, ends: hhmm },
+                properties: {
+                  weekday: { type: "integer", minimum: 1, maximum: 7 },
+                  siteId: { type: "string" },
+                  starts: hhmm,
+                  ends: hhmm,
+                  everyWeeks: { type: "integer", minimum: 1, maximum: 2 },
+                  validFrom: { anyOf: [isoDate, { type: "null" }] },
+                },
               },
             },
           },
@@ -401,18 +476,21 @@ export function registerSettings(app: FastifyInstance, db: Db, guards: Guards, p
     async (req, reply) => {
       const { days } = req.body;
       checkRanges(days, (d) => d.starts, (d) => d.ends);
-      const clash = overlappingDay(days);
-      if (clash) throw badRequest(`${WEEKDAYS[clash - 1]}: godziny nachodzą na siebie.`);
+      const cycle = days.find((d) => (d.everyWeeks ?? 1) > 1 && !d.validFrom);
+      if (cycle) throw badRequest(`${WEEKDAYS[cycle.weekday - 1]}: przy „co 2 tygodnie” podaj, od którego dnia.`);
       const staff = await db.query<{ kind: string }>("SELECT kind FROM staff WHERE id = $1", [req.params.id]);
       if (!staff.rowCount) return reply.code(404).send({ error: "Nie ma takiego pracownika." });
+      const clash = overlappingDay(days, staff.rows[0].kind === "calendar");
+      if (clash) throw badRequest(`${WEEKDAYS[clash - 1]}: godziny nachodzą na siebie.`);
       const split = staff.rows[0].kind === "person" ? twoSitesOneDay(days) : null;
       if (split) throw badRequest(`${WEEKDAYS[split - 1]}: jednego dnia można pracować tylko w jednej klinice.`);
       await inTransaction(db, async (client) => {
         await client.query("DELETE FROM work_patterns WHERE staff_id = $1", [req.params.id]);
         for (const d of days) {
           await client.query(
-            "INSERT INTO work_patterns (staff_id, weekday, site_id, starts, ends) VALUES ($1, $2, $3, $4, $5)",
-            [req.params.id, d.weekday, d.siteId, d.starts, d.ends],
+            `INSERT INTO work_patterns (staff_id, weekday, site_id, starts, ends, every_weeks, valid_from)
+             VALUES ($1, $2, $3, $4, $5, $6, $7)`,
+            [req.params.id, d.weekday, d.siteId, d.starts, d.ends, d.everyWeeks ?? 1, d.validFrom ?? null],
           );
         }
         await audit(client, req.user!.id, "work_pattern.update", "staff", req.params.id, { days });
@@ -441,32 +519,7 @@ export function registerSettings(app: FastifyInstance, db: Db, guards: Guards, p
       const staff = await db.query("SELECT 1 FROM staff WHERE id = $1", [req.params.id]);
       if (!staff.rowCount) return reply.code(404).send({ error: "Nie ma takiego pracownika." });
       const result = await inTransaction(db, async (client) => {
-        const removed = await client.query(
-          `DELETE FROM schedules
-            WHERE staff_id = $1 AND kind = 'work'
-              AND starts_at >= ($2::date)::timestamp AT TIME ZONE '${CLINIC_TZ}'
-              AND starts_at < ($3::date + 1)::timestamp AT TIME ZONE '${CLINIC_TZ}'`,
-          [req.params.id, from, to],
-        );
-        const created = await client.query(
-          `INSERT INTO schedules (staff_id, site_id, starts_at, ends_at, kind)
-           SELECT p.staff_id, p.site_id,
-                  (d::date + p.starts) AT TIME ZONE '${CLINIC_TZ}',
-                  (d::date + p.ends) AT TIME ZONE '${CLINIC_TZ}', 'work'
-             FROM generate_series($2::date, $3::date, interval '1 day') d
-             JOIN work_patterns p ON p.staff_id = $1 AND p.weekday = extract(isodow FROM d)
-            WHERE NOT EXISTS (SELECT 1 FROM opening_exceptions e
-                               WHERE e.site_id = p.site_id AND e.day = d::date AND e.opens IS NULL)`,
-          [req.params.id, from, to],
-        );
-        const skipped = await client.query<{ n: number }>(
-          `SELECT count(*)::int AS n
-             FROM generate_series($2::date, $3::date, interval '1 day') d
-             JOIN work_patterns p ON p.staff_id = $1 AND p.weekday = extract(isodow FROM d)
-             JOIN opening_exceptions e ON e.site_id = p.site_id AND e.day = d::date AND e.opens IS NULL`,
-          [req.params.id, from, to],
-        );
-        const counts = { created: created.rowCount ?? 0, removed: removed.rowCount ?? 0, skippedClosed: skipped.rows[0].n };
+        const counts = await layOutSchedule(client, req.params.id, from, to);
         await audit(client, req.user!.id, "schedule.generate", "staff", req.params.id, { from, to, ...counts });
         return counts;
       });

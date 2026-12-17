@@ -27,6 +27,16 @@ test("overlappingDay finds two ranges that clash on one weekday", () => {
   );
 });
 
+test("overlappingDay per clinic: a calendar column may work in both clinics at once", () => {
+  const friday = [
+    { weekday: 5, siteId: "poddebice", starts: "09:00", ends: "18:00" },
+    { weekday: 5, siteId: "turek", starts: "14:00", ends: "20:00" },
+  ];
+  assert.equal(overlappingDay(friday), 5);
+  assert.equal(overlappingDay(friday, true), null);
+  assert.equal(overlappingDay([...friday, { weekday: 5, siteId: "turek", starts: "08:00", ends: "15:00" }], true), 5);
+});
+
 test("twoSitesOneDay: one clinic a day, different clinics on different days", () => {
   assert.equal(
     twoSitesOneDay([
@@ -191,7 +201,10 @@ describe("settings API", { skip: TEST_DATABASE_URL ? false : "TEST_DATABASE_URL 
       (await call("POST", "/api/schedules", "recepcja", { staffId: id, siteId: "turek", startsAt: "2030-12-20T07:00:00.000Z", endsAt: "2030-12-20T15:00:00.000Z" })).status,
       403,
     );
-    assert.deepEqual((await call("GET", `/api/staff/${id}/pattern`, "lekarz")).body, days);
+    assert.deepEqual(
+      (await call("GET", `/api/staff/${id}/pattern`, "lekarz")).body,
+      days.map((d) => ({ ...d, everyWeeks: 1, validFrom: null })),
+    );
 
     // Absence on Monday 2030-12-16 must survive regenerating.
     const absence = await call("POST", "/api/schedules", "admin", {
@@ -247,5 +260,68 @@ describe("settings API", { skip: TEST_DATABASE_URL ? false : "TEST_DATABASE_URL 
       (await call("POST", `/api/staff/${id}/schedule/generate`, "admin", { from: "2030-12-16", to: "2030-12-01" })).status,
       400,
     );
+  });
+
+  test("Higieny: every-other-week hours, both clinics on a Friday, visits in both at once", async () => {
+    const chair = (await call("POST", "/api/staff", "admin", { name: "Higieny", kind: "calendar", sites: ["turek", "poddebice"] })).body.id;
+    const days = [
+      { weekday: 1, siteId: "turek", starts: "14:00", ends: "20:00", everyWeeks: 1, validFrom: null },
+      { weekday: 2, siteId: "turek", starts: "08:00", ends: "14:00", everyWeeks: 2, validFrom: "2026-12-22" },
+      { weekday: 5, siteId: "turek", starts: "14:00", ends: "20:00", everyWeeks: 2, validFrom: "2026-12-18" },
+      { weekday: 5, siteId: "poddebice", starts: "09:00", ends: "18:00", everyWeeks: 1, validFrom: null },
+    ];
+    // Every other week needs the day it counts from.
+    const noStart = await call("PUT", `/api/staff/${chair}/pattern`, "admin", { days: [{ ...days[1], validFrom: null }] });
+    assert.equal(noStart.status, 400);
+    assert.match(noStart.body.error, /od którego dnia/);
+    assert.equal((await call("PUT", `/api/staff/${chair}/pattern`, "admin", { days })).status, 200);
+    const saved = (await call("GET", `/api/staff/${chair}/pattern`, "recepcja")).body;
+    assert.deepEqual(saved.map((d: { weekday: number; siteId: string }) => [d.weekday, d.siteId]), [[1, "turek"], [2, "turek"], [5, "poddebice"], [5, "turek"]]);
+    assert.equal(saved.find((d: { weekday: number }) => d.weekday === 2).validFrom, "2026-12-22");
+
+    // Thu 17.12.2026 .. Sun 10.01.2027.
+    const gen = await call("POST", `/api/staff/${chair}/schedule/generate`, "admin", { from: "2026-12-17", to: "2027-01-10" });
+    assert.equal(gen.status, 200);
+    const blocks = (await call("GET", `/api/staff/${chair}/schedules?from=2026-12-17&to=2027-01-10`, "recepcja")).body;
+    const local = new Intl.DateTimeFormat("sv-SE", { timeZone: "Europe/Warsaw", dateStyle: "short", timeStyle: "short" });
+    assert.deepEqual(
+      blocks.filter((b: { kind: string }) => b.kind === "work").map((b: { siteId: string; startsAt: string }) => `${local.format(new Date(b.startsAt))} ${b.siteId}`),
+      [
+        "2026-12-18 09:00 poddebice", // Friday of this week: Turek too
+        "2026-12-18 14:00 turek",
+        "2026-12-21 14:00 turek", // Monday
+        "2026-12-22 08:00 turek", // Tuesday from 22.12
+        "2026-12-25 09:00 poddebice", // Friday: no Turek this week
+        "2026-12-28 14:00 turek",
+        "2027-01-01 09:00 poddebice", // Friday: Turek week again
+        "2027-01-01 14:00 turek",
+        "2027-01-04 14:00 turek",
+        "2027-01-05 08:00 turek",
+        "2027-01-08 09:00 poddebice",
+      ],
+    );
+
+    // Friday 18.12 at 15:00: a hygiene visit in each clinic at the same time; a second one in Turek clashes.
+    const visit = (siteId: string) =>
+      call("POST", "/api/appointments", "recepcja", { siteId, staffId: chair, startsAt: "2026-12-18T14:00:00.000Z", endsAt: "2026-12-18T15:00:00.000Z" });
+    const turek = await visit("turek");
+    assert.equal(turek.status, 201);
+    assert.deepEqual(turek.body.warnings, []);
+    assert.equal((await visit("poddebice")).status, 201);
+    const again = await visit("turek");
+    assert.equal(again.status, 409);
+    assert.equal(again.body.code, "overlap");
+    // Moving the Poddębice one without naming a clinic keeps it there: at 15:30 the schedule names both.
+    const pod = (await call("GET", "/api/appointments?site=poddebice&from=2026-12-18T00:00:00.000Z&to=2026-12-19T00:00:00.000Z", "recepcja")).body[0];
+    assert.equal((await call("PATCH", `/api/appointments/${pod.id}`, "recepcja", { startsAt: "2026-12-18T14:30:00.000Z" })).status, 200);
+    const moved = (await call("GET", "/api/appointments?site=all&from=2026-12-18T00:00:00.000Z&to=2026-12-19T00:00:00.000Z", "recepcja")).body;
+    assert.equal(moved.find((a: { id: number }) => a.id === pod.id).siteId, "poddebice");
+
+    // A person is still one person: the same hour in the other clinic is refused.
+    const person = (await call("POST", "/api/staff", "admin", { name: "Ewa Lis", sites: ["turek", "poddebice"] })).body.id;
+    const book = (siteId: string) =>
+      call("POST", "/api/appointments", "recepcja", { siteId, staffId: person, startsAt: "2026-12-18T14:00:00.000Z", endsAt: "2026-12-18T15:00:00.000Z" });
+    assert.equal((await book("turek")).status, 201);
+    assert.equal((await book("poddebice")).status, 409);
   });
 });

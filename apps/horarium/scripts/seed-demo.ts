@@ -11,7 +11,8 @@
 import { createUser, hashPassword, HIDDEN_REPORTS, type Role } from "../src/auth.js";
 import { createPool, migrate, type Db } from "../src/db.js";
 import { findFreeSlots } from "../src/bot.js";
-import { STAFF_PALETTE } from "../src/settings.js";
+import { HYGIENE_PATTERN } from "../src/hygiene-schedule.js";
+import { IN_CYCLE, STAFF_PALETTE } from "../src/settings.js";
 import { STAGE_CATEGORY, TREATMENT_STAGES } from "../src/services.js";
 import { renderSmsText, SMS_TEXT_DEFAULTS, type SmsTextKey } from "../src/sms-texts.js";
 import { importVersumExtras } from "../src/versum-extras.js";
@@ -90,16 +91,16 @@ const SHIFTS: Record<Site, Array<[string, string]>> = {
 };
 
 /** Weekly patterns: most people work 1 to 3 days a week, hygienists more; two dentists cover Saturdays in Turek. */
-function workPatterns(): Array<{ staff: number; weekday: number; site: Site; starts: string; ends: string }> {
-  const rows: Array<{ staff: number; weekday: number; site: Site; starts: string; ends: string }> = [];
+/** 52 weeks before an ISO date: the same weekday, the same week of an every-other-week cycle. */
+const yearEarlier = (date: string) => new Date(Date.parse(`${date}T12:00:00Z`) - 364 * 86_400_000).toISOString().slice(0, 10);
+type PatternRow = { staff: number; weekday: number; site: Site; starts: string; ends: string; everyWeeks?: number; validFrom?: string | null };
+function workPatterns(): PatternRow[] {
+  const rows: PatternRow[] = [];
   STAFF.forEach((s, i) => {
     if (s.kind === "calendar") {
-      // One chair cannot be in two places at once: Tuesdays and Thursdays it moves to Poddębice after noon.
-      for (const weekday of [1, 3, 5]) rows.push({ staff: i, weekday, site: "turek", starts: "08:00", ends: "16:00" });
-      for (const weekday of [2, 4]) {
-        rows.push({ staff: i, weekday, site: "turek", starts: "08:00", ends: "12:00" });
-        rows.push({ staff: i, weekday, site: "poddebice", starts: "13:00", ends: "18:00" });
-      }
+      // The clinic's real Higieny schedule (December 2026), see scripts/set-hygiene-schedule.ts. The every-other-week
+      // ranges start a year earlier, in the same working weeks, so the demo's past has them too.
+      for (const r of HYGIENE_PATTERN) rows.push({ staff: i, ...r, validFrom: r.validFrom && yearEarlier(r.validFrom) });
       return;
     }
     const days = s.specialty === "hygiene" ? 4 : 1 + Math.floor(rand() * 3);
@@ -390,10 +391,11 @@ async function seedAll(client: Queryable) {
   const patterns = workPatterns();
   await insertMany(
     client,
-    `INSERT INTO work_patterns (staff_id, weekday, site_id, starts, ends)
-     SELECT * FROM unnest($1::int[], $2::smallint[], $3::text[], $4::time[], $5::time[])`,
+    `INSERT INTO work_patterns (staff_id, weekday, site_id, starts, ends, every_weeks, valid_from)
+     SELECT * FROM unnest($1::int[], $2::smallint[], $3::text[], $4::time[], $5::time[], $6::smallint[], $7::date[])`,
     [patterns.map((p) => staffIds[p.staff]), patterns.map((p) => p.weekday), patterns.map((p) => p.site),
-     patterns.map((p) => p.starts), patterns.map((p) => p.ends)],
+     patterns.map((p) => p.starts), patterns.map((p) => p.ends), patterns.map((p) => p.everyWeeks ?? 1),
+     patterns.map((p) => p.validFrom ?? null)],
   );
 
   // Working hours from the patterns, the same way Settings generates them (closed days skipped).
@@ -401,7 +403,7 @@ async function seedAll(client: Queryable) {
     `INSERT INTO schedules (staff_id, site_id, starts_at, ends_at, kind)
      SELECT p.staff_id, p.site_id, (d::date + p.starts) AT TIME ZONE '${TZ}', (d::date + p.ends) AT TIME ZONE '${TZ}', 'work'
        FROM generate_series($1::date - $2::int, $1::date + $3::int, interval '1 day') d
-       JOIN work_patterns p ON p.weekday = extract(isodow FROM d)
+       JOIN work_patterns p ON p.weekday = extract(isodow FROM d) AND ${IN_CYCLE}
       WHERE NOT EXISTS (SELECT 1 FROM opening_exceptions e WHERE e.site_id = p.site_id AND e.day = d::date AND e.opens IS NULL)`,
     [clock.today, SCALE.daysBack, SCALE.daysAhead],
   );

@@ -170,6 +170,10 @@ export interface PatternDay {
   siteId: string;
   starts: string;
   ends: string;
+  /** 2 = every other week, counted from the week of `validFrom` (a working week). Default 1. */
+  everyWeeks?: number;
+  /** First day the range applies; required with everyWeeks 2. */
+  validFrom?: string | null;
 }
 export interface Service {
   id: number;
