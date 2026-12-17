@@ -1315,12 +1315,16 @@ export function buildApp(db: Db, opts: AppOptions = {}): FastifyInstance {
    * Refuses a visit that would sit on another live visit of the same person. The database rule does the same,
    * but skips double bookings (overlap_allowed), so without this a third visit could slip in beside a pair.
    */
-  async function assertFree(staffId: number, startsAt: string, endsAt: string, exceptId: number | null = null) {
+  async function assertFree(staffId: number, siteId: string, startsAt: string, endsAt: string, exceptId: number | null = null) {
+    // A person is one person in both clinics; a calendar column (Higieny) is a chair in each, so its visits
+    // clash only with visits in the same clinic.
     const { rowCount } = await db.query(
-      `SELECT 1 FROM appointments
-        WHERE staff_id = $1 AND starts_at < $3 AND ends_at > $2 AND ($4::int IS NULL OR id <> $4) AND kind = 'visit'
-          AND status NOT IN ('cancelled', 'no_show', 'deleted') LIMIT 1`,
-      [staffId, startsAt, endsAt, exceptId],
+      `SELECT 1 FROM appointments a
+        WHERE a.staff_id = $1 AND a.starts_at < $3 AND a.ends_at > $2 AND ($4::int IS NULL OR a.id <> $4) AND a.kind = 'visit'
+          AND a.status NOT IN ('cancelled', 'no_show', 'deleted')
+          AND (a.site_id = $5 OR NOT EXISTS (SELECT 1 FROM staff st WHERE st.id = $1 AND st.kind = 'calendar'))
+        LIMIT 1`,
+      [staffId, startsAt, endsAt, exceptId, siteId],
     );
     if (rowCount) throw Object.assign(new Error("overlap"), { code: PG_EXCLUSION_VIOLATION });
   }
@@ -1392,7 +1396,7 @@ export function buildApp(db: Db, opts: AppOptions = {}): FastifyInstance {
       if (new Date(endsAt) <= new Date(b.startsAt)) return reply.code(400).send({ error: "Koniec przed początkiem." });
       const warnings = await scheduleWarnings(b.staffId, b.siteId, b.startsAt, endsAt);
       // A note never holds the slot, so it is not checked against the doctor's visits.
-      if (!b.allowOverlap && !note) await assertFree(b.staffId, b.startsAt, endsAt);
+      if (!b.allowOverlap && !note) await assertFree(b.staffId, b.siteId, b.startsAt, endsAt);
       const { rows } = await db.query<{ id: number }>(
         // No SMS about it for the first SMS_HOLD_MINUTES: a visit booked by mistake can still be deleted quietly.
         `INSERT INTO appointments (site_id, staff_id, patient_id, service_id, title, starts_at, ends_at, notes, source, created_by, overlap_allowed, kind, no_sms,
@@ -1516,15 +1520,15 @@ export function buildApp(db: Db, opts: AppOptions = {}): FastifyInstance {
       if (new Date(next.endsAt) <= new Date(next.startsAt)) return reply.code(400).send({ error: "Koniec przed początkiem." });
       const moved = b.startsAt || b.endsAt || b.staffId || b.siteId;
       // Moved to a time when the doctor works in the other clinic (Turek -> Poddębice): the visit goes with
-      // them, unless the clinic was chosen on purpose. Outside the hours it stays where it was.
+      // them, unless the clinic was chosen on purpose. Outside the hours it stays where it was, and so it does
+      // when the schedule names both clinics then (Higieny on a Friday afternoon).
       if ((b.startsAt || b.staffId) && b.siteId === undefined) {
         const worksAt = await db.query<{ site_id: string }>(
-          `SELECT site_id FROM schedules
-            WHERE staff_id = $1 AND kind = 'work' AND starts_at <= $2 AND ends_at > $2
-            ORDER BY starts_at DESC LIMIT 1`,
+          `SELECT DISTINCT site_id FROM schedules
+            WHERE staff_id = $1 AND kind = 'work' AND starts_at <= $2 AND ends_at > $2`,
           [next.staffId, next.startsAt],
         );
-        if (worksAt.rows[0]) next.siteId = worksAt.rows[0].site_id;
+        if (worksAt.rows.length === 1) next.siteId = worksAt.rows[0].site_id;
       }
       const warnings = moved ? await scheduleWarnings(next.staffId, next.siteId, next.startsAt, next.endsAt) : [];
       // A new place (or a cancelled visit brought back) is checked again; moved on purpose onto another visit
@@ -1533,7 +1537,7 @@ export function buildApp(db: Db, opts: AppOptions = {}): FastifyInstance {
       let overlapAllowed: boolean = current.overlap_allowed;
       if ((moved || revived) && !note) {
         overlapAllowed = allowOverlap === true;
-        if (!overlapAllowed && LIVE_STATUSES.has(next.status)) await assertFree(next.staffId, next.startsAt, next.endsAt, current.id);
+        if (!overlapAllowed && LIVE_STATUSES.has(next.status)) await assertFree(next.staffId, next.siteId, next.startsAt, next.endsAt, current.id);
       }
       await db.query(
         `UPDATE appointments SET staff_id = $2, site_id = $3, starts_at = $4, ends_at = $5, status = $6, notes = $7,
@@ -1657,7 +1661,7 @@ export function buildApp(db: Db, opts: AppOptions = {}): FastifyInstance {
       const status: string = [...APPOINTMENT_STATUSES, "tentative"].includes(current.deleted_from_status) ? current.deleted_from_status : "booked";
       const allowOverlap = req.body?.allowOverlap === true;
       if (LIVE_STATUSES.has(status) && current.kind === "visit" && !allowOverlap) {
-        await assertFree(current.staff_id, current.starts_at.toISOString(), current.ends_at.toISOString(), current.id);
+        await assertFree(current.staff_id, current.site_id, current.starts_at.toISOString(), current.ends_at.toISOString(), current.id);
       }
       await db.query(
         `UPDATE appointments SET status = $2, overlap_allowed = overlap_allowed OR $3,

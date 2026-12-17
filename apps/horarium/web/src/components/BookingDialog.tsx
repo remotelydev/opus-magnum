@@ -2,8 +2,18 @@ import { Button } from "@opus-magnum/dentaplus-ui/components/button";
 import { Input, Label, Select } from "@opus-magnum/dentaplus-ui/components/field";
 import { hourKeys, MinutesInput } from "./MinutesInput.tsx";
 import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
-import { api, EMPTY_PATIENT_FIELDS, isOverlap, type Patient, type PatientLookup, type Service, type Site, type Staff } from "../lib/api.ts";
-import { ALL_SITES } from "../lib/sites.ts";
+import {
+  api,
+  EMPTY_PATIENT_FIELDS,
+  isOverlap,
+  type Patient,
+  type PatientLookup,
+  type ScheduleBlock,
+  type Service,
+  type Site,
+  type Staff,
+} from "../lib/api.ts";
+import { ALL_SITES, suggestSite } from "../lib/sites.ts";
 import { addDays, formatMinutes, fromClinicTime, parseHhmm, toClinicTime } from "../lib/time.ts";
 import { Modal } from "@opus-magnum/dentaplus-ui/components/modal";
 import { PatientNote } from "./PatientNote.tsx";
@@ -43,40 +53,46 @@ export function BookingDialog({
   onClose,
   onBooked,
 }: Props) {
-  // With both clinics on screen the clinic must be set before booking. It is filled in from where
-  // the doctor works that day (one clinic a day), and reception can change it.
+  // With both clinics on screen the clinic must be set before booking. It is filled in from the schedule when
+  // the column works in one clinic at that time; when the schedule names both clinics then (Higieny on a Friday
+  // afternoon) or none, nothing is filled in and reception has to choose. Reception can always change it.
   const pickSite = siteId === null;
   const [site, setSite] = useState(siteId ?? "");
   const [siteTouched, setSiteTouched] = useState(false);
   const [date, setDate] = useState(initialDate);
   const [staffId, setStaffId] = useState(initial.staffId);
-  const [daySites, setDaySites] = useState<Map<number, string>>(new Map());
+  const [start, setStart] = useState(formatMinutes(initial.startMin));
+  const [dayBlocks, setDayBlocks] = useState<ScheduleBlock[] | null>(null);
 
   useEffect(() => {
     if (!pickSite || !/^\d{4}-\d{2}-\d{2}$/.test(date)) return;
     let current = true;
+    setDayBlocks(null);
     const from = fromClinicTime(date, 0).toISOString();
     const to = fromClinicTime(addDays(date, 1), 0).toISOString();
     api
       .schedules(ALL_SITES, from, to)
-      .then((blocks) => {
-        if (!current) return;
-        const map = new Map<number, string>();
-        for (const b of blocks) if (b.kind === "work" && toClinicTime(b.startsAt).date === date) map.set(b.staffId, b.siteId);
-        setDaySites(map);
-      })
-      .catch(() => current && setDaySites(new Map()));
+      .then((blocks) => current && setDayBlocks(blocks))
+      .catch(() => current && setDayBlocks([]));
     return () => {
       current = false;
     };
   }, [pickSite, date]);
 
+  const member = staff.find((s) => s.id === staffId);
+  const startMin = parseHhmm(start);
+  const hint = useMemo(
+    () =>
+      pickSite && dayBlocks && member && startMin !== null && /^\d{4}-\d{2}-\d{2}$/.test(date)
+        ? suggestSite(dayBlocks, member, date, startMin)
+        : null,
+    [pickSite, dayBlocks, member, startMin, date],
+  );
   useEffect(() => {
-    if (pickSite && !siteTouched) setSite(daySites.get(staffId) ?? "");
-  }, [pickSite, siteTouched, daySites, staffId]);
+    if (pickSite && !siteTouched && hint) setSite(hint.siteId ?? "");
+  }, [pickSite, siteTouched, hint]);
   // Only people working at the chosen clinic, plus whoever is already picked, so the choice never vanishes.
   const staffOptions = site ? staff.filter((s) => s.sites.includes(site) || s.id === staffId) : staff;
-  const [start, setStart] = useState(formatMinutes(initial.startMin));
   // Starts empty: a preselected first item of the price list ("Ekstrakcja zęba") went through unnoticed.
   const [serviceId, setServiceId] = useState<string>("");
   const [customTitle, setCustomTitle] = useState("");
@@ -306,6 +322,13 @@ export function BookingDialog({
                 </option>
               ))}
             </Select>
+            {hint?.siteId === null && !siteTouched && (
+              <p className="text-xs text-muted-foreground" data-testid="site-hint">
+                {hint.reason === "both"
+                  ? "O tej godzinie grafik jest w obu klinikach. Wybierz, w której jest wizyta."
+                  : "O tej godzinie nie ma grafiku. Wybierz klinikę."}
+              </p>
+            )}
           </div>
         )}
         {pickDate && (

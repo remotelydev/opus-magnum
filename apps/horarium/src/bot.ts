@@ -175,13 +175,21 @@ async function offeredStaff(db: Db, site: string, kind: VisitKind, staffId?: num
 
 /**
  * Working blocks of these people at the site in [from, to), minus nothing yet; a chair ("Higienizacja", a
- * calendar column) with no working block that day works the site's opening hours. Nobody is offered on a
+ * calendar column) without a weekly pattern and with no working block that day works the site's opening hours. Nobody is offered on a
  * closed day: a Polish public holiday (unless hours are entered for it) or a day entered as closed.
  */
 async function workWindows(db: Db, site: string, staff: StaffPick[], from: number, to: number): Promise<Window[]> {
   if (!staff.length) return [];
   const ids = staff.map((s) => s.id);
-  const calendars = staff.filter((s) => s.calendar).map((s) => s.id);
+  // A chair with its own weekly pattern (Higieny) works only its schedule; one without falls back to opening hours.
+  const patterned = new Set(
+    (
+      await db.query<{ staff_id: number }>("SELECT DISTINCT staff_id FROM work_patterns WHERE staff_id = ANY($1)", [
+        staff.filter((s) => s.calendar).map((s) => s.id),
+      ])
+    ).rows.map((r) => r.staff_id),
+  );
+  const calendars = staff.filter((s) => s.calendar && !patterned.has(s.id)).map((s) => s.id);
   const [work, open] = await Promise.all([
     db.query<{ staff_id: number; starts_at: Date; ends_at: Date }>(
       `SELECT staff_id, starts_at, ends_at FROM schedules
@@ -233,16 +241,17 @@ async function workWindows(db: Db, site: string, staff: StaffPick[], from: numbe
 }
 
 /** Live visits (tentative ones too) and absences of these people: times the bot must not offer. */
-async function busyPeriods(db: Db, ids: number[], from: number, to: number): Promise<Busy[]> {
+async function busyPeriods(db: Db, site: string, ids: number[], from: number, to: number): Promise<Busy[]> {
   if (!ids.length) return [];
+  // A chair (calendar column, Higieny) is busy only with visits in this clinic: the other clinic has its own.
   const { rows } = await db.query<{ staff_id: number; starts_at: Date; ends_at: Date }>(
-    `SELECT staff_id, starts_at, ends_at FROM appointments
-      WHERE staff_id = ANY($1) AND kind = 'visit' AND status NOT IN ('cancelled', 'no_show', 'deleted')
-        AND starts_at < $3 AND ends_at > $2
+    `SELECT a.staff_id, a.starts_at, a.ends_at FROM appointments a JOIN staff st ON st.id = a.staff_id
+      WHERE a.staff_id = ANY($1) AND a.kind = 'visit' AND a.status NOT IN ('cancelled', 'no_show', 'deleted')
+        AND a.starts_at < $3 AND a.ends_at > $2 AND (st.kind <> 'calendar' OR a.site_id = $4)
      UNION ALL
      SELECT staff_id, starts_at, ends_at FROM schedules
       WHERE staff_id = ANY($1) AND kind = 'absence' AND starts_at < $3 AND ends_at > $2`,
-    [ids, new Date(from), new Date(to)],
+    [ids, new Date(from), new Date(to), site],
   );
   return rows.map((r) => ({ staffId: r.staff_id, start: r.starts_at.getTime(), end: r.ends_at.getTime() }));
 }
@@ -272,7 +281,7 @@ export async function findFreeSlots(db: Db, q: FreeSlotQuery, now = Date.now()) 
   const until = earliest + HORIZON_DAYS[kind] * 24 * 60 * MINUTE;
   const staff = await offeredStaff(db, q.site, kind, q.staffId);
   const ids = staff.map((s) => s.id);
-  const [windows, busy] = await Promise.all([workWindows(db, q.site, staff, earliest, until), busyPeriods(db, ids, earliest, until)]);
+  const [windows, busy] = await Promise.all([workWindows(db, q.site, staff, earliest, until), busyPeriods(db, q.site, ids, earliest, until)]);
   const byId = new Map(staff.map((s) => [s.id, s]));
   return freeSlots(windows, busy, { minutes, earliest, part: q.part, limit: q.limit ?? 3 }).map((s) => ({
     start: new Date(s.start).toISOString(),
@@ -290,7 +299,7 @@ async function stillFree(db: Db, site: string, kind: VisitKind, staffId: number,
   const day = 24 * 60 * MINUTE;
   const windows = await workWindows(db, site, staff, start - day, end + day);
   if (!windows.some((w) => w.start <= start && end <= w.end)) return false;
-  const busy = await busyPeriods(db, [staffId], start, end);
+  const busy = await busyPeriods(db, site, [staffId], start, end);
   return !busy.some((b) => b.start < end && start < b.end);
 }
 

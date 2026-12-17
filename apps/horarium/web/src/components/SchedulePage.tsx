@@ -4,7 +4,7 @@ import { ChevronLeftIcon, ChevronRightIcon } from "@heroicons/react/20/solid";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useOnChange } from "../lib/useOnChange.ts";
 import { api, type PatternDay, type ScheduleBlock, type ScheduleCoverage, type Site, type Staff } from "../lib/api.ts";
-import { endOfMonthAfter, extendRange, mondayOf, WEEKDAY_NAMES, weeklyHours } from "../lib/schedule.ts";
+import { endOfMonthAfter, extendRange, mondayOf, nextWeekday, WEEKDAY_NAMES, weeklyHours } from "../lib/schedule.ts";
 import { addDays, formatMinutes, fromClinicTime, toClinicTime, todayInClinic } from "../lib/time.ts";
 import { DateInput, TimeInput } from "./SizedInput.tsx";
 
@@ -335,6 +335,28 @@ function PatternEditor({ member, sites, onGenerated }: { member: Staff; sites: S
                       onChange={(e) => update(index, { ends: e.target.value })}
                       aria-label={`${name}: do`}
                     />
+                    <Select
+                      className="h-8 w-32"
+                      value={String(d.everyWeeks ?? 1)}
+                      onChange={(e) => {
+                        const everyWeeks = Number(e.target.value);
+                        update(index, { everyWeeks, validFrom: everyWeeks > 1 ? (d.validFrom ?? nextWeekday(today, weekday)) : d.validFrom });
+                      }}
+                      aria-label={`${name}: jak często`}
+                    >
+                      <option value="1">co tydzień</option>
+                      <option value="2">co 2 tygodnie</option>
+                    </Select>
+                    {((d.everyWeeks ?? 1) > 1 || d.validFrom) && (
+                      <label className="flex items-center gap-1 text-xs text-muted-foreground">
+                        od
+                        <DateInput
+                          value={d.validFrom ?? ""}
+                          onChange={(e) => update(index, { validFrom: e.target.value || null })}
+                          aria-label={`${name}: od dnia`}
+                        />
+                      </label>
+                    )}
                     <Button variant="ghost" size="sm" onClick={() => remove(index)} aria-label={`${name}: usuń godziny`}>
                       ✕
                     </Button>
@@ -367,7 +389,8 @@ function PatternEditor({ member, sites, onGenerated }: { member: Staff; sites: S
         </div>
       </div>
       <p className="px-4 pb-3 text-xs text-muted-foreground">
-        „Ułóż grafik” wpisuje ten tydzień w każdy tydzień wybranego okresu i zastępuje godziny pracy, które już tam są.
+        „Ułóż grafik” wpisuje ten tydzień w każdy tydzień wybranego okresu (godziny „co 2 tygodnie” w co drugi, licząc od
+        tygodnia z datą „od”) i zastępuje godziny pracy, które już tam są.
         Nieobecności zostają, a dni zamknięte w godzinach otwarcia (np. święta) są pomijane.
       </p>
       {message && (
