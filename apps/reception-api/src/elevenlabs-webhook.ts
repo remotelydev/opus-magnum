@@ -40,9 +40,11 @@ interface TranscriptTurn {
   role?: string;
   message?: string | null;
   time_in_call_secs?: number;
+  tool_calls?: { tool_name?: string }[];
+  tool_results?: { tool_name?: string; is_error?: boolean; result_value?: string }[];
 }
 
-interface PostCallData {
+export interface PostCallData {
   conversation_id?: string;
   status?: string;
   transcript?: TranscriptTurn[];
@@ -50,7 +52,9 @@ interface PostCallData {
     start_time_unix_secs?: number;
     call_duration_secs?: number;
     termination_reason?: string;
+    phone_call?: { external_number?: string; agent_number?: string };
   };
+  conversation_initiation_client_data?: { dynamic_variables?: Record<string, unknown> };
 }
 
 export interface PostCallEvent {

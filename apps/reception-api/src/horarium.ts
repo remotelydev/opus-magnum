@@ -135,3 +135,15 @@ export function horariumCancelVisit(
 ): Promise<{ ok: true; cancelled: PatientVisit; sms: "sent" | "failed" | "off" }> {
   return call(env, "POST", `/api/bot/visits/${visitId}/cancel`, { phone, name, ...(callId ? { callId } : {}) }, fetchImpl);
 }
+
+/**
+ * A call that ended with a wish to cancel or move a visit undone: Horarium texts the patient about their one
+ * visit, or puts an urgent callback request on "Od bota". 409 when this call was followed up already.
+ */
+export function horariumCallCheck(
+  env: HorariumEnv,
+  body: { site: string; phone: string; ask: "cancel" | "move"; callId?: string },
+  fetchImpl?: typeof fetch,
+): Promise<{ ok: true; action: "sms" | "request" }> {
+  return call(env, "POST", "/api/bot/call-check", body, fetchImpl);
+}

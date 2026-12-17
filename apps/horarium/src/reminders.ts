@@ -5,6 +5,7 @@
 // `handleIncomingSms`. Logs never carry phone numbers or message text.
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { audit, type Db } from "./db.js";
+import { answerCallCheck, callChecksTick } from "./call-checks.js";
 import { normalizePhone } from "./phone.js";
 import { GATEWAY_TIMEOUT, movedVisitText, type IncomingSms, type SendSms } from "./sms.js";
 import {
@@ -398,6 +399,9 @@ export async function handleIncomingSms(db: Db, send: SendSms, sms: IncomingSms,
     ]);
     return outcome;
   };
+  // An answer to "is your visit still on?" after a call with the bot that broke off (call-checks.ts).
+  const checked = await answerCallCheck(db, send, phone, body, now);
+  if (checked) return keep(checked, null);
   if (!pending.length) return keep("unmatched", null);
   const texts = await loadSmsTexts(db);
 
@@ -463,6 +467,8 @@ export function startReminderLoop(
       if (held.sent || held.dropped) log.info({ ...held }, "sms booking confirmations");
       const r = await remindersTick(db, send);
       if (r.sent || r.failed || r.noReply || r.cancelled) log.info({ ...r }, "sms reminders");
+      const checks = await callChecksTick(db);
+      if (checks.noReply || checks.closed) log.info({ ...checks }, "call checks");
     } catch (error) {
       log.error({ err: error }, "sms reminders failed");
     } finally {

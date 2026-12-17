@@ -5,6 +5,7 @@ import { toVoiceLocation } from "./script.js";
 import { agentAvailabilityQuery, agentCancelBody, agentTicketBody, callerName, callerPhone, hoursAnswer, isValidToolSecret } from "./agent.js";
 import {
   HorariumError,
+  horariumCallCheck,
   horariumCancelVisit,
   horariumCreateRequest,
   horariumFreeSlots,
@@ -25,6 +26,7 @@ import {
   type TranscriptRecord,
 } from "./transcripts.js";
 import { isValidElevenLabsSignature, postCallTranscript, type PostCallEvent } from "./elevenlabs-webhook.js";
+import { visitChangeAlert } from "./visit-change-alert.js";
 import { checkPhoneAuth, missedCallTicket, phoneTranscript, siteState, type PhoneTranscriptBody } from "./phone.js";
 loadLocalEnv();
 
@@ -374,6 +376,7 @@ await app.register(async (scope) => {
       return reply.code(400).send({ error: "invalid_json" });
     }
     const result = postCallTranscript(event);
+    void followUpVisitChange(event);
     if (result.kind === "ignored") {
       return { ok: true, stored: false, reason: result.reason };
     }
@@ -439,6 +442,34 @@ await app.register(async (phoneScope) => {
     }
   });
 });
+
+/** A wish to cancel or move a visit that the call left undone: Horarium texts the patient or tells reception. */
+async function followUpVisitChange(event: PostCallEvent): Promise<void> {
+  let followUp: ReturnType<typeof visitChangeAlert>;
+  try {
+    followUp = visitChangeAlert(config, event);
+  } catch (error) {
+    requestLog(error);
+    return;
+  }
+  if (!followUp) {
+    return;
+  }
+  const env = resolveHorariumEnv();
+  if (!env.ok) {
+    app.log.warn({ missing: env.missing }, "visit change follow-up not sent: Horarium not configured");
+    return;
+  }
+  try {
+    const done = await horariumCallCheck(env.config, followUp);
+    app.log.info({ action: done.action, ask: followUp.ask }, "visit change follow-up");
+  } catch (error) {
+    // 409: this call was followed up already (ElevenLabs sent the webhook again).
+    if (!(error instanceof HorariumError && error.status === 409)) {
+      requestLog(error);
+    }
+  }
+}
 
 function requestLog(error: unknown) {
   app.log.error(error);
