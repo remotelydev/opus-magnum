@@ -25,6 +25,7 @@ import { AppointmentPanel } from "./AppointmentPanel.tsx";
 import { ArrivedMark } from "./ArrivedMark.tsx";
 import { FirstVisitMark } from "./FirstVisitMark.tsx";
 import { NowLabel, NowLine } from "./NowLine.tsx";
+import { GridLines } from "./GridLines.tsx";
 import { useVisitPeek, VisitPeekCard } from "./VisitPeek.tsx";
 import { BookingDialog } from "./BookingDialog.tsx";
 import { MoveDialog, OVERLAP_MOVE } from "./MoveDialog.tsx";
@@ -458,13 +459,7 @@ export function DayView({
                       </div>
                     );
                   })}
-                  {HOURS.map((h) => (
-                    <div
-                      key={h}
-                      className="pointer-events-none absolute inset-x-0 border-t border-border/60"
-                      style={{ top: (h - DAY_START_MIN) * PX_PER_MIN }}
-                    />
-                  ))}
+                  <GridLines pxPerMinute={PX_PER_MIN} />
                   <NowLine date={date} pxPerMinute={PX_PER_MIN} />
                   {hover?.key === c.key && (
                     <div

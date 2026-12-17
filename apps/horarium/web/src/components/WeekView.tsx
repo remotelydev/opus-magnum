@@ -26,6 +26,7 @@ import { AppointmentPanel } from "./AppointmentPanel.tsx";
 import { ArrivedMark } from "./ArrivedMark.tsx";
 import { FirstVisitMark } from "./FirstVisitMark.tsx";
 import { NowLabel, NowLine } from "./NowLine.tsx";
+import { GridLines } from "./GridLines.tsx";
 import { useVisitPeek, VisitPeekCard } from "./VisitPeek.tsx";
 import { BookingDialog } from "./BookingDialog.tsx";
 import { MoveDialog, OVERLAP_MOVE } from "./MoveDialog.tsx";
@@ -354,13 +355,7 @@ export function WeekView({
                       </div>
                     );
                   })}
-                  {HOURS.map((h) => (
-                    <div
-                      key={h}
-                      className="pointer-events-none absolute inset-x-0 border-t border-border/60"
-                      style={{ top: (h - DAY_START_MIN) * PX_PER_MIN }}
-                    />
-                  ))}
+                  <GridLines pxPerMinute={PX_PER_MIN} />
                   {/* "Now" across the whole week while it holds today: solid on today, faint on the other days. */}
                   {days.includes(today) && <NowLine date={today} pxPerMinute={PX_PER_MIN} faint={d !== today} />}
                   {hover?.date === d && (
