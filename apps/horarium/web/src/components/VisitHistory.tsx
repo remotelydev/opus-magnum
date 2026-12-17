@@ -1,4 +1,5 @@
 import { StatusBadge } from "@opus-magnum/dentaplus-ui/components/status";
+import type { ReactNode } from "react";
 import { STATUS_LABEL, type Appointment, type Site, type Staff } from "../lib/api.ts";
 import { siteName } from "../lib/sites.ts";
 import { formatMinutes, toClinicTime } from "../lib/time.ts";
@@ -18,15 +19,23 @@ interface Props {
   compact?: boolean;
   /** Opens the visit in the calendar. */
   onOpenVisit?: (siteId: string, date: string, appointmentId: number) => void;
+  /** Other entries of the record shown among the visits by time (phone consultations), each its own list item. */
+  extra?: { at: string; key: string; node: ReactNode }[];
 }
 
 /**
  * A patient's visits, each with when, what, who and where (the clinic), and its note written out in
  * full so earlier visits can be read through. Used in the patient card and in the visit panel.
  */
-export function VisitHistory({ visits, staff, sites, limit, compact = false, onOpenVisit }: Props) {
+export function VisitHistory({ visits, staff, sites, limit, compact = false, onOpenVisit, extra = [] }: Props) {
   const shown = limit ? visits.slice(0, limit) : visits;
-  if (!shown.length) return <p className="text-sm text-muted-foreground">Brak.</p>;
+  // Newest first, like the visits: an extra entry goes in before the first visit that is older than it.
+  const rows: ({ visit: Appointment } | { at: string; key: string; node: ReactNode })[] = shown.map((visit) => ({ visit }));
+  for (const e of [...extra].sort((a, b) => Date.parse(b.at) - Date.parse(a.at))) {
+    const i = rows.findIndex((r) => Date.parse("visit" in r ? r.visit.startsAt : r.at) < Date.parse(e.at));
+    rows.splice(i < 0 ? rows.length : i, 0, e);
+  }
+  if (!rows.length) return <p className="text-sm text-muted-foreground">Brak.</p>;
   const doctor = (id: number) => staff.find((s) => s.id === id)?.name ?? "?";
   const text = compact ? "text-xs" : "text-sm";
 
@@ -34,7 +43,9 @@ export function VisitHistory({ visits, staff, sites, limit, compact = false, onO
     // Each visit is its own card with a shaded header (date, what, status), so one visit never runs into the next.
     // Every description is written out in full; nothing is folded away.
     <ol className={`${compact ? "space-y-1.5" : "space-y-2.5"} ${text}`} data-testid="visit-list">
-      {shown.map((a) => {
+      {rows.map((row) => {
+        if (!("visit" in row)) return <li key={row.key}>{row.node}</li>;
+        const a = row.visit;
         const t = toClinicTime(a.startsAt);
         const pad = compact ? "px-2" : "px-3";
         return (

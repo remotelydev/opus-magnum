@@ -32,6 +32,7 @@ import { registerStatistics } from "./statistics.js";
 import { afterPassword, registerTwoFactor, type TwoFactorConfig } from "./two-factor.js";
 import { registerAccounts } from "./accounts.js";
 import { loadDentalEntries, registerDentalChart } from "./dental.js";
+import { loadPhoneConsultations, registerPhoneConsultations } from "./phone-consultations.js";
 import { registerTreatmentPlans } from "./treatment-plans.js";
 import { registerFeedback } from "./feedback.js";
 
@@ -471,6 +472,7 @@ export function buildApp(db: Db, opts: AppOptions = {}): FastifyInstance {
   registerStatistics(app, db, { stats: guard(["admin", "doctor"]), admin: guard(ADMIN), checkout: guard(["admin", "reception", "doctor", "hygienist"]) });
   registerHiddenReports(app, db, { hidden: featureGuard(HIDDEN_REPORTS) });
   registerDentalChart(app, db, { chart: guard(["admin", "doctor", "hygienist"]) });
+  registerPhoneConsultations(app, db, { write: guard(ALL) });
   registerReminders(app, db, { desk: guard(WRITE_ROLES), admin: guard(ADMIN), all: guard(ALL) }, opts.smsGateway ?? (() => ({ sending: Boolean(opts.sendSms), receiving: false })));
   if (twoFactor) registerTwoFactor(app, db, { limiter, config: twoFactor, admin: guard(ADMIN) });
   registerAccounts(app, db, { admin: guard(ADMIN), limiter: signupLimiter, twoFactor });
@@ -697,8 +699,9 @@ export function buildApp(db: Db, opts: AppOptions = {}): FastifyInstance {
         }
         for (const a of appointments) a.payments = byVisit.get(a.id as number) ?? [];
       }
-      const [dentalEntries, files] = await Promise.all([
+      const [dentalEntries, phoneConsultations, files] = await Promise.all([
         loadDentalEntries(db, req.params.id),
+        loadPhoneConsultations(db, req.params.id),
         db.query(
           `SELECT f.id, f.kind, f.name, f.content_type, f.size, f.description, f.added_at, f.added_by, u.name AS added_by_name
              FROM patient_attachments f LEFT JOIN users u ON u.id = f.added_by
@@ -710,6 +713,7 @@ export function buildApp(db: Db, opts: AppOptions = {}): FastifyInstance {
         ...patientRow(rows[0]),
         appointments,
         dentalEntries,
+        phoneConsultations,
         attachments: files.rows.map((f) => ({
           id: f.id,
           kind: f.kind,

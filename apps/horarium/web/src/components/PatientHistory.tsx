@@ -14,6 +14,9 @@ const ACTION_LABEL: Record<string, string> = {
   "patient.dental_done": "oznaczył(a) leczenie z diagramu jako wykonane",
   "patient.dental_resolve": "oznaczył(a) wpis diagramu jako nieaktualny",
   "patient.dental_remove": "usunął(-ęła) oznaczenie z diagramu",
+  "patient.phone_add": "zapisał(a) poradę telefoniczną",
+  "patient.phone_update": "poprawił(a) poradę telefoniczną",
+  "patient.phone_remove": "usunął(-ęła) poradę telefoniczną",
   "appointment.create": "umówił(a) wizytę",
   "appointment.update": "zmienił(a) wizytę",
 };

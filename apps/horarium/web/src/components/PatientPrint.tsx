@@ -1,7 +1,7 @@
 import { Button } from "@opus-magnum/dentaplus-ui/components/button";
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
-import { api, STATUS_LABEL, type Appointment, type Patient, type PatientCardDetails, type Site, type Staff } from "../lib/api.ts";
+import { api, STATUS_LABEL, type Appointment, type Patient, type PatientCardDetails, type PhoneConsultation, type Site, type Staff } from "../lib/api.ts";
 import { surfaceLabel } from "../lib/dental.ts";
 import { formatMoney } from "../lib/money.ts";
 import { DEFAULT_PRINT_OPTIONS, formatAddress, hasPayments, paidTotal, printVisits, type PrintOptions } from "../lib/patient-print.ts";
@@ -146,6 +146,8 @@ function Sheet({
   printedAt: Date;
 }) {
   const { past, upcoming } = useMemo(() => printVisits(card.appointments, printedAt.getTime(), opts), [card, opts, printedAt]);
+  // Phone consultations are part of the record: always printed, among the visits by when the call took place.
+  const calls = card.phoneConsultations ?? [];
   const address = formatAddress(card);
   const details: [string, ReactNode][] = [
     ["Imię i nazwisko", `${card.firstName} ${card.lastName}`],
@@ -216,9 +218,11 @@ function Sheet({
       )}
 
       <section>
-        <h2 className="print-h2">Historia leczenia ({past.length})</h2>
-        {past.length ? (
-          <VisitTable visits={past} staff={staff} sites={sites} withPayments={opts.withPayments} total={total} />
+        <h2 className="print-h2">
+          Historia leczenia ({past.length}){calls.length > 0 && <> · porady telefoniczne ({calls.length})</>}
+        </h2>
+        {past.length || calls.length ? (
+          <VisitTable visits={past} calls={calls} staff={staff} sites={sites} withPayments={opts.withPayments} total={total} />
         ) : (
           <p className="text-neutral-600">Brak wizyt.</p>
         )}
@@ -278,12 +282,15 @@ function Sheet({
 
 function VisitTable({
   visits,
+  calls = [],
   staff,
   sites,
   withPayments,
   total = 0,
 }: {
   visits: Appointment[];
+  /** Phone consultations, put among the visits oldest first. */
+  calls?: PhoneConsultation[];
   staff: Staff[];
   sites: Site[];
   withPayments: boolean;
@@ -301,42 +308,67 @@ function VisitTable({
         </tr>
       </thead>
       <tbody>
-        {visits.map((a) => {
-          const t = toClinicTime(a.startsAt);
-          const what = a.services?.length ? a.services.join(", ") : (a.serviceName ?? a.title ?? "Wizyta");
-          return (
-            <tr key={a.id}>
-              <td className="tabular-nums">
-                {formatDate(t.date)}
-                <br />
-                <span className="text-neutral-600">{formatMinutes(t.minutes)}</span>
-              </td>
-              <td>
-                {doctor(a.staffId)}
-                <br />
-                <span className="text-neutral-600">{siteName(sites, a.siteId)}</span>
-              </td>
-              <td className="space-y-0.5">
-                <p>
-                  <span className="font-medium">{what}</span>
-                  {NOT_HELD.has(a.status) && <span className="text-neutral-600"> · {STATUS_LABEL[a.status].toLowerCase()}</span>}
-                </p>
-                {a.treatmentNotes && <p className="whitespace-pre-line">{a.treatmentNotes}</p>}
-                {a.notes && <p className="whitespace-pre-line text-neutral-600">Notatka: {a.notes}</p>}
-              </td>
-              {withPayments && (
-                <td className="text-right tabular-nums">
-                  {a.payments?.map((p, i) => (
-                    <span key={i} className="block">
-                      {formatMoney(p.amount)}
-                      <span className="block text-[8pt] text-neutral-600">{p.methodLabel ?? p.method}</span>
-                    </span>
-                  ))}
+        {[
+          ...visits.map((visit) => ({ at: visit.startsAt, visit })),
+          ...calls.map((call) => ({ at: call.calledAt, call })),
+        ]
+          .sort((x, y) => Date.parse(x.at) - Date.parse(y.at))
+          .map((row) => {
+            if ("call" in row) {
+              const c = row.call;
+              const t = toClinicTime(c.calledAt);
+              return (
+                <tr key={`phone-${c.id}`} data-testid="print-phone-consultation">
+                  <td className="tabular-nums">
+                    {formatDate(t.date)}
+                    <br />
+                    <span className="text-neutral-600">{formatMinutes(t.minutes)}</span>
+                  </td>
+                  <td>{c.staffName ?? "—"}</td>
+                  <td className="space-y-0.5">
+                    <p className="font-medium">Porada telefoniczna</p>
+                    <p className="whitespace-pre-line">{c.description}</p>
+                  </td>
+                  {withPayments && <td />}
+                </tr>
+              );
+            }
+            const a = row.visit;
+            const t = toClinicTime(a.startsAt);
+            const what = a.services?.length ? a.services.join(", ") : (a.serviceName ?? a.title ?? "Wizyta");
+            return (
+              <tr key={a.id}>
+                <td className="tabular-nums">
+                  {formatDate(t.date)}
+                  <br />
+                  <span className="text-neutral-600">{formatMinutes(t.minutes)}</span>
                 </td>
-              )}
-            </tr>
-          );
-        })}
+                <td>
+                  {doctor(a.staffId)}
+                  <br />
+                  <span className="text-neutral-600">{siteName(sites, a.siteId)}</span>
+                </td>
+                <td className="space-y-0.5">
+                  <p>
+                    <span className="font-medium">{what}</span>
+                    {NOT_HELD.has(a.status) && <span className="text-neutral-600"> · {STATUS_LABEL[a.status].toLowerCase()}</span>}
+                  </p>
+                  {a.treatmentNotes && <p className="whitespace-pre-line">{a.treatmentNotes}</p>}
+                  {a.notes && <p className="whitespace-pre-line text-neutral-600">Notatka: {a.notes}</p>}
+                </td>
+                {withPayments && (
+                  <td className="text-right tabular-nums">
+                    {a.payments?.map((p, i) => (
+                      <span key={i} className="block">
+                        {formatMoney(p.amount)}
+                        <span className="block text-[8pt] text-neutral-600">{p.methodLabel ?? p.method}</span>
+                      </span>
+                    ))}
+                  </td>
+                )}
+              </tr>
+            );
+          })}
       </tbody>
       {withPayments && total > 0 && (
         <tfoot>
