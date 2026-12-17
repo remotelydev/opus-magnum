@@ -25,6 +25,7 @@ import {
   type TranscriptRecord,
 } from "./transcripts.js";
 import { isValidElevenLabsSignature, postCallTranscript, type PostCallEvent } from "./elevenlabs-webhook.js";
+import { visitChangeAlert } from "./visit-change-alert.js";
 import { checkPhoneAuth, missedCallTicket, phoneTranscript, siteState, type PhoneTranscriptBody } from "./phone.js";
 loadLocalEnv();
 
@@ -374,6 +375,7 @@ await app.register(async (scope) => {
       return reply.code(400).send({ error: "invalid_json" });
     }
     const result = postCallTranscript(event);
+    void alertUnhandledVisitChange(event);
     if (result.kind === "ignored") {
       return { ok: true, stored: false, reason: result.reason };
     }
@@ -439,6 +441,41 @@ await app.register(async (phoneScope) => {
     }
   });
 });
+
+// ElevenLabs sends a webhook again when it got no 200: one request per call is enough.
+const alertedCalls = new Set<string>();
+
+/** An urgent callback request when the caller wanted to cancel or move a visit and the call left it undone. */
+async function alertUnhandledVisitChange(event: PostCallEvent): Promise<void> {
+  const callId = event.data?.conversation_id;
+  if (!callId || alertedCalls.has(callId)) {
+    return;
+  }
+  let ticket: BookingTicket | null;
+  try {
+    ticket = visitChangeAlert(config, event);
+  } catch (error) {
+    requestLog(error);
+    return;
+  }
+  if (!ticket) {
+    return;
+  }
+  const env = resolveHorariumEnv();
+  if (!env.ok) {
+    app.log.warn({ missing: env.missing }, "visit change alert not sent: Horarium not configured");
+    return;
+  }
+  try {
+    await horariumCreateRequest(env.config, ticket, callId);
+    alertedCalls.add(callId);
+    if (alertedCalls.size > 1000) {
+      alertedCalls.delete(alertedCalls.values().next().value as string);
+    }
+  } catch (error) {
+    requestLog(error);
+  }
+}
 
 function requestLog(error: unknown) {
   app.log.error(error);
