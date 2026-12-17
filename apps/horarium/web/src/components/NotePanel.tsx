@@ -1,5 +1,6 @@
 import { Button } from "@opus-magnum/dentaplus-ui/components/button";
 import { Input, Label } from "@opus-magnum/dentaplus-ui/components/field";
+import { hourKeys, MinutesInput } from "./MinutesInput.tsx";
 import { useEffect, useState } from "react";
 import { useSwapsInPlace } from "../lib/presence.ts";
 import { api, type Appointment, type Site, type Staff, type VisitHistoryData } from "../lib/api.ts";
@@ -172,11 +173,11 @@ export function NotePanel({ note: a, staff, sites, canEdit, onClose, onChanged, 
             <div className="grid grid-cols-2 gap-2">
               <div className="space-y-1">
                 <Label htmlFor="n-time">Godzina</Label>
-                <Input id="n-time" value={time} onChange={(e) => setTime(e.target.value)} />
+                <Input id="n-time" value={time} onChange={(e) => setTime(e.target.value)} {...hourKeys(time, setTime)} />
               </div>
               <div className="space-y-1">
                 <Label htmlFor="n-len">Czas (min)</Label>
-                <Input id="n-len" type="number" min={5} step={5} value={length} onChange={(e) => setLength(Number(e.target.value))} />
+                <MinutesInput id="n-len" value={length} onChange={setLength} />
               </div>
             </div>
             <Button size="sm" variant="outline" disabled={busy} onClick={saveTime}>
