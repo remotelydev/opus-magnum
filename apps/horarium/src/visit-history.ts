@@ -276,7 +276,7 @@ const NOT_SENT = "SMS o nowym terminie nie został wysłany";
 function logEvent(row: Logged, names: Names): HistoryEvent | null {
   const at = row.at.toISOString();
   const c = row.changes ?? {};
-  const via = c.via === "sms" ? ("sms" as const) : undefined;
+  const via = c.via === "sms" ? ("sms" as const) : c.via === "bot" ? ("bot" as const) : undefined;
   switch (row.action) {
     case "appointment.create":
       return { at, by: row.user_name, kind: "created", ...(c.source === "bot" ? { via: "bot" as const } : {}), changes: [] };
@@ -288,7 +288,15 @@ function logEvent(row: Logged, names: Names): HistoryEvent | null {
       }
       if (!changes.length) return null;
       const note =
-        c.via === "sms" ? (c.why === "no_reply" ? "Brak odpowiedzi na przypomnienie SMS" : "Odpowiedź pacjenta na przypomnienie SMS") : undefined;
+        c.via === "sms"
+          ? c.why === "no_reply"
+            ? "Brak odpowiedzi na przypomnienie SMS"
+            : c.why === "call_check"
+              ? "Odpowiedź pacjenta na SMS po przerwanej rozmowie z botem"
+              : "Odpowiedź pacjenta na przypomnienie SMS"
+          : c.via === "bot"
+            ? "Pacjent w rozmowie z Recepcją AI"
+            : undefined;
       return { at, by: row.user_name, kind: "changed", ...(via ? { via } : {}), changes, ...(note ? { note } : {}) };
     }
     case "appointment.checkout":

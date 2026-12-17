@@ -10,6 +10,7 @@ import type { FastifyInstance, FastifyReply, FastifyRequest, preHandlerAsyncHook
 import { audit, type Db } from "./db.js";
 import { normalizePhone } from "./phone.js";
 import { cancelledText, loadSmsTexts, sendLogged } from "./reminders.js";
+import { startCallCheck, type CallAsk } from "./call-checks.js";
 import { CLINIC_TZ } from "./settings.js";
 import type { SendSms } from "./sms.js";
 
@@ -558,6 +559,37 @@ export function registerBot(app: FastifyInstance, db: Db, opts: BotOptions) {
     },
   );
 
+  // A call that ended before the caller's wish to cancel or move a visit was done (reception-api reads the
+  // transcript after the call): an SMS asking about the one visit on the number, else a request for reception.
+  app.post<{ Body: { site: string; phone: string; ask: CallAsk; callId?: string } }>(
+    "/api/bot/call-check",
+    {
+      config: { access: "credentials", audited: true },
+      schema: {
+        body: {
+          type: "object",
+          required: ["site", "phone", "ask"],
+          properties: {
+            site: { type: "string" },
+            phone: { type: "string", minLength: 3, maxLength: 40 },
+            ask: { enum: ["cancel", "move"] },
+            callId: { type: "string", maxLength: 120 },
+          },
+        },
+      },
+    },
+    async (req, reply) => {
+      if (!botOnly(req, reply)) return reply;
+      const phone = normalizePhone(req.body.phone);
+      if (!phone) return reply.code(400).send({ error: "invalid_phone" });
+      if (!(await db.query("SELECT 1 FROM sites WHERE id = $1", [req.body.site])).rowCount) return reply.code(404).send({ error: "unknown site" });
+      const result = await startCallCheck(db, opts.sendSms, { siteId: req.body.site, phone, ask: req.body.ask, callId: req.body.callId ?? null });
+      // The same call sent again (a retried webhook): done already, nothing written.
+      if (result.action === "duplicate") return reply.code(409).send({ error: "already_handled" });
+      return { ok: true, ...result };
+    },
+  );
+
   // --- for reception -------------------------------------------------------------------------
   const REQUEST_SELECT = `
     SELECT r.*, a.status AS visit_status, a.starts_at AS visit_starts_at, a.staff_id AS visit_staff_id, a.site_id AS visit_site_id,
@@ -655,7 +687,7 @@ export function registerBot(app: FastifyInstance, db: Db, opts: BotOptions) {
   );
 }
 
-interface CallerVisit {
+export interface CallerVisit {
   id: number;
   siteId: string;
   site: string;
@@ -691,7 +723,7 @@ export function sameSurname(said: string, lastName: string | null, bookedName: s
  * bot's tentative ones booked for it. Soonest first. Past visits are never shown. The surname keeps someone
  * else holding the phone (or showing its number) from hearing or cancelling the patient's visits.
  */
-async function callerVisits(db: Db, phone: string, said: string): Promise<CallerVisit[]> {
+export async function callerVisits(db: Pick<Db, "query">, phone: string, said: string | null): Promise<CallerVisit[]> {
   const { rows } = await db.query(
     `SELECT a.id, a.site_id, si.name AS site, a.starts_at, a.status, st.name AS staff, st.kind = 'calendar' AS calendar,
             p.id AS patient_id, p.first_name, p.last_name, r.name AS booked_name, coalesce(p.first_name || ' ' || p.last_name, r.name) AS name
@@ -706,7 +738,8 @@ async function callerVisits(db: Db, phone: string, said: string): Promise<Caller
       LIMIT 10`,
     [phone],
   );
-  return rows.filter((r) => sameSurname(said, r.last_name ?? null, r.booked_name ?? null)).map((r) => ({
+  // No surname (a call that ended before the caller gave one): every visit on the number.
+  return rows.filter((r) => said === null || sameSurname(said, r.last_name ?? null, r.booked_name ?? null)).map((r) => ({
     id: r.id,
     siteId: r.site_id,
     site: r.site,

@@ -11,6 +11,7 @@ export type SmsTextKey =
   | "noReplyCancelled"
   | "unclear"
   | "severalVisits"
+  | "callCheck"
   | "planReminder";
 
 export const SMS_TEXT_KEYS: SmsTextKey[] = [
@@ -22,6 +23,7 @@ export const SMS_TEXT_KEYS: SmsTextKey[] = [
   "noReplyCancelled",
   "unclear",
   "severalVisits",
+  "callCheck",
   "planReminder",
 ];
 
@@ -57,6 +59,11 @@ export const SMS_TEXT_INFO: Record<SmsTextKey, { label: string; when: string; va
     when: "Gdy pacjent odpisze NIE, a na jego numer jest umówionych kilka wizyt.",
     vars: [],
   },
+  callCheck: {
+    label: "Przerwana rozmowa z botem",
+    when: "Gdy pacjent poprosił Recepcję AI o odwołanie wizyty, a rozmowa skończyła się przed potwierdzeniem, i na jego numer jest dokładnie jedna przyszła wizyta. TAK zostawia wizytę, NIE ją odwołuje.",
+    vars: ["data", "godzina", "placówka", "telefon"],
+  },
   planReminder: {
     label: "Przypomnienie o kontynuacji leczenia",
     when: "Gdy rejestracja wyśle je z planu leczenia pacjenta, który nie umówił kolejnego etapu (treść można zmienić przed wysłaniem).",
@@ -83,6 +90,8 @@ export const SMS_TEXT_DEFAULTS: SmsTexts = {
     "DentaPlus+: z powodu braku potwierdzenia wizyta {data} godz. {godzina} została odwołana. Aby umówić nowy termin, prosimy o kontakt z rejestracją.",
   unclear: "DentaPlus+: nie rozpoznaliśmy odpowiedzi. Prosimy odpisać TAK (potwierdzam wizytę) lub NIE (odwołuję).",
   severalVisits: "DentaPlus+: na ten numer są umówione różne wizyty. Rejestracja skontaktuje się, aby ustalić, którą odwołać.",
+  callCheck:
+    "DentaPlus+ {placówka}: rozmowa z naszą asystentką została przerwana. Czy wizyta {data} o godz. {godzina} jest aktualna? Odpisz TAK, jeśli przyjdziesz, lub NIE, aby ją odwołać.",
   planReminder:
     "Klinika DentaPlus+ przypomina o kontynuacji rozpoczętego leczenia. Prosimy o kontakt w celu umówienia kolejnej wizyty: {telefon} ({placówka}). Pozdrawiamy!",
 };

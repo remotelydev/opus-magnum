@@ -1,26 +1,26 @@
 // A caller who mentions cancelling or moving a visit must never get lost. The agent cancels only after a clear
 // "tak", so a call that ends before that (the caller hangs up after saying it, the line drops, the answer is
-// unclear) cancelled nothing and, until now, told reception nothing either. After every bot call ElevenLabs
-// sends the transcript; when the caller spoke of cancelling or moving a visit and the call ended without a
-// cancellation or a request for reception, reception gets an urgent callback request on "Od bota".
+// unclear) cancelled nothing and, until now, told nobody. After every bot call ElevenLabs sends the transcript;
+// when the caller spoke of cancelling or moving a visit and the call ended without a cancellation or a request
+// for reception, Horarium is asked to follow it up (POST /api/bot/call-check): an SMS asking the patient whether
+// their one visit is still on (TAK keeps it, NIE cancels it), else an urgent callback request on "Od bota".
 import type { AppConfig } from "./config.js";
 import { CANCEL_TOOL, TICKET_TOOL } from "./agent.js";
 import type { PostCallEvent } from "./elevenlabs-webhook.js";
-import { buildTicket, type BookingTicket } from "./ticket.js";
-
-export const VISIT_CHANGE_NAME = "Rozmowa z botem";
 
 // Stems, with and without Polish letters (speech-to-text writes either): "odwołać", "przełożyć",
 // "przenieść", "zmienić termin", "nie przyjdę", "nie dam rady przyjść", "rezygnuję".
 const CANCEL = /odwo[łl]|anulow|rezygn|nie\s+(?:przyjd|b[ęe]d[ęe]\s+(?:m[oó]g|mog)|dam\s+rady|mog[ęe]\s+przyj)/i;
 const MOVE = /prze[łl]o[żz]|przenie[śs]|przesun|zmieni[ćc]\s+(?:termin|godzin|dzie[ńn]|wizyt)|zmian[aęy]\s+(?:terminu|godziny|wizyty)|inny\s+termin/i;
 
-const SLOTS = {
-  cancel: "Chciał(a) odwołać wizytę, nie odwołano. Oddzwonić",
-  move: "Chciał(a) przełożyć wizytę, bez zgłoszenia. Oddzwonić",
-} as const;
+export type VisitChange = "cancel" | "move";
 
-export type VisitChange = keyof typeof SLOTS;
+export interface VisitChangeFollowUp {
+  site: string;
+  phone: string;
+  ask: VisitChange;
+  callId?: string;
+}
 
 interface ToolResultTurn {
   is_error?: boolean;
@@ -57,11 +57,11 @@ function phoneOf(value: unknown): string | null {
 }
 
 /**
- * The callback request for a bot call that left a wish to cancel or move a visit unhandled, or null.
+ * What Horarium should follow up after a bot call that left a wish to cancel or move a visit unhandled, or null.
  * The site is the line the caller dialled (each site has its own number), else the site the agent greeted with.
  * A hidden number gets nothing: there is nobody to call back.
  */
-export function visitChangeAlert(config: AppConfig, event: PostCallEvent): BookingTicket | null {
+export function visitChangeAlert(config: AppConfig, event: PostCallEvent): VisitChangeFollowUp | null {
   if (event.type !== "post_call_transcription") return null;
   const data = event.data ?? {};
   const turns = data.transcript ?? [];
@@ -85,8 +85,5 @@ export function visitChangeAlert(config: AppConfig, event: PostCallEvent): Booki
     config.locations.find((l) => greeting.toLowerCase().includes(l.name.replace(/^.*?\s/, "").toLowerCase()));
   if (!site) return null;
 
-  return {
-    ...buildTicket(config, { locationId: site.id, category: "callback", name: VISIT_CHANGE_NAME, phone, slot: SLOTS[asked] }),
-    urgent: true,
-  };
+  return { site: site.id, phone, ask: asked, ...(data.conversation_id ? { callId: data.conversation_id } : {}) };
 }

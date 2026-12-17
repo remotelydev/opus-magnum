@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { loadConfig } from "./config.js";
 import type { PostCallData, PostCallEvent } from "./elevenlabs-webhook.js";
-import { visitChangeAlert, visitChangeAsked, VISIT_CHANGE_NAME } from "./visit-change-alert.js";
+import { visitChangeAlert, visitChangeAsked } from "./visit-change-alert.js";
 
 const config = loadConfig();
 
@@ -28,7 +28,7 @@ const cutOff = [
   { role: "agent", message: "Rozumiem, chciałbyś...", time_in_call_secs: 25 },
 ];
 
-describe("callback request after a call that left a visit change undone", () => {
+describe("follow-up after a call that left a visit change undone", () => {
   it("recognises cancelling and moving in the caller's words, with or without Polish letters", () => {
     assert.equal(visitChangeAsked(["Chciałbym odwołać wizytę"]), "cancel");
     assert.equal(visitChangeAsked(["chce odwolac wizyte"]), "cancel");
@@ -38,21 +38,14 @@ describe("callback request after a call that left a visit change undone", () => 
     assert.equal(visitChangeAsked(["Chciałbym się umówić na przegląd"]), null);
   });
 
-  it("sends an urgent callback request when the call ended before anything was cancelled", () => {
-    const ticket = visitChangeAlert(config, call(cutOff));
-    assert.ok(ticket);
-    assert.equal(ticket.locationId, "poddebice");
-    assert.equal(ticket.category, "callback");
-    assert.equal(ticket.phone, "+48693000111");
-    assert.equal(ticket.name, VISIT_CHANGE_NAME);
-    assert.equal(ticket.urgent, true);
-    assert.match(ticket.slot, /odwołać/);
+  it("asks Horarium to follow up when the call ended before anything was cancelled", () => {
+    assert.deepEqual(visitChangeAlert(config, call(cutOff)), { site: "poddebice", phone: "+48693000111", ask: "cancel", callId: "conv_1" });
   });
 
   it("finds the site by the agent's greeting when the dialled number is missing", () => {
     const event = call(cutOff, { system__called_number: undefined });
     delete (event.data.metadata.phone_call as { agent_number?: string }).agent_number;
-    assert.equal(visitChangeAlert(config, event)?.locationId, "poddebice");
+    assert.equal(visitChangeAlert(config, event)?.site, "poddebice");
   });
 
   it("sends nothing when the visit was cancelled or reception already got a request", () => {
