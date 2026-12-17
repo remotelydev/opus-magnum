@@ -245,6 +245,8 @@ export interface PatientCardDetails {
   createdAt: string | null;
   /** Dental diagram entries (from Versum), newest first. */
   dentalEntries: DentalEntry[];
+  /** "Porady telefoniczne": calls written into the record, newest first. Not visits: no calendar, no statistics. */
+  phoneConsultations: PhoneConsultation[];
   /** Photos and files attached to the card, newest first; the content is at attachmentUrl(). */
   attachments: Attachment[];
   /** The doctor's panel: what matters before treatment, always in view on the card. */
@@ -265,6 +267,24 @@ export interface MedicalInfo {
   lastCbctOn: string | null;
   lastOpgOn: string | null;
 }
+/** A phone call with the patient, written into the medical record ("Porada telefoniczna"). */
+export interface PhoneConsultation {
+  id: number;
+  calledAt: string;
+  staffId: number | null;
+  /** Who spoke with the patient (the staff card), else who wrote it. */
+  staffName: string | null;
+  description: string;
+  createdById: number | null;
+  createdByName: string | null;
+  updatedAt: string | null;
+}
+export interface PhoneConsultationBody {
+  calledAt: string;
+  staffId: number | null;
+  description: string;
+}
+
 /** An entry of the dental chart: imported from Versum (imported) or marked in Horarium. */
 export interface DentalEntry extends ChartMark {
   /** Versum's own surface code, on imported entries. */
@@ -830,6 +850,12 @@ export const api = {
     ),
   deleteAttachment: (patientId: number, attachmentId: number) =>
     request<{ ok: true }>("DELETE", `/api/patients/${patientId}/attachments/${attachmentId}`),
+  addPhoneConsultation: (patientId: number, body: PhoneConsultationBody) =>
+    request<{ id: number }>("POST", `/api/patients/${patientId}/phone-consultations`, body),
+  updatePhoneConsultation: (patientId: number, id: number, body: Partial<PhoneConsultationBody>) =>
+    request<{ ok: true }>("PATCH", `/api/patients/${patientId}/phone-consultations/${id}`, body),
+  removePhoneConsultation: (patientId: number, id: number) =>
+    request<{ ok: true }>("DELETE", `/api/patients/${patientId}/phone-consultations/${id}`),
   addDentalMarks: (
     patientId: number,
     body: { teeth: number[]; kind: DentalKind; code: string; surfaces: string[]; description: string | null },

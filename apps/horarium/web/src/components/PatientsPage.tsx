@@ -13,6 +13,7 @@ import { MedicalPanel } from "./MedicalPanel.tsx";
 import { PatientHistory } from "./PatientHistory.tsx";
 import { PatientNote } from "./PatientNote.tsx";
 import { PatientPrint } from "./PatientPrint.tsx";
+import { PhoneConsultationForm, PhoneConsultationItem } from "./PhoneConsultations.tsx";
 import { VisitHistory } from "./VisitHistory.tsx";
 import { splitVisits } from "../lib/visits.ts";
 import { SmsLog } from "./SmsLog.tsx";
@@ -425,6 +426,8 @@ function PatientCardView({
   // Back and forward between /pacjenci/123 and /pacjenci/123/plan switch the tab too.
   useEffect(() => setTab(initialTab), [initialTab]);
   const [missing, setMissing] = useState(false);
+  /** The phone consultation being written: "new", or the id of one being corrected. */
+  const [phoneForm, setPhoneForm] = useState<"new" | number | null>(null);
   const [activePlans, setActivePlans] = useState<number | null>(null);
   // The tab shows how many plans are in progress before it is opened.
   useEffect(() => {
@@ -477,6 +480,41 @@ function PatientCardView({
   const past = split.past;
   const all = site === ALL_SITES;
   const bookable = staff.filter((s) => s.active && (all || s.sites.includes(site)));
+  const calls = card.phoneConsultations ?? [];
+  const phoneSaved = () => {
+    setPhoneForm(null);
+    setHistoryKey((k) => k + 1);
+    load();
+  };
+  // Phone consultations among the earlier visits, by when the call took place; its author or an admin corrects it.
+  const callEntries = calls.map((c) => ({
+    at: c.calledAt,
+    key: `phone-${c.id}`,
+    node:
+      phoneForm === c.id ? (
+        <PhoneConsultationForm
+          patientId={card.id}
+          staff={staff}
+          myStaffId={myStaffId}
+          call={c}
+          onCancel={() => setPhoneForm(null)}
+          onSaved={phoneSaved}
+        />
+      ) : (
+        <PhoneConsultationItem
+          call={c}
+          canChange={isAdmin || (userId !== undefined && c.createdById === userId)}
+          onEdit={() => setPhoneForm(c.id)}
+          onRemove={() => {
+            if (!window.confirm("Usunąć poradę telefoniczną zapisaną przez pomyłkę?")) return;
+            api
+              .removePhoneConsultation(card.id, c.id)
+              .then(phoneSaved)
+              .catch((e: Error) => setNotice(e.message));
+          }}
+        />
+      ),
+  }));
   const visitList = (list: Appointment[]) => (
     <VisitHistory visits={list} staff={staff} sites={sites} onOpenVisit={onOpenDay} />
   );
@@ -675,8 +713,31 @@ function PatientCardView({
           )}
 
           <section className="space-y-2">
-            <h2 className="text-sm font-medium">Wcześniejsze wizyty ({past.length})</h2>
-            {past.length ? visitList(past) : <p className="text-sm text-muted-foreground">Brak.</p>}
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h2 className="text-sm font-medium">
+                Wcześniejsze wizyty ({past.length})
+                {calls.length > 0 && <span className="font-normal text-muted-foreground"> · porady telefoniczne ({calls.length})</span>}
+              </h2>
+              {phoneForm !== "new" && (
+                <Button size="sm" variant="outline" onClick={() => setPhoneForm("new")} data-testid="add-phone-consultation">
+                  + Porada telefoniczna
+                </Button>
+              )}
+            </div>
+            {phoneForm === "new" && (
+              <PhoneConsultationForm
+                patientId={card.id}
+                staff={staff}
+                myStaffId={myStaffId}
+                onCancel={() => setPhoneForm(null)}
+                onSaved={phoneSaved}
+              />
+            )}
+            {past.length || calls.length ? (
+              <VisitHistory visits={past} staff={staff} sites={sites} onOpenVisit={onOpenDay} extra={callEntries} />
+            ) : (
+              <p className="text-sm text-muted-foreground">Brak.</p>
+            )}
           </section>
 
           {/* Everyone texts a patient (reception, hygienists, doctors), as the clinic asked. */}
