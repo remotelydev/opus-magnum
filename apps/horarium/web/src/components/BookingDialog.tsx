@@ -1,5 +1,6 @@
 import { Button } from "@opus-magnum/dentaplus-ui/components/button";
 import { Input, Label, Select } from "@opus-magnum/dentaplus-ui/components/field";
+import { hourKeys, MinutesInput } from "./MinutesInput.tsx";
 import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import { api, EMPTY_PATIENT_FIELDS, isOverlap, type Patient, type PatientLookup, type Service, type Site, type Staff } from "../lib/api.ts";
 import { ALL_SITES } from "../lib/sites.ts";
@@ -330,21 +331,14 @@ export function BookingDialog({
           </div>
           <div className="space-y-1">
             <Label htmlFor="b-start">Godzina</Label>
-            <Input id="b-start" value={start} onChange={(e) => setStart(e.target.value)} inputMode="numeric" />
+            <Input id="b-start" value={start} onChange={(e) => setStart(e.target.value)} inputMode="numeric" {...hourKeys(start, setStart)} />
           </div>
         </div>
 
         {note && (
           <div className="space-y-1">
             <Label htmlFor="b-note-len">Czas (min)</Label>
-            <Input
-              id="b-note-len"
-              type="number"
-              min={5}
-              step={5}
-              value={noteMinutes}
-              onChange={(e) => setNoteMinutes(Number(e.target.value))}
-            />
+            <MinutesInput id="b-note-len" value={noteMinutes} onChange={setNoteMinutes} />
           </div>
         )}
         {!note && (
@@ -374,16 +368,9 @@ export function BookingDialog({
               </Select>
             </div>
             {serviceId === CUSTOM && (
-              <div className="grid grid-cols-[1fr_7rem] gap-2">
+              <div className="grid grid-cols-[1fr_9.5rem] gap-2">
                 <Input placeholder="Opis" value={customTitle} onChange={(e) => setCustomTitle(e.target.value)} />
-                <Input
-                  type="number"
-                  min={5}
-                  step={5}
-                  value={customMinutes}
-                  onChange={(e) => setCustomMinutes(Number(e.target.value))}
-                  aria-label="Czas w minutach"
-                />
+                <MinutesInput value={customMinutes} onChange={setCustomMinutes} aria-label="Czas w minutach" />
               </div>
             )}
 

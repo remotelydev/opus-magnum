@@ -27,10 +27,11 @@ import { FirstVisitMark } from "./FirstVisitMark.tsx";
 import { NowLabel, NowLine } from "./NowLine.tsx";
 import { useVisitPeek, VisitPeekCard } from "./VisitPeek.tsx";
 import { BookingDialog } from "./BookingDialog.tsx";
-import { MoveDialog, OVERLAP_MOVE } from "./MoveDialog.tsx";
+import { MoveDialog, OVERLAP_LENGTH, OVERLAP_MOVE } from "./MoveDialog.tsx";
 import { appointmentLabel, isNote, NOTE_CLASSES } from "../lib/visits.ts";
 import { TentativeMark } from "./TentativeMark.tsx";
 import { siteAt } from "../lib/week.ts";
+import { useVisitResize } from "../lib/useVisitResize.ts";
 
 const PX_PER_MIN = calendar.pxPerMinute;
 /** Every column gets an equal share; the rows are at least 9rem (8rem on desktops) per doctor wide,
@@ -93,7 +94,8 @@ interface Props {
 type Booking = { staffId: number; startMin: number; siteId: string | null; double?: boolean };
 /** `double`: the mouse is beside a visit, so a click books a second visit at that time. */
 type Hover = { key: string; startMin: number; double: boolean };
-type Move = { appt: Appointment; staffId: number; siteId: string; startMin: number };
+/** `endMin`: only the end changes (the bottom edge dragged); the visit keeps its start, doctor and clinic. */
+type Move = { appt: Appointment; staffId: number; siteId: string; startMin: number; endMin?: number };
 
 export function DayView({
   site,
@@ -135,6 +137,12 @@ export function DayView({
    *  Mouse only: touch screens have no hover and keep the plain tap-to-book. */
   const [hover, setHover] = useState<Hover | null>(null);
   const dragOffsetMin = useRef(0);
+  // The bottom edge of a visit dragged: the same question as after a move, with the new end.
+  const resize = useVisitResize(PX_PER_MIN, (appt, endMin) => {
+    setMoveError(null);
+    setMoveConflict(false);
+    setMove({ appt, staffId: appt.staffId, siteId: appt.siteId, startMin: toClinicTime(appt.startsAt).minutes, endMin });
+  });
   const { peek, bind: peekAt, hide: hidePeek } = useVisitPeek();
   const scroller = useRef<HTMLDivElement>(null);
   // Back from the patient card ("Powróć"): the calendar scrolled where it was.
@@ -218,6 +226,7 @@ export function DayView({
     setMoveBusy(true);
     setMoveError(null);
     setMoveConflict(false);
+    if (move.endMin !== undefined) return confirmLength(move.endMin, allowOverlap);
     try {
       const res = await api.updateAppointment(move.appt.id, {
         staffId: move.staffId,
@@ -236,6 +245,27 @@ export function DayView({
     } catch (err) {
       setMoveConflict(isOverlap(err));
       setMoveError(isOverlap(err) ? OVERLAP_MOVE : (err as Error).message);
+    } finally {
+      setMoveBusy(false);
+    }
+  };
+
+  // Only the end is sent: the visit keeps its start, doctor and clinic. A taken time is checked as for a move.
+  const confirmLength = async (endMin: number, allowOverlap: boolean) => {
+    if (!move) return;
+    try {
+      const res = await api.updateAppointment(move.appt.id, {
+        endsAt: fromClinicTime(date, endMin).toISOString(),
+        ...(allowOverlap ? { allowOverlap: true } : {}),
+      });
+      const parts = [`Zmieniono długość: ${formatMinutes(move.startMin)}–${formatMinutes(endMin)}.`];
+      if (res.warnings.length) parts.push(`Uwaga: ${res.warnings.join(" ")}`);
+      setNotice(parts.join(" "));
+      setMove(null);
+      load();
+    } catch (err) {
+      setMoveConflict(isOverlap(err));
+      setMoveError(isOverlap(err) ? OVERLAP_LENGTH : (err as Error).message);
     } finally {
       setMoveBusy(false);
     }
@@ -392,7 +422,12 @@ export function DayView({
               const items = col.appts.map((a) => ({
                 a,
                 startMin: toClinicTime(a.startsAt).minutes,
-                endMin: toClinicTime(a.endsAt).date === date ? toClinicTime(a.endsAt).minutes : DAY_END_MIN,
+                endMin:
+                  resize.preview?.id === a.id
+                    ? resize.preview.endMin
+                    : toClinicTime(a.endsAt).date === date
+                      ? toClinicTime(a.endsAt).minutes
+                      : DAY_END_MIN,
                 live: isLiveStatus(a.status),
                 // A note never blocks the slot: a click beside it books an ordinary visit.
                 blocks: isLiveStatus(a.status) && !isNote(a),
@@ -488,6 +523,8 @@ export function DayView({
                       draggable={canEdit && live}
                       {...peekAt(a)}
                       onDragStart={(e) => {
+                        // A press on the bottom edge changes the length; it never starts a move.
+                        if (resize.active()) return e.preventDefault();
                         hidePeek();
                         const rect = e.currentTarget.getBoundingClientRect();
                         dragOffsetMin.current = (e.clientY - rect.top) / PX_PER_MIN;
@@ -579,6 +616,16 @@ export function DayView({
                           {a.source === "bot" ? " · bot" : ""}
                         </span>
                       )}
+                      {canEdit && live && toClinicTime(a.endsAt).date === date && (
+                        <span
+                          aria-hidden="true"
+                          className="absolute inset-x-0 bottom-0 h-1.5 cursor-ns-resize touch-none hover:bg-foreground/20"
+                          title="Przeciągnij, aby wydłużyć lub skrócić wizytę"
+                          data-testid="visit-resize"
+                          onPointerDownCapture={hidePeek}
+                          {...resize.handle(a, startMin, toClinicTime(a.endsAt).minutes)}
+                        />
+                      )}
                     </button>
                   ))}
                 </div>
@@ -594,7 +641,8 @@ export function DayView({
       />
       {selectedAppt && (
         <AppointmentPanel
-          key={selectedAppt.id}
+          // A new length or term refreshes the panel's time and length fields too.
+          key={`${selectedAppt.id}-${selectedAppt.startsAt}-${selectedAppt.endsAt}`}
           appointment={selectedAppt}
           staff={staff}
           sites={sites}
@@ -647,6 +695,7 @@ export function DayView({
             siteName: siteName(sites, move.appt.siteId),
           }}
           to={{ startMin: move.startMin, staffName: staffName(move.staffId), siteName: siteName(sites, move.siteId) }}
+          length={move.endMin !== undefined ? move.endMin - move.startMin : undefined}
           busy={moveBusy}
           error={moveError}
           conflict={moveConflict}

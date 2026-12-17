@@ -1,5 +1,6 @@
 import { Button } from "@opus-magnum/dentaplus-ui/components/button";
 import { Input, Label } from "@opus-magnum/dentaplus-ui/components/field";
+import { hourKeys, MinutesInput } from "./MinutesInput.tsx";
 import { StatusBadge } from "@opus-magnum/dentaplus-ui/components/status";
 import { useEffect, useRef, useState, type CSSProperties } from "react";
 import { useSwapsInPlace } from "../lib/presence.ts";
@@ -510,18 +511,11 @@ function VisitPanel({
                   <div className="grid grid-cols-2 gap-2">
                     <div className="space-y-1">
                       <Label htmlFor="p-time">Godzina</Label>
-                      <Input id="p-time" value={time} onChange={(e) => setTime(e.target.value)} />
+                      <Input id="p-time" value={time} onChange={(e) => setTime(e.target.value)} {...hourKeys(time, setTime)} />
                     </div>
                     <div className="space-y-1">
                       <Label htmlFor="p-len">Czas (min)</Label>
-                      <Input
-                        id="p-len"
-                        type="number"
-                        min={5}
-                        step={5}
-                        value={length}
-                        onChange={(e) => setLength(Number(e.target.value))}
-                      />
+                      <MinutesInput id="p-len" value={length} onChange={setLength} />
                     </div>
                   </div>
                   <Button size="sm" variant="outline" disabled={busy} onClick={saveTime}>
