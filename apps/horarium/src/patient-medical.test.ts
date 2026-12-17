@@ -112,9 +112,10 @@ describe("medical panel, discreet mark and closing a free visit", { skip: TEST_D
       [dr, anna, checkup],
     );
     const id = rows[0].id;
-    // Services without payment, or payment without services, are still refused.
-    assert.equal((await call("PUT", `/api/appointments/${id}/checkout`, "dr.a", { items: [{ serviceId: checkup, price: 0 }], payments: [] })).status, 400);
+    // A payment with nothing to pay, or a charge without a payment, is still refused.
+    assert.equal((await call("PUT", `/api/appointments/${id}/checkout`, "dr.a", { items: [{ serviceId: checkup, price: 50 }], payments: [] })).status, 400);
     assert.equal((await call("PUT", `/api/appointments/${id}/checkout`, "dr.a", { items: [], payments: [{ method: "cash", amount: 0 }] })).status, 400);
+    assert.equal((await call("PUT", `/api/appointments/${id}/checkout`, "dr.a", { items: [{ serviceId: checkup, price: 0 }], payments: [{ method: "card", amount: 0 }] })).status, 400);
 
     const res = await call("PUT", `/api/appointments/${id}/checkout`, "dr.a", { items: [], payments: [] });
     assert.equal(res.status, 200);
@@ -124,5 +125,21 @@ describe("medical panel, discreet mark and closing a free visit", { skip: TEST_D
     assert.equal(visit.service_id, checkup);
     const back = await call("GET", `/api/appointments/${id}/checkout`, "dr.a");
     assert.deepEqual(back.body, { items: [], payments: [] });
+  });
+
+  test("a visit with only services at 0 zł closes without a payment method", async () => {
+    const { rows } = await db.query<{ id: number }>(
+      `INSERT INTO appointments (site_id, staff_id, patient_id, service_id, starts_at, ends_at)
+       VALUES ('turek', $1, $2, $3, '2026-11-20T10:00:00Z', '2026-11-20T10:15:00Z') RETURNING id`,
+      [dr, anna, checkup],
+    );
+    const id = rows[0].id;
+    const res = await call("PUT", `/api/appointments/${id}/checkout`, "dr.a", { items: [{ serviceId: checkup, price: 0 }], payments: [] });
+    assert.equal(res.status, 200);
+    assert.equal(res.body.total, 0);
+    assert.equal((await db.query("SELECT status FROM appointments WHERE id = $1", [id])).rows[0].status, "done");
+    const back = await call("GET", `/api/appointments/${id}/checkout`, "dr.a");
+    assert.equal(back.body.items.length, 1);
+    assert.deepEqual(back.body.payments, []);
   });
 });

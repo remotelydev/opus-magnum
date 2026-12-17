@@ -22,8 +22,8 @@ interface Props {
 }
 
 /**
- * Closing a visit: what was done (from the price list) and how the patient paid. With nothing from the price list
- * (e.g. a free check-up) the visit closes without a payment: the treatment description is kept all the same. A price reads as plain
+ * Closing a visit: what was done (from the price list) and how the patient paid. With nothing to pay (nothing from the
+ * price list, or only services at 0 zł, e.g. a free check-up) the visit closes without a payment: the treatment description is kept all the same. A price reads as plain
  * text, as on a receipt; clicking it lets reception change it. Nothing on screen says it can be changed,
  * so a patient looking at the monitor does not see room to haggle.
  */
@@ -80,7 +80,8 @@ export function CheckoutDialog({ appointment: a, services, onDone, onCancel, tre
   const cash = cashPart === null ? null : Number(cashPart.replace(/\s/g, "").replace(",", "."));
   const cashValid = cash !== null && Number.isFinite(cash) && cash >= 0 && cash <= total;
 
-  const free = lines !== null && lines.length === 0;
+  // Nothing to pay: no services, or only free ones (e.g. a check-up at 0 zł). No payment method is asked for then.
+  const free = lines !== null && Math.round(total * 100) === 0;
 
   const save = async () => {
     if (!lines) return;
@@ -107,7 +108,11 @@ export function CheckoutDialog({ appointment: a, services, onDone, onCancel, tre
         payments,
       );
       const how = payments.length > 1 ? "gotówka i karta" : payments.length ? PAYMENT_METHOD_LABEL[payments[0].method].toLowerCase() : "";
-      const closed = payments.length ? `Wizyta zakończona: ${formatMoney(res.total)}, ${how}.` : "Wizyta zakończona bez pozycji z cennika.";
+      const closed = payments.length
+        ? `Wizyta zakończona: ${formatMoney(res.total)}, ${how}.`
+        : lines.length
+          ? "Wizyta zakończona bez opłaty."
+          : "Wizyta zakończona bez pozycji z cennika.";
       const text = description.trim();
       if (treatment && text !== (a.treatmentNotes ?? "")) {
         try {
