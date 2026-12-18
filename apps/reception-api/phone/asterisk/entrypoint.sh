@@ -40,8 +40,8 @@ for line in $(printf "%s" "${PHONE_LINES:-}" | tr "," " "); do
   [ -n "$called" ] && [ -n "$site" ] && [ -n "$bot" ] && [ "$bot" != "$rest" ] || { echo "Bad PHONE_LINES entry: $line" >&2; exit 1; }
   printf 'LINE_SITE_%s=%s\nLINE_BOT_%s=%s\n' "$called" "$site" "$called" "$bot" >> /tmp/lines.conf
 done
-# PHONE_FORWARD=poddebice=794322874 (comma-separated): while reception has forwarding switched on in Horarium ("Od bota"),
-# that site's calls ring this number through the TG200 instead of the bot.
+# PHONE_FORWARD=poddebice=794322874 (comma-separated): a site with no desk phone on this Asterisk rings that number through
+# the TG200 instead, in its opening hours (and on a transfer from the bot). Outside them the bot answers.
 for forward in $(printf "%s" "${PHONE_FORWARD:-}" | tr "," " "); do
   site="${forward%%=*}"
   number="$(printf '%s' "${forward#*=}" | tr -cd '+0-9')"
