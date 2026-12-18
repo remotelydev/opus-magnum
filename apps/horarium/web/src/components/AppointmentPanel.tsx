@@ -10,6 +10,7 @@ import {
   SMS_REMINDER_LABEL,
   STATUS_LABEL,
   type Appointment,
+  type AppointmentStatus,
   type Patient,
   type PatientCardDetails,
   type Service,
@@ -24,7 +25,7 @@ import { siteName } from "../lib/sites.ts";
 import { BotConfirm } from "./BotConfirm.tsx";
 import { CheckoutDialog } from "./CheckoutDialog.tsx";
 import { PatientPicker } from "./BookingDialog.tsx";
-import { MoveDialog, OVERLAP_MOVE } from "./MoveDialog.tsx";
+import { MoveDialog, OVERLAP_MOVE, OVERLAP_REVIVE } from "./MoveDialog.tsx";
 import { PatientNote } from "./PatientNote.tsx";
 import { PatientHistory } from "./PatientHistory.tsx";
 import { VisitHistory } from "./VisitHistory.tsx";
@@ -112,7 +113,12 @@ function VisitPanel({
   const [error, setError] = useState<string | null>(null);
   // The last change failed because the doctor has another visit then (offer it as a double visit).
   const [conflict, setConflict] = useState(false);
+  // "Przywróć wizytę" on a cancelled or no-show visit was refused because its slot is taken now (often the other
+  // half of a double visit): the status it was going back to, for "Przywróć jako podwójną wizytę".
+  const [reviveClash, setReviveClash] = useState<{ id: number; status: AppointmentStatus } | null>(null);
   const [busy, setBusy] = useState(false);
+  // Set by `run` when the server refused the change as a clash, read right after it (state would lag a render).
+  const lastOverlap = useRef(false);
   const [historyOpen, setHistoryOpen] = useState(false);
   const [checkout, setCheckout] = useState(false);
   const [treatment, setTreatment] = useState(a.treatmentNotes ?? "");
@@ -155,6 +161,7 @@ function VisitPanel({
     setBusy(true);
     setError(null);
     setConflict(false);
+    lastOverlap.current = false;
     try {
       const res = await api.updateAppointment(a.id, body);
       const parts = [done];
@@ -164,11 +171,26 @@ function VisitPanel({
       onChanged(parts.join(" "));
       return true;
     } catch (err) {
+      lastOverlap.current = isOverlap(err);
       setConflict(isOverlap(err));
       setError(isOverlap(err) ? OVERLAP_MOVE : (err as Error).message);
       return false;
     } finally {
       setBusy(false);
+    }
+  };
+
+  // A status button. Bringing back a cancelled or no-show visit checks its slot again: when another visit took it
+  // (the other half of a double visit, or one booked in its place), it can come back beside it as a double visit.
+  const setStatus = async (s: AppointmentStatus, allowOverlap = false) => {
+    const reviving = (a.status === "cancelled" || a.status === "no_show") && s !== "cancelled" && s !== "no_show";
+    setReviveClash(null);
+    const done = allowOverlap ? "Wizyta przywrócona jako podwójna (obok innej wizyty w tym czasie)."
+      : s === "arrived" ? "Pacjent przyszedł: status Obecny." : `Status: ${STATUS_LABEL[s]}.`;
+    const ok = await run({ status: s, ...(allowOverlap ? { allowOverlap: true } : {}) }, done);
+    if (!ok && reviving && !allowOverlap && lastOverlap.current) {
+      setReviveClash({ id: a.id, status: s });
+      setError(OVERLAP_REVIVE);
     }
   };
 
@@ -447,12 +469,17 @@ function VisitPanel({
                   // Outlined verbs; only "Pacjent przyszedł" is filled, and red is kept for deleting.
                   variant={s === "arrived" ? "primary" : "outline"}
                   disabled={busy}
-                  onClick={() => run({ status: s }, s === "arrived" ? "Pacjent przyszedł: status Obecny." : `Status: ${STATUS_LABEL[s]}.`)}
+                  onClick={() => setStatus(s)}
                   data-status-action={s}
                 >
                   {statusActionLabel(s, a.status)}
                 </Button>
               ))}
+              {reviveClash?.id === a.id && (
+                <Button size="sm" variant="outline" disabled={busy} onClick={() => setStatus(reviveClash.status, true)} data-testid="revive-double">
+                  Przywróć jako podwójną wizytę
+                </Button>
+              )}
               {a.status === "arrived" && (
                 <Button size="sm" variant="outline" disabled={busy} onClick={() => run({ status: "confirmed" }, "Cofnięto status Obecny.")}>
                   Cofnij „Obecny”

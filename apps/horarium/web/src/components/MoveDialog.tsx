@@ -9,6 +9,8 @@ import { dayLabel } from "../lib/week.ts";
 /** Shown when the new place is taken, above "Przenieś jako podwójną wizytę". */
 export const OVERLAP_MOVE = "Ten lekarz ma już wizytę w tym czasie. Możesz ją tam przenieść jako podwójną wizytę (obok tamtej).";
 /** Shown when a longer visit would run into the next one, above "Zmień jako podwójną wizytę". */
+/** Shown when a cancelled or no-show visit cannot come back to its taken slot, above "Przywróć jako podwójną wizytę". */
+export const OVERLAP_REVIVE = "W tym czasie jest już inna wizyta u tego lekarza. Możesz przywrócić tę wizytę jako podwójną (obok tamtej).";
 export const OVERLAP_LENGTH = "Ten lekarz ma już wizytę w tym czasie. Możesz ją mimo to wydłużyć jako podwójną wizytę (obok tamtej).";
 
 export interface MovePlace {

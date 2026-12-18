@@ -396,6 +396,14 @@ describe("horarium API", { skip: TEST_DATABASE_URL ? false : "TEST_DATABASE_URL 
     await call("POST", "/api/appointments", "recepcja.turek", at("11:00", "11:30"));
     const revived = await call("PATCH", `/api/appointments/${d.body.id}`, "recepcja.turek", { status: "booked" });
     assert.deepEqual([revived.status, revived.body.code], [409, "overlap"]);
+    // "Przywróć jako podwójną wizytę" brings it back beside the visit booked in its place.
+    const revivedDouble = await call("PATCH", `/api/appointments/${d.body.id}`, "recepcja.turek", { status: "booked", allowOverlap: true });
+    assert.equal(revivedDouble.status, 200);
+    // A cancelled half of a double visit comes back the same way.
+    assert.equal((await call("PATCH", `/api/appointments/${b.body.id}`, "recepcja.turek", { status: "cancelled" })).status, 200);
+    const pairBack = await call("PATCH", `/api/appointments/${b.body.id}`, "recepcja.turek", { status: "booked" });
+    assert.deepEqual([pairBack.status, pairBack.body.code], [409, "overlap"]);
+    assert.equal((await call("PATCH", `/api/appointments/${b.body.id}`, "recepcja.turek", { status: "booked", allowOverlap: true })).status, 200);
 
     const day = await call("GET", "/api/appointments?site=turek&from=2026-12-03T00:00:00Z&to=2026-12-04T00:00:00Z", "recepcja.turek");
     const flag = (id: number) => day.body.find((v: { id: number }) => v.id === id).overlapAllowed;
