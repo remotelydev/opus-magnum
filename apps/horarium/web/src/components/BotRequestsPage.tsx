@@ -1,7 +1,7 @@
 import { Button } from "@opus-magnum/dentaplus-ui/components/button";
 import { StatusBadge } from "@opus-magnum/dentaplus-ui/components/status";
 import { useEffect, useState } from "react";
-import { api, type BotRequest, type Site } from "../lib/api.ts";
+import { api, type BotRequest, type PhoneForward, type Site } from "../lib/api.ts";
 import { toClinicTime } from "../lib/time.ts";
 
 const timeFmt = new Intl.DateTimeFormat("pl-PL", { timeZone: "Europe/Warsaw", weekday: "short", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
@@ -63,6 +63,32 @@ export function BotRequestsPage({
   };
 
   const siteName = (id: string) => sites.find((s) => s.id === id)?.name ?? id;
+
+  // "Przekierowanie na komórkę" (Poddębice): on while someone is at that desk, so calls ring its mobile, not the bot.
+  const [forwards, setForwards] = useState<PhoneForward[]>([]);
+  const [forwardBusy, setForwardBusy] = useState<string | null>(null);
+  useEffect(() => {
+    let current = true;
+    api
+      .phoneForward()
+      .then((r) => current && setForwards(r))
+      .catch(() => {});
+    return () => {
+      current = false;
+    };
+  }, [reloadKey]);
+  const toggleForward = async (f: PhoneForward) => {
+    setForwardBusy(f.siteId);
+    setError(null);
+    try {
+      await api.setPhoneForward(f.siteId, !f.on);
+      setForwards(await api.phoneForward());
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setForwardBusy(null);
+    }
+  };
 
   const card = (r: BotRequest) => (
     <li key={r.id} className="space-y-1.5 rounded-lg border border-border bg-surface p-3 text-sm" data-request={r.id}>
@@ -133,6 +159,26 @@ export function BotRequestsPage({
             jej panelu. Pozostałe sprawy zamknij przyciskiem „Załatwione”.
           </p>
         </div>
+        {forwards.map((f) => (
+          <section
+            key={f.siteId}
+            className={`flex flex-wrap items-center justify-between gap-3 rounded-lg border p-3 text-sm ${f.on ? "border-primary bg-primary/5" : "border-border bg-surface"}`}
+            data-forward={f.siteId}
+          >
+            <div className="space-y-0.5">
+              <p className="font-medium">
+                Telefon {f.site}: {f.on ? "przekierowanie na komórkę recepcji" : "odbiera Recepcja AI"}
+              </p>
+              <p className="text-muted-foreground">
+                {f.on ? "Wyłącz, gdy nikogo nie ma na recepcji, wtedy odbierze Ola." : "Włącz, gdy ktoś jest na recepcji, wtedy dzwoni komórka zamiast Oli."}
+                {f.changedAt && ` Zmienione ${when(f.changedAt)}${f.changedBy ? `, ${f.changedBy}` : ""}.`}
+              </p>
+            </div>
+            <Button size="sm" variant={f.on ? "outline" : "primary"} disabled={forwardBusy === f.siteId} onClick={() => toggleForward(f)}>
+              {f.on ? "Wyłącz przekierowanie" : "Włącz przekierowanie"}
+            </Button>
+          </section>
+        ))}
         {error && <p className="text-sm text-destructive">{error}</p>}
         {!data ? (
           <p className="text-sm text-muted-foreground">Ładowanie…</p>

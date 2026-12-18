@@ -493,6 +493,15 @@ export interface BotCaller {
   createdAt: string;
 }
 /** A call the reception bot took, on reception's "Od bota" list. */
+/** Reception's switch: while on, the site's calls ring its mobile instead of the reception bot. */
+export interface PhoneForward {
+  siteId: string;
+  site: string;
+  on: boolean;
+  changedAt: string | null;
+  changedBy: string | null;
+}
+
 export interface BotRequest {
   id: number;
   siteId: string;
@@ -896,6 +905,8 @@ export const api = {
   deleteFeedbackComment: (postId: number, commentId: number) =>
     request<{ ok: true }>("DELETE", `/api/feedback/${postId}/comments/${commentId}`),
   botRequestCount: () => request<{ open: number; urgent: number }>("GET", "/api/bot-requests/count"),
+  phoneForward: () => request<PhoneForward[]>("GET", "/api/phone-forward"),
+  setPhoneForward: (siteId: string, on: boolean) => request<{ ok: true }>("POST", `/api/phone-forward/${siteId}`, { on }),
   handleBotRequest: (id: number, outcome: "called" | "dismissed" | "open") =>
     request<{ ok: true }>("POST", `/api/bot-requests/${id}/handle`, { outcome }),
   kioskDevices: () => request<KioskDevice[]>("GET", "/api/kiosk-devices"),

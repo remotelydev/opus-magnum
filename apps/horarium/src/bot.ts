@@ -323,6 +323,9 @@ function oneLine(text: string | null | undefined, max: number): string | null {
   return clean ? clean.slice(0, max) : null;
 }
 
+/** Sites whose calls reception can forward to the site's mobile from "Od bota" (the number is in the Asterisk's phone/.env). */
+export const FORWARD_SITES = ["poddebice"];
+
 export interface BotOptions {
   key: string | null;
   desk: preHandlerAsyncHookHandler;
@@ -636,6 +639,50 @@ export function registerBot(app: FastifyInstance, db: Db, opts: BotOptions) {
         }
       : null,
   });
+
+  // --- reception's forwarding switch (Poddębice): the clinic's Asterisk asks before each call -------------
+  app.get<{ Querystring: { site: string } }>(
+    "/api/bot/phone-forward",
+    { config: { access: "credentials" }, schema: { querystring: { type: "object", required: ["site"], properties: { site: { type: "string" } } } } },
+    async (req, reply) => {
+      if (!botOnly(req, reply)) return reply;
+      const site = (await db.query<{ phone_forward: boolean }>("SELECT phone_forward FROM sites WHERE id = $1", [req.query.site])).rows[0];
+      if (!site) return reply.code(404).send({ error: "unknown site" });
+      return { site: req.query.site, on: FORWARD_SITES.includes(req.query.site) && site.phone_forward };
+    },
+  );
+
+  app.get("/api/phone-forward", { config: { access: "staff" }, preHandler: opts.desk }, async () => {
+    const { rows } = await db.query(
+      `SELECT s.id, s.name, s.phone_forward, s.phone_forward_at, u.name AS by_name
+         FROM sites s LEFT JOIN users u ON u.id = s.phone_forward_by
+        WHERE s.id = ANY($1) ORDER BY s.id`,
+      [FORWARD_SITES],
+    );
+    return rows.map((r) => ({
+      siteId: r.id,
+      site: r.name,
+      on: r.phone_forward,
+      changedAt: r.phone_forward_at ? (r.phone_forward_at as Date).toISOString() : null,
+      changedBy: r.by_name ?? null,
+    }));
+  });
+
+  app.post<{ Params: { site: string }; Body: { on: boolean } }>(
+    "/api/phone-forward/:site",
+    {
+      config: { access: "staff", audited: true },
+      preHandler: opts.desk,
+      schema: { body: { type: "object", required: ["on"], properties: { on: { type: "boolean" } } } },
+    },
+    async (req, reply) => {
+      if (!FORWARD_SITES.includes(req.params.site)) return reply.code(404).send({ error: "Ta placówka nie ma przekierowania." });
+      const userId = req.user!.id;
+      await db.query("UPDATE sites SET phone_forward = $2, phone_forward_at = now(), phone_forward_by = $3 WHERE id = $1", [req.params.site, req.body.on, userId]);
+      await audit(db, userId, "site.phone_forward", "site", req.params.site, { on: req.body.on });
+      return { ok: true };
+    },
+  );
 
   app.get("/api/bot-requests", { config: { access: "staff" }, preHandler: opts.desk }, async () => {
     const { rows } = await db.query(
