@@ -40,6 +40,14 @@ for line in $(printf "%s" "${PHONE_LINES:-}" | tr "," " "); do
   [ -n "$called" ] && [ -n "$site" ] && [ -n "$bot" ] && [ "$bot" != "$rest" ] || { echo "Bad PHONE_LINES entry: $line" >&2; exit 1; }
   printf 'LINE_SITE_%s=%s\nLINE_BOT_%s=%s\n' "$called" "$site" "$called" "$bot" >> /tmp/lines.conf
 done
+# PHONE_FORWARD=poddebice=794322874 (comma-separated): while reception has forwarding switched on in Horarium ("Od bota"),
+# that site's calls ring this number through the TG200 instead of the bot.
+for forward in $(printf "%s" "${PHONE_FORWARD:-}" | tr "," " "); do
+  site="${forward%%=*}"
+  number="$(printf '%s' "${forward#*=}" | tr -cd '+0-9')"
+  [ -n "$site" ] && [ -n "$number" ] && [ "$site" != "$forward" ] || { echo "Bad PHONE_FORWARD entry: $forward" >&2; exit 1; }
+  printf 'FWD_%s=%s\n' "$site" "$number" >> /tmp/lines.conf
+done
 if [ -s /tmp/lines.conf ]; then
   awk 'FNR==NR { add = add $0 "\n"; next } { print } /^\[globals\]$/ { printf "%s", add }' /tmp/lines.conf \
     /etc/asterisk/extensions.conf > /tmp/extensions.conf && mv /tmp/extensions.conf /etc/asterisk/extensions.conf
