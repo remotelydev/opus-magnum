@@ -10,7 +10,6 @@ import {
   horariumCreateRequest,
   horariumFreeSlots,
   horariumVisits,
-  horariumPhoneForward,
   resolveHorariumEnv,
 } from "./horarium.js";
 import { buildTicket, type BookingTicket } from "./ticket.js";
@@ -414,26 +413,6 @@ await app.register(async (phoneScope) => {
       return reply.code(400).type("text/plain").send("unknown_site");
     }
     return reply.type("text/plain").send(state);
-  });
-
-  // "on" while reception has switched the site's forwarding on in Horarium; "off" otherwise, also when Horarium
-  // can't be asked (Asterisk then keeps the bot).
-  phoneScope.get<{ Querystring: { site?: string } }>("/phone/forward", async (request, reply) => {
-    const site = request.query.site ?? "";
-    if (!siteState(config, site)) {
-      return reply.code(400).type("text/plain").send("unknown_site");
-    }
-    const env = resolveHorariumEnv();
-    if (!env.ok) {
-      return reply.type("text/plain").send("off");
-    }
-    try {
-      const answer = await horariumPhoneForward(env.config, site);
-      return reply.type("text/plain").send(answer.on ? "on" : "off");
-    } catch (error) {
-      requestLog(error);
-      return reply.type("text/plain").send("off");
-    }
   });
 
   phoneScope.post<{ Body: { site?: string; caller?: string; reason?: string } }>("/phone/missed", async (request, reply) => {

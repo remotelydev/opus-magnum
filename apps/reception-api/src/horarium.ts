@@ -147,8 +147,3 @@ export function horariumCallCheck(
 ): Promise<{ ok: true; action: "sms" | "request" }> {
   return call(env, "POST", "/api/bot/call-check", body, fetchImpl);
 }
-
-/** Reception's "Przekierowanie" switch in Horarium for the site: while on, the site's calls ring its mobile, not the bot. */
-export function horariumPhoneForward(env: HorariumEnv, site: string, fetchImpl?: typeof fetch): Promise<{ site: string; on: boolean }> {
-  return call(env, "GET", `/api/bot/phone-forward?${new URLSearchParams({ site })}`, undefined, fetchImpl);
-}

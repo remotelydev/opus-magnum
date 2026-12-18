@@ -113,21 +113,6 @@ describe("reception bot", { skip: TEST_DATABASE_URL ? false : "TEST_DATABASE_URL
     await off.close();
   });
 
-  test("reception switches Poddębice's forwarding, and the bot's line reads it", async () => {
-    assert.deepEqual((await bot("GET", "/api/bot/phone-forward?site=poddebice")).body, { site: "poddebice", on: false });
-    const list = await desk("GET", "/api/phone-forward");
-    assert.deepEqual(list.body.map((f: { siteId: string; on: boolean }) => [f.siteId, f.on]), [["poddebice", false]]);
-    assert.equal((await desk("POST", "/api/phone-forward/poddebice", { on: true })).status, 200);
-    assert.deepEqual((await bot("GET", "/api/bot/phone-forward?site=poddebice")).body, { site: "poddebice", on: true });
-    const after = (await desk("GET", "/api/phone-forward")).body[0];
-    assert.equal(after.changedBy, "Recepcja");
-    assert.equal((await desk("POST", "/api/phone-forward/turek", { on: true })).status, 404);
-    assert.deepEqual((await bot("GET", "/api/bot/phone-forward?site=turek")).body, { site: "turek", on: false });
-    assert.equal((await bot("GET", "/api/bot/phone-forward?site=nowhere")).status, 404);
-    assert.equal((await bot("GET", "/api/bot/phone-forward?site=poddebice", undefined, "wrong-key-wrong-key-wrong")).status, 401);
-    await desk("POST", "/api/phone-forward/poddebice", { on: false });
-  });
-
   test("free times come only from people ticked for the bot, around booked visits", async () => {
     await desk("POST", "/api/appointments", { siteId: "turek", staffId: dentist, patientId: anna, startsAt: workStart.toISOString(), endsAt: new Date(workStart.getTime() + 60 * MIN).toISOString() });
     const res = await bot("GET", `/api/bot/free-slots?site=turek&from=${workStart.toISOString().slice(0, 10)}`);

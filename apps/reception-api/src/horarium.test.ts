@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { HorariumError, horariumCancelVisit, horariumCreateRequest, horariumFreeSlots, horariumPhoneForward, horariumVisits, resolveHorariumEnv } from "./horarium.js";
+import { HorariumError, horariumCancelVisit, horariumCreateRequest, horariumFreeSlots, horariumVisits, resolveHorariumEnv } from "./horarium.js";
 
 const env = { url: "http://app:8790", key: "k".repeat(20) };
 
@@ -15,14 +15,6 @@ describe("Horarium client", () => {
   it("needs both the address and the key", () => {
     assert.deepEqual(resolveHorariumEnv({ HORARIUM_URL: " ", BOT_API_KEY: "x" }), { ok: false, missing: ["HORARIUM_URL"] });
     assert.deepEqual(resolveHorariumEnv({ HORARIUM_URL: "http://app:8790/", BOT_API_KEY: "x" }), { ok: true, config: { url: "http://app:8790", key: "x" } });
-  });
-
-  it("asks whether reception switched the site's forwarding on", async () => {
-    const seen: { url?: string; init?: RequestInit }[] = [];
-    const answer = await horariumPhoneForward(env, "poddebice", fakeFetch(200, { site: "poddebice", on: true }, seen));
-    assert.equal(answer.on, true);
-    assert.equal(seen[0].url, "http://app:8790/api/bot/phone-forward?site=poddebice");
-    assert.equal(seen[0].init?.method, "GET");
   });
 
   it("asks for free times with the key and the query", async () => {
