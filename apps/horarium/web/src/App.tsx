@@ -38,7 +38,7 @@ import {
   type Staff,
   type User,
 } from "./lib/api.ts";
-import { only, readChoice, saveChoice, selectedIds, showAll, workHours, workingIds, type ColumnChoice } from "./lib/columns.ts";
+import { AUTO, only, readChoice, saveChoice, selectedIds, showAll, workHours, workingIds, type ColumnChoice } from "./lib/columns.ts";
 import {
   calendarHref,
   canOpen,
@@ -616,6 +616,15 @@ export function CalendarPage() {
     setSearch({ data: d, widok: "dzien", wizyta: undefined }, true);
   };
   const selectVisit = (id: number | null) => setSearch({ wizyta: id ?? undefined });
+  // "Dziś" (asked for by reception): today's day with the columns of everyone on today's schedule,
+  // whatever view or ticks were on before. Only while a visit is being moved does it stay in the week,
+  // so the new slot can still be picked.
+  const openToday = () => {
+    if (week && moving) return setDate(todayInClinic());
+    saveMode("day");
+    changeChoice(AUTO);
+    setSearch({ data: todayInClinic(), widok: compact ? "kompakt" : "dzien", wizyta: undefined });
+  };
 
   // Notes in the calendar are not visits: they do not count.
   const liveVisits = day.appointments.filter((a) => a.status !== "cancelled" && a.kind !== "note");
@@ -690,7 +699,7 @@ export function CalendarPage() {
           >
             <ChevronLeftIcon />
           </Button>
-          <Button variant="outline" size="sm" onClick={() => (week ? setDate(todayInClinic()) : goTo(todayInClinic()))}>
+          <Button variant="outline" size="sm" onClick={openToday} title="Dzisiejszy dzień i grafik wszystkich pracujących">
             Dziś
           </Button>
           <Button
