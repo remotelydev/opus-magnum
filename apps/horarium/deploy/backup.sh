@@ -9,7 +9,7 @@ cd "$DIR"
 set -a; source .env; set +a
 [[ -n "${BACKUP_REPO:-}" && -d "$BACKUP_REPO" ]] || { echo "BACKUP_REPO in deploy/.env must be a mounted QNAP folder." >&2; exit 1; }
 
-RESTIC=(docker run --rm -i -e RESTIC_PASSWORD -v "$BACKUP_REPO:/repo" restic/restic:0.17.3 -r /repo)
+RESTIC=(docker run --rm -i -e RESTIC_PASSWORD -v "$BACKUP_REPO:/repo" restic/restic:0.20.0 -r /repo)
 "${RESTIC[@]}" cat config >/dev/null 2>&1 || "${RESTIC[@]}" init
 
 if [[ "${1:-}" == "--check" ]]; then

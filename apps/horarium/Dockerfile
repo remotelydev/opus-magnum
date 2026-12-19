@@ -3,7 +3,7 @@
 #   docker build -f apps/horarium/Dockerfile -t horarium-preview .
 # Run (needs a PostgreSQL 16 database, empty or with demo data only):
 #   docker run -p 8790:8790 -e DATABASE_URL=postgres://... horarium-preview
-FROM node:22-slim
+FROM node:24.24.0-slim
 
 WORKDIR /repo
 RUN corepack enable

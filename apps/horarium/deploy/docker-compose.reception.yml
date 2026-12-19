@@ -30,7 +30,7 @@ services:
     depends_on:
       - app
   reception-tunnel:
-    image: cloudflare/cloudflared:2025.8.1
+    image: cloudflare/cloudflared:2026.12.2
     restart: always
     command: ["tunnel", "--no-autoupdate", "run"]
     environment:
