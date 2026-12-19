@@ -35,7 +35,7 @@
     "react-dom": "19.2.8",
     "storybook": "^10.6.3",
     "typescript": "^5",
-    "vite": "^8.3.5"
+    "vite": "^8.4.4"
   },
   "dependencies": {
     "@base-ui/react": "^1.8.0",
