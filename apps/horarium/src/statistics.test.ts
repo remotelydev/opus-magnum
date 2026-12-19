@@ -117,6 +117,29 @@ describe("statistics, closing visits and the cash register", { skip: TEST_DATABA
     await close(id, "recepcja", [{ serviceId: filling, price: 300 }], "cash");
   });
 
+  test("reception closes a visit with only an amount, no service named", async () => {
+    const id = await visit(drA, jan, "2027-02-08T09:00:00Z");
+    const booked = (await db.query("SELECT service_id FROM appointments WHERE id = $1", [id])).rows[0].service_id;
+    const closed = await call("PUT", `/api/appointments/${id}/checkout`, "recepcja", {
+      items: [{ serviceId: null, price: 250 }],
+      payments: [{ method: "card", amount: 250 }],
+    });
+    assert.equal(closed.status, 200);
+    assert.equal(closed.body.total, 250);
+    const back = await call("GET", `/api/appointments/${id}/checkout`, "recepcja");
+    assert.deepEqual(back.body, {
+      items: [{ serviceId: null, name: "Usługa spoza cennika", price: 250 }],
+      payments: [{ method: "card", amount: 250 }],
+    });
+    // The booked service stays on the calendar; a named service next to the amount takes its place.
+    assert.deepEqual((await db.query("SELECT status, service_id FROM appointments WHERE id = $1", [id])).rows[0], { status: "done", service_id: booked });
+    await call("PUT", `/api/appointments/${id}/checkout`, "recepcja", {
+      items: [{ serviceId: null, price: 50 }, { serviceId: checkup, price: 100 }],
+      payments: [{ method: "card", amount: 150 }],
+    });
+    assert.equal((await db.query("SELECT service_id FROM appointments WHERE id = $1", [id])).rows[0].service_id, checkup);
+  });
+
   test("a payment can be split between cash and card; the parts must add up", async () => {
     const id = await visit(drB, anna, "2027-02-01T09:00:00Z");
     const items = [{ serviceId: filling, price: 400 }];

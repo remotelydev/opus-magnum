@@ -5,9 +5,12 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { api, PAYMENT_METHOD_LABEL, type Appointment, type CheckoutPayment, type PaymentMethod, type Service } from "../lib/api.ts";
 import { formatMoney, suggestedPrice } from "../lib/money.ts";
 
+/** A line with no service from the price list: only an amount, as reception asked ("bez podania rodzaju usługi"). */
+const OFF_LIST = "Usługa spoza cennika";
+
 interface Line {
   key: number;
-  serviceId: number;
+  serviceId: number | null;
   name: string;
   price: number;
 }
@@ -41,7 +44,7 @@ export function CheckoutDialog({ appointment: a, services, onDone, onCancel, tre
   // Only the price list: a treatment stage (e.g. a denture try-in) is part of a larger treatment, not a charge.
   const active = useMemo(() => services.filter((s) => s.active && s.priced !== false), [services]);
 
-  const line = (s: Pick<Service, "id" | "name">, price: number): Line => ({ key: nextKey.current++, serviceId: s.id, name: s.name, price });
+  const line = (s: { id: number | null; name: string }, price: number): Line => ({ key: nextKey.current++, serviceId: s.id, name: s.name, price });
 
   useEffect(() => {
     // Closed before: show what was entered. Otherwise start from the booked service.
@@ -49,7 +52,7 @@ export function CheckoutDialog({ appointment: a, services, onDone, onCancel, tre
       .checkout(a.id)
       .then((saved) => {
         if (saved.items.length) {
-          setLines(saved.items.filter((i) => i.serviceId !== null).map((i) => line({ id: i.serviceId!, name: i.name }, i.price)));
+          setLines(saved.items.map((i) => line({ id: i.serviceId, name: i.serviceId === null ? OFF_LIST : i.name }, i.price)));
           const [first, second] = saved.payments;
           if (second) setCashPart(String(saved.payments.find((p) => p.method === "cash")?.amount ?? 0).replace(".", ","));
           else if (first && first.method in PAYMENT_METHOD_LABEL) setMethod(first.method as PaymentMethod);
@@ -75,6 +78,12 @@ export function CheckoutDialog({ appointment: a, services, onDone, onCancel, tre
   const add = (s: Service) => {
     setLines((ls) => [...(ls ?? []), line(s, suggestedPrice(s))]);
     setQuery("");
+  };
+  // Only an amount, no service named: the price opens for typing straight away.
+  const addAmount = () => {
+    const l = line({ id: null, name: OFF_LIST }, 0);
+    setLines((ls) => [...(ls ?? []), l]);
+    setEditing(l.key);
   };
   const total = (lines ?? []).reduce((sum, l) => sum + l.price, 0);
   const cash = cashPart === null ? null : Number(cashPart.replace(/\s/g, "").replace(",", "."));
@@ -179,7 +188,7 @@ export function CheckoutDialog({ appointment: a, services, onDone, onCancel, tre
           </ul>
         )}
 
-        <div className="relative">
+        <div className="relative space-y-1">
           <Input
             aria-label="Dodaj usługę z cennika"
             placeholder="Dodaj usługę z cennika…"
@@ -206,6 +215,9 @@ export function CheckoutDialog({ appointment: a, services, onDone, onCancel, tre
               ))}
             </ul>
           )}
+          <Button type="button" variant="link" size="sm" className="px-0" onClick={addAmount}>
+            Sama kwota, bez usługi
+          </Button>
         </div>
 
         {!free && (

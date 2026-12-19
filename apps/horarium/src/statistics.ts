@@ -389,6 +389,8 @@ export function registerStatistics(
   // cash and card. Closing again
   // replaces both. The visit becomes "done". A visit can also be closed with nothing from the price list and no
   // payment (e.g. a free check-up): the medical record is kept and the visit ends without a billing line.
+  // Reception may also close it without naming the service at all, only an amount (serviceId null): the line is
+  // kept as "Usługa spoza cennika", as the Versum history is.
   app.get<{ Params: { id: number } }>(
     "/api/appointments/:id/checkout",
     { config: { access: "staff" }, preHandler: guards.checkout, schema: { params: { type: "object", properties: { id: { type: "integer" } } } } },
@@ -409,7 +411,7 @@ export function registerStatistics(
     },
   );
 
-  app.put<{ Params: { id: number }; Body: { items: { serviceId: number; price: number }[]; payments: { method: PaymentMethod; amount: number }[] } }>(
+  app.put<{ Params: { id: number }; Body: { items: { serviceId: number | null; price: number }[]; payments: { method: PaymentMethod; amount: number }[] } }>(
     "/api/appointments/:id/checkout",
     { config: { access: "staff", audited: true },
       preHandler: guards.checkout,
@@ -426,7 +428,7 @@ export function registerStatistics(
               items: {
                 type: "object",
                 required: ["serviceId", "price"],
-                properties: { serviceId: { type: "integer" }, price: { type: "number", minimum: 0, maximum: 1_000_000 } },
+                properties: { serviceId: { type: ["integer", "null"] }, price: { type: "number", minimum: 0, maximum: 1_000_000 } },
               },
             },
             payments: {
@@ -455,7 +457,7 @@ export function registerStatistics(
       if (Math.abs(money(payments.reduce((sum, p) => sum + money(p.amount), 0)) - total) > 0.001) {
         return reply.code(400).send({ error: "Płatności nie sumują się do kwoty usług." });
       }
-      const ids = [...new Set(items.map((i) => i.serviceId))];
+      const ids = [...new Set(items.flatMap((i) => (i.serviceId === null ? [] : [i.serviceId])))];
       const client = await db.connect();
       try {
         await client.query("BEGIN");
@@ -485,7 +487,7 @@ export function registerStatistics(
           const price = money(item.price);
           await client.query(
             "INSERT INTO appointment_services (appointment_id, service_id, name, price, position) VALUES ($1, $2, $3, $4, $5)",
-            [req.params.id, item.serviceId, names.get(item.serviceId), price, i],
+            [req.params.id, item.serviceId, item.serviceId === null ? OFF_LIST : names.get(item.serviceId), price, i],
           );
         }
         for (const p of payments.filter((x) => money(x.amount) > 0 || payments.length === 1)) {
@@ -495,11 +497,11 @@ export function registerStatistics(
             [req.params.id, p.method, PAYMENT_METHODS[p.method], money(p.amount), req.user!.id],
           );
         }
-        // The first service becomes the visit's service, so the calendar shows what was done; with none the
-        // booked service stays.
+        // The first service from the price list becomes the visit's service, so the calendar shows what was done;
+        // with none the booked service stays.
         await client.query("UPDATE appointments SET status = 'done', service_id = coalesce($2, service_id), updated_at = now() WHERE id = $1", [
           req.params.id,
-          items[0]?.serviceId ?? null,
+          items.find((i) => i.serviceId !== null)?.serviceId ?? null,
         ]);
         await audit(client, req.user!.id, "appointment.checkout", "appointment", req.params.id, {
           services: items.map((i) => i.serviceId),
