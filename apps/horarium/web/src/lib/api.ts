@@ -953,7 +953,7 @@ export const api = {
   ) => request<{ ok: true; endsAt: string; siteId: string; warnings: string[]; sms?: string }>("PATCH", `/api/appointments/${id}`, body),
   checkout: (id: number) =>
     request<{ items: CheckoutItem[]; payments: { method: string; amount: number }[] }>("GET", `/api/appointments/${id}/checkout`),
-  saveCheckout: (id: number, items: { serviceId: number; price: number }[], payments: CheckoutPayment[]) =>
+  saveCheckout: (id: number, items: { serviceId: number | null; price: number }[], payments: CheckoutPayment[]) =>
     request<{ ok: true; total: number }>("PUT", `/api/appointments/${id}/checkout`, { items, payments }),
   financial: (r: StatsRange) => request<FinancialReport>("GET", `/api/stats/financial?${qs({ ...r })}`),
   serviceStats: (r: StatsRange) => request<ServiceStat[]>("GET", `/api/stats/services?${qs({ ...r })}`),
