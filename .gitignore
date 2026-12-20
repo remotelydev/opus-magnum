@@ -49,3 +49,5 @@ apps/reception-api/versum-export/
 # Clinic server: secrets and Versum export files with patient data
 apps/horarium/deploy/.env
 apps/horarium/deploy/import/
+# Recepcja AI demo on the Mac (own clone, keys, logs): apps/reception-api/demo
+.demo/

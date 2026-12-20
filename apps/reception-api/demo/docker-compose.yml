@@ -1,0 +1,79 @@
+# Recepcja AI demo on the Mac: the bot with its own phone number answers for a made-up clinic ("Klinika Uśmiech",
+# config/demo.json) and books into a demo Horarium with made-up data. Started and kept up by demo/watch.sh
+# (installed with demo/install.sh); it uses its own copy of this file in .demo and builds from .demo/src.
+# Nothing here talks to the clinic server: own database, own ElevenLabs agent, own keys, no SMS gateway.
+services:
+  db:
+    image: postgres:16
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: horarium
+      POSTGRES_PASSWORD: horarium
+      POSTGRES_DB: horarium_demo
+    volumes:
+      - demo-db:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "horarium"]
+      interval: 2s
+      retries: 30
+  horarium:
+    build:
+      context: ${DEMO_SRC:-../../..}
+      dockerfile: apps/horarium/Dockerfile
+    restart: unless-stopped
+    environment:
+      DATABASE_URL: postgres://horarium:horarium@db:5432/horarium_demo
+      CLINIC_PASSWORD: ${CLINIC_PASSWORD:?CLINIC_PASSWORD missing in .demo/.env}
+      BOT_API_KEY: ${BOT_API_KEY:?BOT_API_KEY missing in .demo/.env}
+      # No TG200 here, so no texts at all; the reminders stay off too.
+      SMS_REQUIRE_ALLOWLIST: "1"
+      SMS_REMINDERS: "off"
+    ports:
+      - "127.0.0.1:8792:8790"
+    depends_on:
+      db:
+        condition: service_healthy
+  reception:
+    build:
+      context: ${DEMO_SRC:-../../..}
+      dockerfile: apps/reception-api/Dockerfile
+    restart: unless-stopped
+    environment:
+      # config/demo.json with the demo number (DEMO_PHONE) filled in by watch.sh.
+      CONFIG_PATH: /data/demo.json
+      HORARIUM_URL: http://horarium:8790
+      BOT_API_KEY: ${BOT_API_KEY}
+      ELEVENLABS_TOOL_SECRET: ${ELEVENLABS_TOOL_SECRET:?ELEVENLABS_TOOL_SECRET missing in .demo/.env}
+      # For agent:sync, which watch.sh runs in this container whenever the public address changes.
+      ELEVENLABS_API_KEY: ${ELEVENLABS_API_KEY:-}
+      ELEVENLABS_STATE_PATH: /data/elevenlabs-demo.json
+      ELEVENLABS_AGENT_NAME: Klinika Uśmiech (demo)
+      ELEVENLABS_MAX_SECONDS: ${DEMO_MAX_SECONDS:-300}
+    volumes:
+      # .demo/data: the demo agent's ids (elevenlabs-demo.json) and demo.json, never the clinic's data folder.
+      - ${DEMO_DATA:-./data}:/data
+    ports:
+      - "127.0.0.1:8789:8788"
+    depends_on:
+      - horarium
+  # Quick tunnel: a random https://….trycloudflare.com, new after every restart; watch.sh then points the
+  # agent at the new address. With DEMO_TUNNEL_TOKEN in .demo/.env, watch.sh starts tunnel-named instead
+  # (a stable hostname from your Cloudflare account; its Service URL is http://reception:8788).
+  tunnel:
+    image: cloudflare/cloudflared:2026.12.2
+    profiles: ["quick"]
+    restart: unless-stopped
+    command: ["tunnel", "--no-autoupdate", "--url", "http://reception:8788"]
+    depends_on:
+      - reception
+  tunnel-named:
+    image: cloudflare/cloudflared:2026.12.2
+    profiles: ["named"]
+    restart: unless-stopped
+    command: ["tunnel", "--no-autoupdate", "run"]
+    environment:
+      TUNNEL_TOKEN: ${DEMO_TUNNEL_TOKEN:-}
+    depends_on:
+      - reception
+volumes:
+  demo-db:

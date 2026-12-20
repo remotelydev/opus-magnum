@@ -48,12 +48,13 @@ if (!location) {
   process.exit(1);
 }
 
-const statePath = join(
-  dirname(fileURLToPath(import.meta.url)),
-  "..",
-  "data",
-  `elevenlabs-${location.id}.json`,
-);
+// Which ElevenLabs agent and tools this sync updates. The demo (demo/) keeps its own file, so a demo sync
+// can never touch the clinic's agent, even though both use the site id "turek".
+const statePath =
+  process.env.ELEVENLABS_STATE_PATH?.trim() ||
+  join(dirname(fileURLToPath(import.meta.url)), "..", "data", `elevenlabs-${location.id}.json`);
+// The demo caps each call (anyone can ring a public number); the clinic's agent has no cap.
+const maxSeconds = Number(process.env.ELEVENLABS_MAX_SECONDS?.trim() || 0);
 
 interface AgentState {
   agentId?: string;
@@ -262,8 +263,9 @@ state.cancelToolId = await upsertTool(state.cancelToolId, cancelTool);
 
 const agent = {
   // Live since 12 Dec: no "(test)" in the name (Bartosz renamed it in the panel; a sync must not put it back).
-  name: location.name,
+  name: process.env.ELEVENLABS_AGENT_NAME?.trim() || location.name,
   conversation_config: {
+    ...(maxSeconds > 0 ? { conversation: { max_duration_seconds: maxSeconds } } : {}),
     agent: {
       first_message: agentFirstMessage(toVoiceLocation(location)),
       language: "pl",
