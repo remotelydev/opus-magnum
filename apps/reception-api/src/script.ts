@@ -187,11 +187,18 @@ export function toVoiceLocation(location: LocationConfig): VoiceLocation {
   return { ...location, name, voice: true };
 }
 
+const DEFAULT_PRIVACY_SPOKEN = "dentaplus kropka pl ukośnik rodo";
+
+/** Where the RODO clause is, spoken: the site's own page, or DentaPlus's for the clinic config. */
+export function privacySpoken(location: { privacySpoken?: string }): string {
+  return location.privacySpoken?.trim() || DEFAULT_PRIVACY_SPOKEN;
+}
+
 export function noticeLine(location: VoiceLocation): string {
   // Short opening Bartosz chose on 9.12: says it is an AI, that the call is kept and where the rest of the
   // RODO clause is. It is kept as text, not audio (record_voice is off), so "zapisywana", not "nagrywana".
   // Who processes and the opt-out the bot gives when asked; how long data is kept only the RODO clause says.
-  return `Dzień dobry, tu ${location.name}. Jestem Ola, wirtualna asystentka. Rozmowa jest zapisywana, szczegóły na dentaplus kropka pl ukośnik rodo. Do którego lekarza szukać terminu?`;
+  return `Dzień dobry, tu ${location.name}. Jestem Ola, wirtualna asystentka. Rozmowa jest zapisywana, szczegóły na ${privacySpoken(location)}. Do którego lekarza szukać terminu?`;
 }
 
 function hoursLine(location: VoiceLocation): string {

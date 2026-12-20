@@ -126,6 +126,9 @@ app.get("/health", async () => {
 });
 
 async function loadPricelist() {
+  if (!config.prismic) {
+    return null;
+  }
   return getCachedPricelist({
     api: config.prismic.api,
     cennikUid: config.prismic.cennikUid,
@@ -149,7 +152,8 @@ app.get("/config", async (_request, reply) => {
 
 app.get("/pricelist", async (_request, reply) => {
   try {
-    return await loadPricelist();
+    const pricelist = await loadPricelist();
+    return pricelist ?? reply.code(404).send({ error: "no_pricelist" });
   } catch (error) {
     requestLog(error);
     return reply.code(502).send({ error: "prismic_unavailable" });

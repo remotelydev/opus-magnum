@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { loadConfig } from "./config.js";
 import { polishHolidays } from "./holidays.js";
-import { hoursSummary, isOpenAt, nextOpenLabel, reply } from "./script.js";
+import { hoursSummary, isOpenAt, nextOpenLabel, noticeLine, reply, toVoiceLocation } from "./script.js";
 
 const config = loadConfig();
 const tz = config.timezone;
@@ -175,5 +175,19 @@ describe("script fixtures", () => {
       angry: true,
     });
     assert.equal(result.action, "transfer");
+  });
+});
+
+describe("noticeLine", () => {
+  it("names DentaPlus's RODO page by default", () => {
+    const line = noticeLine(toVoiceLocation(config.locations[0]!));
+    assert.match(line, /dentaplus kropka pl ukośnik rodo/);
+  });
+
+  it("uses the site's own RODO page when set (demo clinic)", () => {
+    const line = noticeLine(toVoiceLocation({ ...config.locations[0]!, name: "Klinika Uśmiech", privacySpoken: "przykład kropka pl ukośnik rodo" }));
+    assert.match(line, /tu Klinika Uśmiech\./);
+    assert.match(line, /szczegóły na przykład kropka pl ukośnik rodo\./);
+    assert.doesNotMatch(line, /dentaplus/);
   });
 });

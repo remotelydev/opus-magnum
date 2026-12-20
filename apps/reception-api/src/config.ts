@@ -30,6 +30,8 @@ export interface LocationConfig {
   closedDates?: string[];
   /** Who the voice notice names as the data controller, e.g. the company running the clinic. */
   dataController?: string;
+  /** Where the full RODO clause is, as the bot says it aloud ("dentaplus kropka pl ukośnik rodo" when unset). */
+  privacySpoken?: string;
   services: string[];
 }
 
@@ -49,7 +51,8 @@ export interface AppConfig {
   brand: string;
   timezone: string;
   ringCount: number;
-  prismic: PrismicConfig;
+  /** The shared cennik; left out (e.g. the demo clinic), /pricelist answers 404. */
+  prismic?: PrismicConfig;
   locations: LocationConfig[];
 }
 

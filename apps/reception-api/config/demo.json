@@ -1,0 +1,31 @@
+{
+  "server": {
+    "host": "127.0.0.1",
+    "port": 8788
+  },
+  "brand": "Klinika Uśmiech (demo)",
+  "timezone": "Europe/Warsaw",
+  "ringCount": 3,
+  "locations": [
+    {
+      "id": "turek",
+      "name": "Klinika Uśmiech",
+      "address": "ulica Przykładowa 1, Warszawa",
+      "parking": "",
+      "phone": "+48000000000",
+      "email": "demo@example.com",
+      "dataController": "firma prowadząca demo Recepcji AI",
+      "privacySpoken": "przykład kropka pl ukośnik rodo",
+      "hours": {
+        "monday": { "open": "08:00", "close": "20:00" },
+        "tuesday": { "open": "08:00", "close": "20:00" },
+        "wednesday": { "open": "08:00", "close": "20:00" },
+        "thursday": { "open": "08:00", "close": "20:00" },
+        "friday": { "open": "08:00", "close": "20:00" },
+        "saturday": { "open": "09:00", "close": "14:00" },
+        "sunday": null
+      },
+      "services": []
+    }
+  ]
+}
