@@ -1,7 +1,7 @@
 # Recepcja AI (reception-api) on the clinic server, next to Horarium. Started by Horarium's deploy/install.sh
 # when deploy/.env has RECEPTION=on (docker-compose.reception.yml). Build from the repository root:
 #   docker build -f apps/reception-api/Dockerfile -t reception-api .
-FROM node:22-slim
+FROM node:24.24.0-slim
 
 WORKDIR /repo
 RUN corepack enable

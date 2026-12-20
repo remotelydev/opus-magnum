@@ -11,11 +11,11 @@
     "lint": "tsc --noEmit"
   },
   "dependencies": {
-    "fastify": "^5.12.7"
+    "fastify": "^5.12.10"
   },
   "devDependencies": {
-    "@types/node": "^22",
-    "tsx": "^4.23.13",
+    "@types/node": "^24",
+    "tsx": "^4.23.16",
     "typescript": "^5"
   }
 }
