@@ -367,7 +367,15 @@ export async function remindersTick(db: Db, send: SendSms, now = new Date()): Pr
   return result;
 }
 
-export type IncomingOutcome = "confirmed" | "cancelled" | "unclear" | "unmatched";
+export type IncomingOutcome = "confirmed" | "cancelled" | "unclear" | "unmatched" | "ignored";
+
+/**
+ * A network's silent "SMS0" (a reachability check a phone never shows, but the TG200 passes on like any
+ * other text). Not from a patient, so it is dropped before it reaches reception's list.
+ */
+export function isSilentSms(text: string): boolean {
+  return text.trim().toUpperCase() === "SMS0";
+}
 
 /**
  * A text from a patient: TAK confirms every pending reminder for that number, NIE cancels the visit
@@ -375,6 +383,7 @@ export type IncomingOutcome = "confirmed" | "cancelled" | "unclear" | "unmatched
  * Every text is kept in the inbox with what was made of it.
  */
 export async function handleIncomingSms(db: Db, send: SendSms, sms: IncomingSms, now = new Date()): Promise<IncomingOutcome> {
+  if (isSilentSms(sms.text)) return "ignored";
   const phone = normalizePhone(sms.from) ?? sms.from;
   const body = sms.text.slice(0, 2000);
   const { rows: pending } = await db.query(

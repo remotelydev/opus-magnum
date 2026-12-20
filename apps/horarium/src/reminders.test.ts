@@ -439,6 +439,16 @@ describe("SMS reminders", { skip: TEST_DATABASE_URL ? false : "TEST_DATABASE_URL
     assert.equal((await call("GET", "/api/sms-reminders", "recepcja")).body.inbox[0].handled, true);
   });
 
+  test("a network's silent SMS0 is dropped, not kept for reception", async () => {
+    await visit(hours(20));
+    await remindersTick(db, send, NOW);
+    const sent = outbox.length;
+    for (const text of ["SMS0", "sms0", " SMS0\n"]) assert.equal(await handleIncomingSms(db, send, { from: "+48600100200", text }, hours(1)), "ignored");
+    assert.equal(outbox.length, sent, "no reply to it");
+    assert.equal((await call("GET", "/api/sms-reminders", "recepcja")).body.inbox.length, 0);
+    assert.equal(await handleIncomingSms(db, send, { from: "+48500000000", text: "SMS0 proszę o kontakt" }, hours(1)), "unmatched");
+  });
+
   test("brak odpowiedzi, keep: at 18:00 the day before, the visit stays and lands on reception's list", async () => {
     const id = await visit(at(1, "12:00"));
     await remindersTick(db, send, NOW);
