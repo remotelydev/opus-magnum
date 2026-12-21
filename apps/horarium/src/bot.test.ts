@@ -4,7 +4,7 @@ import { after, before, describe, test } from "node:test";
 import type { FastifyInstance } from "fastify";
 import { buildApp } from "./app.js";
 import { createUser } from "./auth.js";
-import { findFreeSlots, freeSlots, polishHolidays, sameSurname, slotLabel, spokenName } from "./bot.js";
+import { findFreeSlots, firstBookableDate, freeSlots, polishHolidays, sameSurname, slotLabel, spokenName } from "./bot.js";
 import type { Db } from "./db.js";
 import { freshDb, TEST_DATABASE_URL } from "./test-db.js";
 
@@ -40,6 +40,20 @@ describe("free times (pure)", () => {
     assert.ok(!y2026.has("2026-12-28"));
     assert.ok(polishHolidays(2027).has("2027-03-29")); // Easter Monday 2027
     assert.ok(!polishHolidays(2024).has("2024-12-24"));
+  });
+
+  test("the bot books one working day ahead at the earliest", () => {
+    const at = (iso: string) => firstBookableDate(Date.parse(iso));
+    assert.equal(at("2027-01-11T08:00:00Z"), "2027-01-13"); // Monday: Wednesday
+    assert.equal(at("2027-01-12T08:00:00Z"), "2027-01-14"); // Tuesday: Thursday
+    assert.equal(at("2027-01-13T08:00:00Z"), "2027-01-15"); // Wednesday: Friday
+    assert.equal(at("2027-01-14T08:00:00Z"), "2027-01-18"); // Thursday: Monday
+    for (const day of ["2027-01-15", "2027-01-16", "2027-01-17"]) assert.equal(at(`${day}T08:00:00Z`), "2027-01-19"); // Friday to Sunday: Tuesday
+    // The day of the call is the clinic's: Sunday 23:30 in Warsaw is still Sunday.
+    assert.equal(at("2027-01-17T22:30:00Z"), "2027-01-19");
+    assert.equal(at("2027-01-17T23:30:00Z"), "2027-01-20");
+    // A public holiday is no working day: Tuesday 22.12.2026 leaves Wednesday free, then 24 to 27 December are off.
+    assert.equal(at("2026-12-22T08:00:00Z"), "2026-12-28");
   });
 
   test("the bot says names without titles", () => {
@@ -88,12 +102,8 @@ describe("reception bot", { skip: TEST_DATABASE_URL ? false : "TEST_DATABASE_URL
     dentist = (await admin("/api/staff", { name: "lek. dent. Anna Lis", title: "lekarz dentysta", sites: ["turek"], botOffers: true })).id;
     specialist = (await admin("/api/staff", { name: "lek. dent. Jan Kos", title: "lekarz dentysta, ortodonta", sites: ["turek"] })).id;
     anna = (await desk("POST", "/api/patients", { firstName: "Anna", lastName: "Zielińska", phone: "600 111 222" })).body.id;
-    // Both work 08:00 to 14:00 (Warsaw) three days from now.
-    workStart = new Date(Date.now() + 3 * 86_400_000);
-    workStart.setUTCHours(7, 0, 0, 0);
-    while (polishHolidays(workStart.getUTCFullYear()).has(workStart.toISOString().slice(0, 10))) {
-      workStart = new Date(workStart.getTime() + 86_400_000);
-    }
+    // Both work from 08:00 (07:00 UTC) for six hours on the first day the bot may book.
+    workStart = new Date(`${firstBookableDate(Date.now())}T07:00:00Z`);
     const workEnd = new Date(workStart.getTime() + 6 * 60 * MIN);
     for (const id of [dentist, specialist]) {
       await db.query("INSERT INTO schedules (staff_id, site_id, starts_at, ends_at) VALUES ($1, 'turek', $2, $3)", [id, workStart, workEnd]);
@@ -211,13 +221,27 @@ describe("reception bot", { skip: TEST_DATABASE_URL ? false : "TEST_DATABASE_URL
       await db.query("INSERT INTO schedules (staff_id, site_id, starts_at, ends_at) VALUES ($1, 'poddebice', $2, $3)", [doc, `${day}T07:00:00Z`, `${day}T13:00:00Z`]);
     }
     await db.query("INSERT INTO opening_exceptions (site_id, day, note) VALUES ('poddebice', '2027-01-04', 'Zamknięte')");
-    const now = Date.parse("2026-12-30T07:00:00Z");
+    const now = Date.parse("2026-12-28T07:00:00Z"); // Monday: the bot books from Wednesday 30 December
     const days = async () =>
       (await findFreeSlots(db, { site: "poddebice", staffId: doc, limit: 50 }, now)).map((s) => s.start.slice(0, 10));
     assert.deepEqual([...new Set(await days())], ["2027-01-05"]);
     // The clinic enters hours for New Year's Day: the bot may offer it.
     await db.query("INSERT INTO opening_exceptions (site_id, day, opens, closes) VALUES ('poddebice', '2027-01-01', '08:00', '14:00')");
     assert.deepEqual([...new Set(await days())], ["2027-01-01", "2027-01-05"]);
+  });
+
+  test("nothing before the first day the bot may book, even when the calendar is free", async () => {
+    // The dentist also works the day before (the free working day, or a day off): the bot neither offers nor books it.
+    const dayBefore = new Date(workStart.getTime() - 86_400_000);
+    await db.query("INSERT INTO schedules (staff_id, site_id, starts_at, ends_at) VALUES ($1, 'turek', $2, $3)", [dentist, dayBefore, new Date(dayBefore.getTime() + 6 * 60 * MIN)]);
+    const res = await bot("GET", `/api/bot/free-slots?site=turek&staffId=${dentist}&from=${dayBefore.toISOString().slice(0, 10)}&limit=10`);
+    assert.ok(res.body.slots.length > 0);
+    assert.ok(res.body.slots.every((s: { start: string }) => Date.parse(s.start) >= workStart.getTime()));
+    const start = new Date(dayBefore.getTime() + 2 * 60 * MIN).toISOString();
+    const made = await bot("POST", "/api/bot/requests", { site: "turek", category: "book", name: "Ewa Wrona", phone: "604000000", start, staffId: dentist });
+    assert.equal(made.status, 201);
+    assert.equal(made.body.tentative, false);
+    assert.equal(made.body.slotTaken, true);
   });
 
   test("a specialist cannot be booked by the bot, and a callback needs no time", async () => {

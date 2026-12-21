@@ -20,6 +20,8 @@ const STEP_MINUTES = 15;
 const HORIZON_DAYS = { wizyta: 28, higienizacja: 56 } as const;
 /** No time sooner than this after the call: reception has to see the request first. */
 export const LEAD_MINUTES = 120;
+/** Working days (Monday to Friday, not a public holiday) left free between the call and the first time offered. */
+export const BUFFER_WORKDAYS = 1;
 export const VISIT_KINDS = ["wizyta", "higienizacja"] as const;
 export type VisitKind = (typeof VISIT_KINDS)[number];
 /** Length of a visit the bot books, until a service is chosen at the desk. */
@@ -91,6 +93,25 @@ export function polishHolidays(year: number): Set<string> {
     days.add(iso(t.getUTCMonth() + 1, t.getUTCDate()));
   }
   return days;
+}
+
+/**
+ * The first day the bot may book, as an ISO date in the clinic: one working day (Monday to Friday, not a public
+ * holiday) is left free after the day of the call. Monday gives Wednesday, Thursday gives Monday, Friday to
+ * Sunday give Tuesday.
+ */
+export function firstBookableDate(now: number): string {
+  const today = clinicParts(now).date;
+  let t = Date.parse(`${today}T12:00:00Z`);
+  let left = BUFFER_WORKDAYS + 1;
+  for (;;) {
+    t += 86_400_000;
+    const d = new Date(t);
+    const date = d.toISOString().slice(0, 10);
+    const weekday = d.getUTCDay();
+    if (weekday === 0 || weekday === 6 || polishHolidays(d.getUTCFullYear()).has(date)) continue;
+    if (--left === 0) return date;
+  }
 }
 
 const weekdayFmt = new Intl.DateTimeFormat("pl-PL", { timeZone: CLINIC_TZ, weekday: "long" });
@@ -277,7 +298,11 @@ export interface FreeSlotQuery {
 export async function findFreeSlots(db: Db, q: FreeSlotQuery, now = Date.now()) {
   const kind = q.kind ?? "wizyta";
   const minutes = q.minutes ?? DEFAULT_MINUTES[kind];
-  const earliest = Math.max(now + LEAD_MINUTES * MINUTE, q.from ? await clinicMidnight(db, q.from, q.time) : 0);
+  const earliest = Math.max(
+    now + LEAD_MINUTES * MINUTE,
+    await clinicMidnight(db, firstBookableDate(now)),
+    q.from ? await clinicMidnight(db, q.from, q.time) : 0,
+  );
   const until = earliest + HORIZON_DAYS[kind] * 24 * 60 * MINUTE;
   const staff = await offeredStaff(db, q.site, kind, q.staffId);
   const ids = staff.map((s) => s.id);
@@ -421,7 +446,8 @@ export function registerBot(app: FastifyInstance, db: Db, opts: BotOptions) {
         const kind = b.kind ?? "wizyta";
         const start = Date.parse(b.start);
         const end = start + (b.minutes ?? DEFAULT_MINUTES[kind]) * MINUTE;
-        if (start > Date.now() && (await stillFree(db, b.site, kind, b.staffId, start, end))) {
+        const bookable = start >= (await clinicMidnight(db, firstBookableDate(Date.now())));
+        if (bookable && (await stillFree(db, b.site, kind, b.staffId, start, end))) {
           try {
             const { rows } = await db.query<{ id: number }>(
               `INSERT INTO appointments (site_id, staff_id, patient_id, title, starts_at, ends_at, status, source, notes)
