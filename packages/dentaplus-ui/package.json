@@ -27,5 +27,8 @@
     "tailwindcss": "^4.3.3",
     "tsx": "^4.23.16",
     "typescript": "^5.9.3"
+  },
+  "dependencies": {
+    "@fontsource-variable/figtree": "^5.3.1"
   }
 }

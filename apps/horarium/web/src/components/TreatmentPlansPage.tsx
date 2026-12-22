@@ -1,5 +1,6 @@
 // "Plany leczenia": every active plan by where it stands, so reception can find patients who stopped
 // coming in the middle of treatment, call them or send a reminder, and record the contact.
+import { SEGMENTED, segment } from "@opus-magnum/dentaplus-ui/components/segmented";
 import { Button } from "@opus-magnum/dentaplus-ui/components/button";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { api, type PlanListState, type TreatmentPlan, type TreatmentPlanRow } from "../lib/api.ts";
@@ -53,21 +54,21 @@ export function TreatmentPlansPage({ onOpenPatient }: { onOpenPatient: (patientI
     <div ref={scroller} data-scroll-key="plans" className="min-h-0 flex-1 overflow-auto">
     <div className="mx-auto max-w-5xl space-y-4 p-4">
       <header className="space-y-1">
-        <h1 className="text-lg font-semibold">Plany leczenia</h1>
+        <h1 className="text-xl font-semibold tracking-tight">Plany leczenia</h1>
         <p className="text-sm text-muted-foreground">
           Pacjenci w trakcie planu leczenia. „Przerwali leczenie”: bez umówionej wizyty dłużej niż wybrany czas od ostatniej wizyty lub
           wykonanej procedury. Planowane przerwy (np. osteointegracja) i ustalony dzień ponownego kontaktu nie liczą się jako przerwanie.
         </p>
       </header>
       <div className="flex flex-wrap items-center gap-2">
-        <div className="flex flex-wrap overflow-hidden rounded-md border border-input" role="tablist" aria-label="Stan planu">
+        <div className={SEGMENTED} role="tablist" aria-label="Stan planu">
           {PLAN_LIST_TABS.map((t) => (
             <button
               key={t.state}
               role="tab"
               aria-selected={state === t.state}
               onClick={() => setState(t.state)}
-              className={`px-3 py-1 text-xs pointer-coarse:py-2 ${state === t.state ? "bg-primary text-primary-foreground" : "bg-surface hover:bg-muted"}`}
+              className={segment(state === t.state)}
             >
               {t.label}
               {counts && t.state !== "completed" && t.state !== "cancelled" && (

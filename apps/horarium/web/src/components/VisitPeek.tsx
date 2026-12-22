@@ -95,7 +95,7 @@ export function VisitPeekCard({ peek, staffName, siteName }: CardProps) {
     <div
       ref={card}
       role="tooltip"
-      className="pointer-events-none fixed z-50 rounded-md border border-border bg-surface p-3 text-xs leading-snug text-foreground shadow-lg"
+      className="pointer-events-none fixed z-50 rounded-lg border border-border bg-surface p-3.5 text-xs leading-snug text-foreground shadow-lg"
       style={{ width: CARD_WIDTH, left: pos?.left ?? -9999, top: pos?.top ?? 0, visibility: pos ? "visible" : "hidden" }}
       data-testid="visit-peek"
     >

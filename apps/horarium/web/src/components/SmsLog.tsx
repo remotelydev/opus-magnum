@@ -102,7 +102,7 @@ function SendSms({ patientId, onSent, sites, siteId }: { patientId: number; onSe
           setMessage(null);
         }}
         placeholder="np. DentaPlus+: z powodu choroby lekarza prosimy o kontakt w sprawie nowego terminu wizyty."
-        className="w-full rounded-md border border-input bg-surface px-3 py-2 text-sm"
+        className="w-full rounded-md border border-input bg-surface px-3 py-2 text-sm shadow-xs"
       />
       <div className="flex flex-wrap items-center gap-3">
         {sites.length > 1 && (

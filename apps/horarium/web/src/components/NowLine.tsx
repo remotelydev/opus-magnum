@@ -43,7 +43,7 @@ export function NowLine({ date, pxPerMinute, faint = false }: { date: string; px
   return (
     <div
       aria-hidden="true"
-      className={`pointer-events-none absolute inset-x-0 z-[11] h-px ${faint ? "bg-destructive/25" : "bg-destructive/70"}`}
+      className={`pointer-events-none absolute inset-x-0 z-[11] h-[1.5px] -translate-y-1/2 ${faint ? "bg-destructive/25" : "bg-destructive"}`}
       style={{ top: offset * pxPerMinute }}
       data-testid={faint ? "now-line-faint" : "now-line"}
     />
@@ -56,7 +56,7 @@ export function NowLabel({ date, pxPerMinute }: { date: string; pxPerMinute: num
   if (offset === null) return null;
   return (
     <div
-      className="pointer-events-none absolute right-0.5 z-[1] -translate-y-1/2 rounded-sm bg-surface px-0.5 text-[10px] font-semibold leading-3 text-destructive sm:right-1"
+      className="pointer-events-none absolute right-0.5 z-[1] -translate-y-1/2 rounded-full bg-destructive px-1 text-[10px] font-bold leading-4 tabular-nums text-destructive-foreground sm:right-1 sm:px-1.5"
       // The hours column starts 8 px (mt-2) above the calendar columns.
       style={{ top: offset * pxPerMinute + 8 }}
       data-testid="now-label"

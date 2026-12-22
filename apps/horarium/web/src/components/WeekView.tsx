@@ -4,7 +4,7 @@ import { calendar } from "@opus-magnum/dentaplus-ui/tokens";
 import { useEffect, useMemo, useRef, useState, type CSSProperties, type DragEvent } from "react";
 import { useOnChange } from "../lib/useOnChange.ts";
 import { useRestoredScroll } from "../lib/view-memory.ts";
-import { api, isOverlap, SMS_REMINDER_LABEL, SMS_REMINDER_MARK, type Appointment, type ScheduleBlock, type Service, type Site, type Staff } from "../lib/api.ts";
+import { api, isOverlap, type Appointment, type ScheduleBlock, type Service, type Site, type Staff } from "../lib/api.ts";
 import { siteColor, siteName } from "../lib/sites.ts";
 import { staffColor } from "../lib/columns.ts";
 import {
@@ -24,15 +24,13 @@ import {
 import { dayLabel, dayPlan, siteAt, weekDays } from "../lib/week.ts";
 import { useVisitResize } from "../lib/useVisitResize.ts";
 import { AppointmentPanel } from "./AppointmentPanel.tsx";
-import { ArrivedMark } from "./ArrivedMark.tsx";
-import { FirstVisitMark } from "./FirstVisitMark.tsx";
 import { NowLabel, NowLine } from "./NowLine.tsx";
 import { GridLines } from "./GridLines.tsx";
+import { VisitTileText } from "./VisitTileText.tsx";
 import { useVisitPeek, VisitPeekCard } from "./VisitPeek.tsx";
 import { BookingDialog } from "./BookingDialog.tsx";
 import { MoveDialog, OVERLAP_LENGTH, OVERLAP_MOVE } from "./MoveDialog.tsx";
 import { appointmentLabel, isNote, NOTE_CLASSES } from "../lib/visits.ts";
-import { TentativeMark } from "./TentativeMark.tsx";
 
 const PX_PER_MIN = calendar.pxPerMinute;
 /** Six days fit an iPad held upright (6rem a day); phones scroll sideways, about three days a screen. */
@@ -299,7 +297,7 @@ export function WeekView({
                     style={{ borderTopColor: plan.siteId ? siteColor(plan.siteId) : "transparent" }}
                     data-testid={`day-${d}`}
                   >
-                    <span className={`block font-medium ${d === today ? "text-primary" : ""}`}>{dayLabel(d)}</span>
+                    <span className={`block text-[13px] font-semibold ${d === today ? "text-primary" : ""}`}>{dayLabel(d)}</span>
                     <span className="block truncate text-muted-foreground">
                       {plan.siteId ? `${siteName(sites, plan.siteId)} ${plan.hours}` : plan.absent ? "nieobecność" : "wolne"}
                       {plan.siteId && plan.absent ? " · nieobecność" : ""}
@@ -436,9 +434,9 @@ export function WeekView({
                         hidePeek();
                         setSelected(a.id);
                       }}
-                      className={`absolute z-10 overflow-hidden rounded-sm border-l-4 px-1 py-0.5 text-left text-[11px] leading-tight shadow-sm ${
+                      className={`absolute z-10 flex flex-col overflow-hidden rounded-sm border-l-[3px] px-1.5 py-[3px] text-left text-[11px] leading-tight shadow-xs hover:shadow-md ${
                         isNote(a) ? NOTE_CLASSES : statusClasses(a.status)
-                      } ${selected === a.id ? "ring-2 ring-ring" : ""} ${live ? "" : "whitespace-nowrap"} ${moving?.id === a.id ? "outline-2 outline-dashed outline-primary" : ""}`}
+                      } ${a.status === "tentative" ? "py-px!" : ""} ${selected === a.id ? "ring-2 ring-ring" : ""} ${live ? "" : "whitespace-nowrap"} ${moving?.id === a.id ? "outline-2 outline-dashed outline-primary" : ""}`}
                       style={{
                         top: top * PX_PER_MIN,
                         height: height * PX_PER_MIN - 1,
@@ -451,28 +449,7 @@ export function WeekView({
                       data-appt={a.id}
                       data-kind={a.kind ?? "visit"}
                     >
-                      <span className="font-medium">
-                        {isNote(a) && <span aria-hidden="true">✎ </span>}
-                        {formatMinutes(startMin)}
-                      </span>{" "}
-                      {a.status === "tentative" && <TentativeMark />}<span className={isNote(a) ? "whitespace-pre-line" : ""}>
-                        {appointmentLabel(a)}
-                        {a.firstVisit && a.status !== "cancelled" && a.status !== "no_show" && <FirstVisitMark />}
-                      </span>
-                      {a.status === "arrived" && <ArrivedMark />}
-                      {a.smsReminder && (
-                        <span className="ml-1 font-semibold" aria-label={SMS_REMINDER_LABEL[a.smsReminder]}>
-                          {SMS_REMINDER_MARK[a.smsReminder]}
-                        </span>
-                      )}
-                      {a.noSms && !a.smsReminder && (
-                        <span className="ml-1 font-semibold line-through" aria-label="Bez SMS dla tej wizyty" title="Bez SMS dla tej wizyty" data-no-sms>
-                          ✉
-                        </span>
-                      )}
-                      {height >= 30 && !isNote(a) && (
-                        <span className="block truncate opacity-80">{a.serviceName ?? (a.patientName ? a.title ?? "" : "")}</span>
-                      )}
+                      <VisitTileText a={a} startMin={startMin} endMin={endMin} height={height} />
                       {canEdit && live && !moving && toClinicTime(a.endsAt).date === d && (
                         <span
                           aria-hidden="true"

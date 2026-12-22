@@ -23,9 +23,9 @@ export function OpeningHoursPage() {
   useEffect(load, [load]);
 
   return (
-    <div className="min-h-0 flex-1 overflow-auto p-3 sm:p-4">
+    <div className="min-h-0 flex-1 overflow-auto p-3 sm:p-4 lg:px-6 lg:py-5">
       <div className="mx-auto max-w-5xl space-y-4">
-        <h1 className="text-lg font-semibold">Godziny otwarcia</h1>
+        <h1 className="text-xl font-semibold tracking-tight">Godziny otwarcia</h1>
         <p className="text-xs text-muted-foreground">
           Godziny placówek podaje bot recepcji i strona kliniki (adres <code>/api/public/opening-hours</code>). Dni
           zamknięte w wyjątkach są pomijane przy układaniu grafiku pracy.
@@ -92,7 +92,7 @@ function SiteCard({ site, onChanged }: { site: SiteOpening; onChanged: () => voi
 
   return (
     <section className="rounded-lg border border-border bg-surface">
-      <h2 className="border-b border-border px-4 py-2.5 text-sm font-semibold">{site.name}</h2>
+      <h2 className="border-b border-border px-4 py-3 text-[15px] font-semibold">{site.name}</h2>
       <div className="space-y-1 p-3 sm:p-4">
         {rows.map((r, i) => (
           <div key={i} className="flex items-center gap-2 text-sm sm:gap-3">
@@ -187,7 +187,7 @@ function Exceptions({ site, onChanged }: { site: SiteOpening; onChanged: () => v
 
   return (
     <div className="border-t border-border p-3 sm:p-4">
-      <h3 className="mb-2 text-xs font-semibold uppercase tracking-wide text-muted-foreground">Święta i zmienione dni</h3>
+      <h3 className="mb-2 text-[13px] font-semibold text-muted-foreground">Święta i zmienione dni</h3>
       {upcoming.length ? (
         <ul className="mb-3 divide-y divide-border text-sm">
           {upcoming.map((x) => (

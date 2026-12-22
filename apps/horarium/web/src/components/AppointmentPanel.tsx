@@ -1,3 +1,4 @@
+import { CloseIcon } from "@opus-magnum/dentaplus-ui/components/close-icon";
 import { Button } from "@opus-magnum/dentaplus-ui/components/button";
 import { Input, Label } from "@opus-magnum/dentaplus-ui/components/field";
 import { hourKeys, MinutesInput } from "./MinutesInput.tsx";
@@ -286,7 +287,7 @@ function VisitPanel({
                     value={treatment}
                     onChange={(e) => setTreatment(e.target.value)}
                     onBlur={() => void saveTreatment()}
-                    className="w-full rounded-md border border-input bg-surface px-3 py-2 text-sm"
+                    className="w-full rounded-md border border-input bg-surface px-3 py-2 text-sm shadow-xs"
                     placeholder="Co zostało zrobione, zalecenia, plan na następną wizytę"
                     data-testid="treatment-notes"
                   />
@@ -348,15 +349,18 @@ function VisitPanel({
         className="absolute inset-y-0 -left-1 z-10 hidden w-2 cursor-col-resize touch-none sm:block hover:bg-primary/30 active:bg-primary/40"
         data-testid="panel-resize"
       />
-      <div className="flex min-w-0 flex-1 flex-col gap-4 overflow-auto p-4 pb-[max(1rem,env(safe-area-inset-bottom))]">
+      <div className="flex min-w-0 flex-1 flex-col gap-5 overflow-auto p-5 pb-[max(1rem,env(safe-area-inset-bottom))]">
         <div className="flex items-start justify-between">
           <div>
-            <h2 className="text-base font-medium">
+            <h2 className="text-lg leading-tight font-semibold">
               {a.patientName ?? a.title ?? "Blokada"}
               <AttentionSymbol codes={a.patientAttention} note={a.patientAttentionNote} className="ml-1" />
             </h2>
-            <p className="text-muted-foreground">
-              {formatMinutes(start.minutes)}–{formatMinutes(end.minutes)} · {doctor} · {siteName(sites, a.siteId)}
+            <p className="mt-1 text-muted-foreground">
+              <span className="font-semibold text-foreground tabular-nums">
+                {formatMinutes(start.minutes)}–{formatMinutes(end.minutes)}
+              </span>{" "}
+              · {doctor} · {siteName(sites, a.siteId)}
             </p>
             <p className="text-muted-foreground">
               {/* Without a card the title is already the heading (a block, or the caller from the bot): not twice. */}
@@ -367,7 +371,7 @@ function VisitPanel({
             </p>
             {a.firstVisit && (
               <p className="mt-1">
-                <span className="rounded-sm bg-warning px-1 text-[10px] font-semibold uppercase leading-4 tracking-wide text-white">nowy</span>{" "}
+                <span className="inline-block rounded-[0.25rem] bg-warning px-1.5 text-[11px] font-semibold leading-4 text-white first-letter:uppercase">nowy</span>{" "}
                 <span className="font-medium">Pacjent pierwszorazowy</span>
                 <span className="text-muted-foreground"> · pierwsza wizyta w klinice</span>
               </p>
@@ -382,7 +386,7 @@ function VisitPanel({
             aria-label="Zamknij"
             className="-mt-1 -mr-2 flex size-9 shrink-0 items-center justify-center rounded-md text-muted-foreground hover:bg-muted hover:text-foreground"
           >
-            ✕
+            <CloseIcon />
           </button>
         </div>
 

@@ -6,7 +6,7 @@ export type AppointmentStatusKey = AppointmentStatusToken | "deleted";
 
 /** Literal class strings so Tailwind can see them. Colours come from the status-* tokens. */
 export const STATUS_CLASSES: Record<AppointmentStatusToken, string> = {
-  tentative: "bg-status-tentative border-2 border-dashed border-status-tentative-accent text-status-tentative-foreground italic",
+  tentative: "bg-status-tentative border-2 border-dashed border-status-tentative-accent text-status-tentative-foreground",
   booked: "bg-status-booked border-status-booked-accent text-status-booked-foreground",
   confirmed: "bg-status-confirmed border-status-confirmed-accent text-status-confirmed-foreground",
   arrived: "bg-status-arrived border-status-arrived-accent text-status-arrived-foreground font-medium",
@@ -32,7 +32,7 @@ export const STATUS_LABEL: Record<AppointmentStatusKey, string> = {
 
 export function StatusBadge({ status, className }: { status: AppointmentStatusKey; className?: string }) {
   return (
-    <span className={cx("inline-flex items-center rounded-sm border-l-4 px-1.5 py-0.5 text-xs", statusClasses(status), className)}>
+    <span className={cx("inline-flex items-center rounded-sm border-l-[3px] px-2 py-0.5 text-xs font-medium", statusClasses(status), className)}>
       {STATUS_LABEL[status]}
     </span>
   );

@@ -76,7 +76,7 @@ export function DentalChart({ patientId, entries, canEdit, userId, isAdmin = fal
   return (
     <div className="space-y-3">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <h2 className="text-sm font-medium">Diagram zębowy</h2>
+        <h2 className="text-[15px] font-semibold">Diagram zębowy</h2>
         <label className="flex items-center gap-1.5 text-xs text-muted-foreground">
           <input type="checkbox" checked={showDeciduous} onChange={(e) => setShowDeciduous(e.target.checked)} />
           zęby mleczne

@@ -167,11 +167,11 @@ html.kiosk textarea {
    fine hatch, the hours stay plain, and an absence has bold stripes. Tokens, so dark mode follows. */
 /* Outside the working hours: hatched in the doctor's colour (the column sets --staff-color), grey without one. */
 .calendar-off-hours {
-  background-color: color-mix(in oklab, var(--staff-color, var(--dp-muted-foreground)) 22%, var(--dp-calendar-off));
+  background-color: color-mix(in oklab, var(--staff-color, var(--dp-muted-foreground)) 15%, var(--dp-calendar-off));
   background-image: repeating-linear-gradient(
     135deg,
     transparent 0 7px,
-    color-mix(in oklab, var(--staff-color, var(--dp-muted-foreground)) 30%, transparent) 7px 8px
+    color-mix(in oklab, var(--staff-color, var(--dp-muted-foreground)) 24%, transparent) 7px 8px
   );
 }
 .calendar-absence {
@@ -224,6 +224,26 @@ html.kiosk textarea {
   }
 }
 
+/* Signing in happens once a shift, so the dial may take its moment: it settles into place. */
+.signin-dial {
+  transition:
+    opacity 600ms var(--ease-out),
+    transform 900ms var(--ease-out);
+  @starting-style {
+    opacity: 0;
+    transform: rotate(-14deg) scale(0.97);
+  }
+}
+
+/* Shares in "Statystyki" grow from zero, so their lengths are compared as they arrive. */
+.bar-grow {
+  transform-origin: left;
+  transition: transform 400ms var(--ease-out);
+  @starting-style {
+    transform: scaleX(0);
+  }
+}
+
 /* Phone menu and the "Dzień i pracownicy" panel: slide in from the left edge over a fading backdrop,
    and back out the same way (lib/presence.ts keeps them on screen while they leave). */
 .drawer-backdrop {
@@ -262,6 +282,13 @@ html.kiosk textarea {
 }
 
 @media (prefers-reduced-motion: reduce) {
+  .signin-dial,
+  .bar-grow {
+    transition: opacity 150ms var(--ease-out);
+    @starting-style {
+      transform: none;
+    }
+  }
   .kiosk-stage,
   .kiosk-stage[data-back],
   .kiosk-thanks-icon,

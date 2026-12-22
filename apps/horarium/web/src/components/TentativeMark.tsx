@@ -5,7 +5,7 @@
 export function TentativeMark() {
   return (
     <span
-      className="mr-1 inline-block rounded-sm bg-status-tentative-accent px-1 text-[10px] font-semibold not-italic uppercase leading-4 tracking-wide text-white"
+      className="inline-block rounded-[0.25rem] bg-status-tentative-accent px-1 text-[10px] font-semibold leading-[0.875rem] first-letter:uppercase text-white"
       title="Zgłoszenie od Recepcji AI: wizyta do potwierdzenia"
       aria-label="Od bota, do potwierdzenia"
       data-tentative

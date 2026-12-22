@@ -49,7 +49,7 @@ export function VisitHistory({ visits, staff, sites, limit, compact = false, onO
         const t = toClinicTime(a.startsAt);
         const pad = compact ? "px-2" : "px-3";
         return (
-          <li key={a.id} className="overflow-hidden rounded-md border border-border bg-surface shadow-xs">
+          <li key={a.id} className="overflow-hidden rounded-lg border border-border bg-surface">
             <div className={`flex flex-wrap items-center gap-x-3 gap-y-1 border-b border-border bg-muted ${pad} ${compact ? "py-1" : "py-1.5"}`}>
               {onOpenVisit ? (
                 <button

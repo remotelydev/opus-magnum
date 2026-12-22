@@ -58,9 +58,9 @@ export function DayStaffPanel({
             type="checkbox"
             checked={on}
             onChange={() => onChoice(toggle(selected, s.id))}
-            className="size-4 shrink-0 accent-primary"
+            className="shrink-0"
           />
-          <span className="size-3 shrink-0 rounded-sm" style={{ background: staffColor(s) }} aria-hidden="true" />
+          <span className="size-2.5 shrink-0 rounded-full" style={{ background: staffColor(s) }} aria-hidden="true" />
           <span className="min-w-0 leading-tight">
             <span className={cx("line-clamp-2 text-sm", !working.has(s.id) && "text-muted-foreground")}>{s.name}</span>
             {hours.get(s.id) && <span className="block text-[11px] text-muted-foreground">{hours.get(s.id)}</span>}
@@ -83,7 +83,7 @@ export function DayStaffPanel({
     <div className="flex h-full min-h-0 flex-col bg-surface">
       {onClose && (
         <div className="flex h-14 shrink-0 items-center border-b border-border px-4">
-          <h2 className="text-sm font-semibold">Dzień i pracownicy</h2>
+          <h2 className="text-[15px] font-semibold">Dzień i pracownicy</h2>
           <button
             type="button"
             onClick={onClose}
@@ -106,7 +106,7 @@ export function DayStaffPanel({
           >
             <ChevronLeftIcon className="size-5" />
           </button>
-          <span className="text-sm font-medium capitalize" aria-live="polite">
+          <span className="text-sm font-semibold capitalize" aria-live="polite">
             {formatMonth(month)}
           </span>
           <button
@@ -139,7 +139,7 @@ export function DayStaffPanel({
                 aria-current={isToday ? "date" : undefined}
                 aria-label={new Date(`${d}T12:00:00Z`).toLocaleDateString("pl-PL", { timeZone: "UTC", day: "numeric", month: "long", year: "numeric" })}
                 className={cx(
-                  "h-7 rounded-md tabular-nums transition-colors pointer-coarse:h-10",
+                  "mx-auto size-8 rounded-full tabular-nums pointer-coarse:size-10",
                   isSelected
                     ? "bg-primary font-semibold text-primary-foreground"
                     : isToday
@@ -159,8 +159,8 @@ export function DayStaffPanel({
       <section className="flex min-h-0 flex-1 flex-col" aria-label="Pracownicy">
         <div className="shrink-0 px-2 pt-2">
           <div className="flex items-center gap-1 px-2 pt-1 pb-2">
-            <h3 className="text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">
-              Pracownicy <span className="font-normal normal-case tracking-normal">· {selected.size}/{staff.length}</span>
+            <h3 className="text-xs font-semibold text-muted-foreground">
+              Pracownicy <span className="font-normal">· {selected.size}/{staff.length}</span>
             </h3>
           </div>
           <div className="mb-2 flex flex-wrap gap-1 px-2 text-xs">
@@ -223,7 +223,7 @@ function ChipButton({
       title={title}
       aria-pressed={active}
       className={cx(
-        "rounded-full border px-2.5 py-0.5 pointer-coarse:py-1.5",
+        "rounded-full border px-3 py-1 font-medium pointer-coarse:py-1.5",
         active ? "border-primary bg-primary-soft text-primary" : "border-input text-muted-foreground hover:bg-muted hover:text-foreground",
       )}
     >

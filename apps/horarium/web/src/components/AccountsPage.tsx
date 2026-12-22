@@ -110,9 +110,9 @@ export function AccountsPage({ me }: { me: User }) {
   };
 
   return (
-    <div className="relative min-h-0 flex-1 overflow-auto p-3 sm:p-4">
+    <div className="relative min-h-0 flex-1 overflow-auto p-3 sm:p-4 lg:px-6 lg:py-5">
       <div className="mx-auto max-w-5xl space-y-4">
-        <h1 className="text-lg font-semibold">Konta</h1>
+        <h1 className="text-xl font-semibold tracking-tight">Konta</h1>
         <p className="text-xs text-muted-foreground">
           Recepcja i lekarze zakładają konto sami, z dowolnego miejsca („Nie masz konta? Załóż je” na ekranie logowania). Konto działa po
           zatwierdzeniu. Lekarza i higienistkę połącz z ich kartą pracownika, żeby widzieli swoje wizyty i statystyki. Administratorów
@@ -129,7 +129,7 @@ export function AccountsPage({ me }: { me: User }) {
 
         {pending.length > 0 && (
           <section className="overflow-hidden rounded-lg border border-primary/40 bg-surface">
-            <h2 className="border-b border-border bg-muted px-3 py-1.5 text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+            <h2 className="border-b border-border bg-muted px-4 py-2 text-[13px] font-semibold text-foreground">
               Czekają na zatwierdzenie ({pending.length})
             </h2>
             <ul>
@@ -171,17 +171,17 @@ export function AccountsPage({ me }: { me: User }) {
           <table className="w-full text-sm">
             <thead className="border-b border-border bg-muted text-left text-xs text-muted-foreground">
               <tr>
-                <th className="px-3 py-1.5 font-medium">Osoba</th>
-                <th className="hidden px-3 py-1.5 font-medium md:table-cell">Karta pracownika</th>
-                <th className="hidden px-3 py-1.5 font-medium sm:table-cell">2FA</th>
-                <th className="hidden px-3 py-1.5 font-medium lg:table-cell">Ostatnie logowanie</th>
+                <th className="px-4 py-2.5 font-medium">Osoba</th>
+                <th className="hidden px-4 py-2.5 font-medium md:table-cell">Karta pracownika</th>
+                <th className="hidden px-4 py-2.5 font-medium sm:table-cell">2FA</th>
+                <th className="hidden px-4 py-2.5 font-medium lg:table-cell">Ostatnie logowanie</th>
                 <th />
               </tr>
             </thead>
             <tbody>
               {others.map((a) => (
                 <tr key={a.id} className={`border-b border-border last:border-0 ${a.active ? "" : "opacity-50"}`}>
-                  <td className="px-3 py-2">
+                  <td className="px-4 py-2.5">
                     <div className="font-medium">
                       {a.name}
                       {a.id === me.id && <span className="text-xs font-normal text-muted-foreground"> (Ty)</span>}
@@ -195,11 +195,11 @@ export function AccountsPage({ me }: { me: User }) {
                     )}
                     {a.active && cardProblem(a) && <div className="mt-0.5 text-xs text-destructive">{cardProblem(a)}</div>}
                   </td>
-                  <td className="hidden px-3 py-2 md:table-cell">
+                  <td className="hidden px-4 py-2.5 md:table-cell">
                     {a.role === "admin" || a.role === "reception" ? "—" : staffSelect(a, a.staffId, saveCard(a))}
                   </td>
-                  <td className="hidden px-3 py-2 text-xs sm:table-cell">{a.twoFactor ? "włączone" : "przy następnym logowaniu"}</td>
-                  <td className="hidden px-3 py-2 text-xs text-muted-foreground lg:table-cell">{dateTime(a.lastLoginAt)}</td>
+                  <td className="hidden px-4 py-2.5 text-xs sm:table-cell">{a.twoFactor ? "włączone" : "przy następnym logowaniu"}</td>
+                  <td className="hidden px-4 py-2.5 text-xs text-muted-foreground lg:table-cell">{dateTime(a.lastLoginAt)}</td>
                   <td className="px-2 py-2 text-right whitespace-nowrap">
                     {a.id !== me.id && (
                       <>

@@ -44,7 +44,7 @@ const whenFmt = new Intl.DateTimeFormat("pl-PL", { timeZone: "Europe/Warsaw", da
 const visitFmt = new Intl.DateTimeFormat("pl-PL", { timeZone: "Europe/Warsaw", day: "numeric", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit" });
 const contactFmt = new Intl.DateTimeFormat("pl-PL", { timeZone: "Europe/Warsaw", day: "2-digit", month: "2-digit", year: "numeric", hour: "2-digit", minute: "2-digit" });
 
-const textarea = "w-full rounded-md border border-input bg-surface px-3 py-2 text-sm";
+const textarea = "w-full rounded-md border border-input bg-surface px-3 py-2 text-sm shadow-xs";
 
 export function StateBadge({ state }: { state: TreatmentPlan["state"] }) {
   return <span className={`rounded-full px-2 py-0.5 text-xs font-medium whitespace-nowrap ${PLAN_STATE_CLASS[state]}`}>{PLAN_STATE_LABEL[state]}</span>;
@@ -114,7 +114,7 @@ export function TreatmentPlansTab({
     <div className="space-y-4">
       {error && <p className="text-sm text-destructive">{error}</p>}
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <h2 className="text-sm font-medium">Plany w realizacji ({open.length})</h2>
+        <h2 className="text-[15px] font-semibold">Plany w realizacji ({open.length})</h2>
         {canPlan && !creating && (
           <Button size="sm" onClick={() => setCreating(true)}>
             Nowy plan leczenia
@@ -482,7 +482,7 @@ function StageView({
         {isBreak ? (
           <PauseCircleIcon className={`size-5 ${running ? "text-sky-600" : "text-muted-foreground"}`} aria-hidden="true" />
         ) : stage.done ? (
-          <CheckCircleIcon className="size-5 text-emerald-600" aria-hidden="true" />
+          <CheckCircleIcon className="size-5 text-status-confirmed-accent" aria-hidden="true" />
         ) : (
           <span className="flex size-5 items-center justify-center rounded-full border border-border text-xs tabular-nums">{index + 1}</span>
         )}

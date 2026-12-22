@@ -1,3 +1,4 @@
+import { SEGMENTED, segment } from "@opus-magnum/dentaplus-ui/components/segmented";
 import { Button } from "@opus-magnum/dentaplus-ui/components/button";
 import { ChevronLeftIcon, ChevronRightIcon } from "@heroicons/react/20/solid";
 import { UserGroupIcon } from "@heroicons/react/24/outline";
@@ -22,7 +23,8 @@ import { SmsRemindersPage } from "./components/SmsRemindersPage.tsx";
 import { AccountsPage } from "./components/AccountsPage.tsx";
 import { StaffPage } from "./components/StaffPage.tsx";
 import { StatisticsPage } from "./components/StatisticsPage.tsx";
-import { Card as AuthCard, ChangePassword, Login } from "./components/Login.tsx";
+import { ChangePassword, Login } from "./components/Login.tsx";
+import { SignInFrame } from "./components/SignInFrame.tsx";
 import { MissingPage } from "./components/MissingPage.tsx";
 import { BottomNav, Sidebar } from "./components/Sidebar.tsx";
 import {
@@ -224,7 +226,7 @@ export function LoggedOutPage() {
   const go = useGo();
   usePageTitle("Wylogowano");
   return (
-    <AuthCard>
+    <SignInFrame>
       <div className="space-y-2" data-testid="logged-out">
         <h2 className="text-base font-semibold">Wylogowano</h2>
         <p className="text-sm text-muted-foreground">
@@ -234,7 +236,7 @@ export function LoggedOutPage() {
       <Button type="button" className="w-full" onClick={() => go(LOGIN_PATH)}>
         Zaloguj się ponownie
       </Button>
-    </AuthCard>
+    </SignInFrame>
   );
 }
 
@@ -417,9 +419,9 @@ function LoggedIn({ user, logout }: { user: User; logout: () => Promise<void> })
             data-closing={menu.closing || undefined}
             inert={menu.closing}
           >
-            <div className="drawer-backdrop absolute inset-0 bg-black/40" onClick={() => setMenuOpen(false)} />
+            <div className="drawer-backdrop absolute inset-0 bg-[oklch(0.2_0.03_200/0.45)]" onClick={() => setMenuOpen(false)} />
             <Sidebar
-              className="drawer-left relative h-full max-w-[85vw] shadow-xl"
+              className="drawer-left relative h-full max-w-[85vw] bg-background shadow-xl"
               user={user}
               view={view}
               onView={data.openView}
@@ -433,7 +435,8 @@ function LoggedIn({ user, logout }: { user: User; logout: () => Promise<void> })
             />
           </div>
         )}
-        <main className="flex min-w-0 flex-1 flex-col">
+        {/* From a laptop up the work lies on the page as one sheet; the menu sits on the desk around it. */}
+        <main className="flex min-w-0 flex-1 flex-col bg-surface lg:my-2 lg:mr-2 lg:overflow-hidden lg:rounded-xl lg:shadow-sm lg:ring-1 lg:ring-border">
           {error && <p className="px-4 py-2 text-sm text-destructive">{error}</p>}
           <Outlet />
           <BottomNav view={view} onView={data.openView} onMenu={() => setMenuOpen((o) => !o)} menuOpen={menuOpen} />
@@ -684,13 +687,16 @@ export function CalendarPage() {
           data-closing={dayDrawer.closing || undefined}
           inert={dayDrawer.closing}
         >
-          <div className="drawer-backdrop absolute inset-0 bg-black/40" onClick={() => setPanelOpen(false)} />
+          <div className="drawer-backdrop absolute inset-0 bg-[oklch(0.2_0.03_200/0.45)]" onClick={() => setPanelOpen(false)} />
           <div className="drawer-left relative h-full w-80 max-w-full shadow-xl max-sm:w-full">{panel(true)}</div>
         </div>
       )}
-      <header className="flex min-h-14 flex-wrap items-center gap-x-3 gap-y-2 border-b border-border bg-surface px-3 py-2 sm:px-4">
-        <h1 className={`mr-1 text-base font-semibold max-sm:text-sm ${week ? "" : "first-letter:uppercase"}`}>{week ? formatWeek(monday) : formatDay(date)}</h1>
-        <div className="flex items-center gap-1 max-sm:order-last max-sm:w-full">
+      {/* Two calm rows on a laptop (the day and the search, then what is shown), one on a wide screen. The order
+          is set here, so the tab order and the phone layout stay as they were. */}
+      <header className="flex min-h-14 flex-wrap items-center gap-x-3 gap-y-2 border-b border-border bg-surface px-3 py-2.5 sm:px-5">
+        <h1 className={`mr-1 text-xl font-semibold tracking-tight max-sm:text-base sm:max-2xl:order-1 ${week ? "" : "first-letter:uppercase"}`}>{week ? formatWeek(monday) : formatDay(date)}</h1>
+        <div className="flex items-center gap-1.5 max-sm:order-last max-sm:w-full sm:max-2xl:contents">
+          <div className="flex items-center gap-1 sm:max-2xl:order-1">
           <Button
             variant="outline"
             size="icon"
@@ -699,7 +705,7 @@ export function CalendarPage() {
           >
             <ChevronLeftIcon />
           </Button>
-          <Button variant="outline" size="sm" onClick={openToday} title="Dzisiejszy dzień i grafik wszystkich pracujących">
+          <Button variant="outline" size="sm" className="max-sm:px-2" onClick={openToday} title="Dzisiejszy dzień i grafik wszystkich pracujących">
             Dziś
           </Button>
           <Button
@@ -710,14 +716,15 @@ export function CalendarPage() {
           >
             <ChevronRightIcon />
           </Button>
-          <div className="ml-1 flex overflow-hidden rounded-md border border-input" role="tablist" aria-label="Widok">
+          </div>
+          <div className={`${SEGMENTED} flex-nowrap sm:max-2xl:order-4`} role="tablist" aria-label="Widok">
             {(["day", "week"] as const).map((m) => (
               <button
                 key={m}
                 role="tab"
                 aria-selected={(week ? "week" : "day") === m}
                 onClick={() => chooseMode(m)}
-                className={`px-3 py-1 text-xs pointer-coarse:py-2 ${(week ? "week" : "day") === m ? "bg-primary text-primary-foreground" : "bg-surface hover:bg-muted"}`}
+                className={segment((week ? "week" : "day") === m)}
               >
                 {m === "day" ? "Dzień" : "Tydzień"}
               </button>
@@ -726,7 +733,7 @@ export function CalendarPage() {
           {week ? (
             <select
               aria-label="Czyj tydzień"
-              className="ml-1 h-8 max-w-48 rounded-md border border-input bg-surface px-2 text-xs max-sm:ml-auto max-sm:min-w-0 max-sm:flex-1 pointer-coarse:h-10"
+              className="h-8 max-w-56 rounded-md border border-input bg-surface pl-2.5 text-[13px] shadow-xs sm:max-2xl:order-4 max-sm:ml-auto max-sm:min-w-0 max-sm:flex-1 pointer-coarse:h-10"
               value={weekPerson?.id ?? ""}
               onChange={(e) => setWeekStaff(Number(e.target.value))}
             >
@@ -741,18 +748,18 @@ export function CalendarPage() {
             // A toggle, not an action: pressed looks like "Kompaktowy", never like a filled main button.
             variant="outline"
             size="sm"
-            className={`ml-1 max-sm:ml-auto ${panelShown ? "border-primary bg-primary-soft text-primary hover:bg-primary-soft" : ""}`}
+            className={`tabular-nums max-sm:ml-auto max-sm:px-2 max-sm:text-xs sm:max-2xl:order-4 ${panelShown ? "border-primary/50 bg-primary-soft text-primary hover:border-primary/50 hover:bg-primary-soft" : ""}`}
             onClick={togglePanel}
             aria-expanded={panelShown}
             title={panelShown ? "Ukryj panel dnia i pracowników" : "Wybierz dzień i pracowników"}
           >
-            <UserGroupIcon className="size-4" aria-hidden="true" />
+            <UserGroupIcon className="size-4 max-sm:hidden" aria-hidden="true" />
             Pracownicy {selected.size}/{siteStaff.length}
           </Button>
           )}
         </div>
         {/* On a phone this row gives way to the calendar itself (the switches are remembered from a bigger screen). */}
-        <div className="flex items-center gap-3 text-xs text-muted-foreground max-sm:hidden">
+        <div className="flex items-center gap-3 text-[13px] text-muted-foreground max-sm:hidden sm:max-2xl:order-5">
           {week ? (
             <span>{weekData.appointments.filter((a) => a.status !== "cancelled" && a.kind !== "note").length} wizyt w tygodniu</span>
           ) : (
@@ -766,13 +773,13 @@ export function CalendarPage() {
             )}
           </span>
           )}
-          <label className="flex items-center gap-1 pointer-coarse:py-1">
+          <label className="flex items-center gap-1.5 pointer-coarse:py-1">
             <input type="checkbox" checked={showCancelled} onChange={(e) => setShowCancelled(e.target.checked)} />
             Pokaż odwołane
           </label>
           <CalendarLegend />
         </div>
-        <div className="ml-auto flex items-center gap-2 max-sm:gap-1.5">
+        <div className="ml-auto flex items-center gap-2 max-sm:gap-1.5 sm:max-2xl:order-6">
         <button
           type="button"
           onClick={toggleCompact}
@@ -790,7 +797,7 @@ export function CalendarPage() {
           Kompaktowy
         </button>
         <div
-          className="flex overflow-hidden rounded-md border border-input"
+          className={`${SEGMENTED} flex-nowrap`}
           role="tablist"
           aria-label="Placówka"
         >
@@ -805,7 +812,7 @@ export function CalendarPage() {
                 role="tab"
                 aria-selected={on}
                 onClick={() => chooseSite(s.id)}
-                className={`flex items-center gap-1.5 px-3 py-1 text-xs pointer-coarse:py-2 ${on ? "bg-primary text-primary-foreground" : "bg-surface hover:bg-muted"}`}
+                className={segment(on)}
               >
                 {color && <span className={`size-2 rounded-full ${on ? "ring-1 ring-white" : ""}`} style={{ background: color }} aria-hidden="true" />}
                 {s.name}
@@ -814,6 +821,7 @@ export function CalendarPage() {
           })}
         </div>
         </div>
+        <div className="order-3 hidden basis-full sm:max-2xl:block" aria-hidden="true" />
         <PatientSearch sites={sites} onOpenVisit={openVisit} onOpenPatient={(id) => openPatientCard(id)} />
       </header>
       {

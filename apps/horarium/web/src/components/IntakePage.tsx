@@ -1,3 +1,4 @@
+import { SEGMENTED, segment } from "@opus-magnum/dentaplus-ui/components/segmented";
 import { Button } from "@opus-magnum/dentaplus-ui/components/button";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useRemembered, useRestoredScroll } from "../lib/view-memory.ts";
@@ -50,7 +51,7 @@ export function IntakePage({ sites, onOpenPatient }: { sites: Site[]; onOpenPati
 
   if (selected !== null) {
     return (
-      <div ref={scroller} data-scroll-key="intake" className="min-h-0 flex-1 overflow-auto p-3 sm:p-4">
+      <div ref={scroller} data-scroll-key="intake" className="min-h-0 flex-1 overflow-auto p-3 sm:p-4 lg:px-6 lg:py-5">
         <div className="mx-auto max-w-3xl">
           <Button
             size="sm"
@@ -69,18 +70,18 @@ export function IntakePage({ sites, onOpenPatient }: { sites: Site[]; onOpenPati
   }
 
   return (
-    <div ref={scroller} data-scroll-key="intake" className="min-h-0 flex-1 overflow-auto p-3 sm:p-4">
+    <div ref={scroller} data-scroll-key="intake" className="min-h-0 flex-1 overflow-auto p-3 sm:p-4 lg:px-6 lg:py-5">
       <div className="mx-auto max-w-5xl space-y-4">
         <div className="flex flex-wrap items-center gap-3">
-          <h1 className="mr-auto text-base font-semibold">Rejestracje z tabletu</h1>
-          <div className="flex overflow-hidden rounded-md border border-input" role="tablist" aria-label="Stan">
+          <h1 className="mr-auto text-xl font-semibold tracking-tight">Rejestracje z tabletu</h1>
+          <div className={SEGMENTED} role="tablist" aria-label="Stan">
             {(["new", "accepted"] as const).map((s) => (
               <button
                 key={s}
                 role="tab"
                 aria-selected={status === s}
                 onClick={() => setStatus(s)}
-                className={cx("px-3 py-1 text-xs pointer-coarse:py-2", status === s ? "bg-primary text-primary-foreground" : "bg-surface hover:bg-muted")}
+                className={segment(status === s)}
               >
                 {s === "new" ? "Do przyjęcia" : "Przyjęte"}
               </button>
@@ -187,7 +188,7 @@ function IntakeView({
     <div className="mt-4 space-y-4">
       <div className="rounded-lg border border-border bg-surface p-4">
         <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
-          <h1 className="text-lg font-semibold">
+          <h1 className="text-xl font-semibold tracking-tight">
             {item.firstName} {item.lastName}
           </h1>
           <span className="text-sm text-muted-foreground">
@@ -207,7 +208,7 @@ function IntakeView({
 
       {isNew && (
         <div className="space-y-3 rounded-lg border border-border bg-surface p-4">
-          <h2 className="text-sm font-semibold">Przyjmij do kartoteki</h2>
+          <h2 className="text-[15px] font-semibold">Przyjmij do kartoteki</h2>
           {item.draft.medicalFlags.length > 0 && (
             <p className="text-sm">
               <span className="text-muted-foreground">Na karcie pojawią się oznaczenia: </span>
@@ -257,7 +258,7 @@ function IntakeView({
 
       {FORM.steps.map((step) => (
         <section key={step.id} className="rounded-lg border border-border bg-surface">
-          <h2 className="border-b border-border px-4 py-2 text-sm font-semibold">{step.title}</h2>
+          <h2 className="border-b border-border px-4 py-3 text-[15px] font-semibold">{step.title}</h2>
           <dl className="divide-y divide-border">
             {step.fields
               .filter((f) => isVisible(f, item.answers))
@@ -294,7 +295,7 @@ function Tablets({ siteName }: { siteName: (id: string) => string }) {
   const url = `${location.origin}/rejestracja`;
   return (
     <section className="rounded-lg border border-border bg-surface">
-      <h2 className="border-b border-border px-4 py-2 text-sm font-semibold">Tablety</h2>
+      <h2 className="border-b border-border px-4 py-3 text-[15px] font-semibold">Tablety</h2>
       <div className="space-y-1 px-4 py-3 text-sm text-muted-foreground">
         <p>
           Na iPadzie otwórz w Safari <span className="font-mono text-foreground">{url}</span> i podaj swój login i hasło. Tablet nie zostaje zalogowany: może tylko wysyłać formularze.

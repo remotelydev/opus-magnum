@@ -260,7 +260,7 @@ export function CheckoutDialog({ appointment: a, services, onDone, onCancel, tre
               rows={3}
               value={description}
               onChange={(e) => setDescription(e.target.value)}
-              className="w-full rounded-md border border-input bg-surface px-3 py-2 text-sm"
+              className="w-full rounded-md border border-input bg-surface px-3 py-2 text-sm shadow-xs"
               placeholder="Co zostało zrobione, zalecenia, plan na następną wizytę"
             />
           </div>

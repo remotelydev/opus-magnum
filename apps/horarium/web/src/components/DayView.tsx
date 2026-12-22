@@ -1,12 +1,13 @@
 import { Button } from "@opus-magnum/dentaplus-ui/components/button";
+import { CloseIcon } from "@opus-magnum/dentaplus-ui/components/close-icon";
 import { statusClasses } from "@opus-magnum/dentaplus-ui/components/status";
 import { calendar } from "@opus-magnum/dentaplus-ui/tokens";
 import { useEffect, useMemo, useRef, useState, type CSSProperties, type DragEvent } from "react";
 import { useOnChange } from "../lib/useOnChange.ts";
 import { useRestoredScroll } from "../lib/view-memory.ts";
-import { api, isOverlap, SMS_REMINDER_LABEL, SMS_REMINDER_MARK, type Appointment, type ScheduleBlock, type Service, type Site, type Staff } from "../lib/api.ts";
+import { api, isOverlap, type Appointment, type ScheduleBlock, type Service, type Site, type Staff } from "../lib/api.ts";
 import { staffColor, workHours } from "../lib/columns.ts";
-import { shortHours, shortName } from "../lib/compact.ts";
+import { shortHours, shortName, splitTitle } from "../lib/compact.ts";
 import { ALL_SITES, siteColor, siteName, type CalendarColumn } from "../lib/sites.ts";
 import {
   DAY_END_MIN,
@@ -22,15 +23,13 @@ import {
   toClinicTime,
 } from "../lib/time.ts";
 import { AppointmentPanel } from "./AppointmentPanel.tsx";
-import { ArrivedMark } from "./ArrivedMark.tsx";
-import { FirstVisitMark } from "./FirstVisitMark.tsx";
 import { NowLabel, NowLine } from "./NowLine.tsx";
 import { GridLines } from "./GridLines.tsx";
+import { VisitTileText } from "./VisitTileText.tsx";
 import { useVisitPeek, VisitPeekCard } from "./VisitPeek.tsx";
 import { BookingDialog } from "./BookingDialog.tsx";
 import { MoveDialog, OVERLAP_LENGTH, OVERLAP_MOVE } from "./MoveDialog.tsx";
 import { appointmentLabel, isNote, NOTE_CLASSES } from "../lib/visits.ts";
-import { TentativeMark } from "./TentativeMark.tsx";
 import { siteAt } from "../lib/week.ts";
 import { useVisitResize } from "../lib/useVisitResize.ts";
 
@@ -293,7 +292,7 @@ export function DayView({
             {error && <span className="text-destructive">Brak połączenia: {error}</span>}
             {notice && (
               <button className="ml-auto text-foreground underline-offset-2 hover:underline" onClick={() => setNotice(null)}>
-                {notice} ✕
+                {notice} <CloseIcon className="ml-1 inline size-3" />
               </button>
             )}
           </div>
@@ -335,6 +334,7 @@ export function DayView({
                 // No hours entered for the day: said under the name, so a plain column is not taken for free time.
                 const noHours = !byColumn.get(c.key)!.blocks.some((b) => b.kind === "work");
                 const [first, last] = shortName(c.staff.name);
+                const [title, fullName] = splitTitle(c.staff.name);
                 const hoursText = shortHours(dayHours.get(c.staff.id) ?? "");
                 const name = compact ? (
                   // Versum-like: first name over surname and the hours, or all of it running up when narrow.
@@ -355,16 +355,17 @@ export function DayView({
                   )
                 ) : (
                   <>
-                    <span className="line-clamp-2">{c.staff.name}</span>
+                    {title && <span className="block truncate text-[11px] font-normal text-muted-foreground">{title}</span>}
+                    <span className="line-clamp-2 text-[13px] leading-tight font-semibold">{fullName}</span>
                     {noHours && <span className="block text-[10px] font-normal text-muted-foreground">bez grafiku</span>}
                   </>
                 );
                 return (
                   <div
                     key={c.key}
-                    className={`${COLUMN} flex items-stretch border-t-4 border-l border-l-border text-xs font-medium`}
+                    className={`${COLUMN} flex items-stretch border-t-[3px] border-l border-l-border text-xs font-medium`}
                     // The doctor's colour over the column, the same as the stripe on each of their visits.
-                    style={{ borderTopColor: color, backgroundColor: `color-mix(in srgb, ${color} 14%, transparent)` }}
+                    style={{ borderTopColor: color, backgroundColor: `color-mix(in srgb, ${color} 9%, transparent)` }}
                   >
                     {action ? (
                       <button
@@ -372,13 +373,13 @@ export function DayView({
                         onClick={action}
                         title={label}
                         aria-label={`${c.staff.name}. ${label}`}
-                        className={`min-w-0 flex-1 text-left hover:bg-muted ${compact ? "px-0.5 py-1" : "px-2 py-1 pointer-coarse:min-h-11 pointer-coarse:py-2"}`}
+                        className={`flex min-w-0 flex-1 flex-col items-stretch text-left hover:bg-foreground/5 ${compact ? "px-0.5 py-1" : "px-2.5 py-1.5 pointer-coarse:min-h-11 pointer-coarse:py-2"}`}
                         data-testid={`column-head-${c.key}`}
                       >
                         {name}
                       </button>
                     ) : (
-                      <span className={`min-w-0 flex-1 ${compact ? "px-0.5 py-1" : "px-2 py-1"}`}>{name}</span>
+                      <span className={`min-w-0 flex-1 ${compact ? "px-0.5 py-1" : "px-2.5 py-1.5"}`}>{name}</span>
                     )}
                     {alone && (onOpenWeek || onShowAll) && (
                       <div className="flex shrink-0 items-center gap-1 pr-1.5">
@@ -398,7 +399,7 @@ export function DayView({
                             onClick={onShowAll}
                             className="flex items-center gap-1 rounded-full border border-primary bg-primary-soft px-2.5 py-0.5 text-primary hover:bg-primary/15 pointer-coarse:py-1.5"
                           >
-                            <span aria-hidden="true">✕</span> Wszyscy
+                            <CloseIcon className="size-3" /> Wszyscy
                           </button>
                         )}
                       </div>
@@ -530,9 +531,9 @@ export function DayView({
                         hidePeek();
                         setSelected(a.id);
                       }}
-                      className={`absolute z-10 overflow-hidden rounded-sm text-left leading-tight shadow-sm ${compact ? "border-l-2 px-0.5 text-[10px]" : "border-l-4 px-1.5 py-0.5 text-[11px]"} ${
+                      className={`absolute z-10 flex flex-col overflow-hidden rounded-sm text-left leading-tight shadow-xs hover:shadow-md ${compact ? "border-l-2 px-0.5 text-[10px]" : "border-l-[3px] px-1.5 py-[3px] text-[11px]"} ${
                         isNote(a) ? NOTE_CLASSES : statusClasses(a.status)
-                      } ${selected === a.id ? "ring-2 ring-ring" : ""} ${live ? "" : "whitespace-nowrap"}`}
+                      } ${a.status === "tentative" ? "py-px!" : ""} ${selected === a.id ? "ring-2 ring-ring" : ""} ${live ? "" : "whitespace-nowrap"}`}
                       style={{
                         top: top * PX_PER_MIN,
                         height: height * PX_PER_MIN - 1,
@@ -558,58 +559,14 @@ export function DayView({
                           </span>
                           <span className="block truncate @[5rem]:hidden">{isNote(a) ? "✎" : appointmentLabel(a).split(" ").pop()}</span>
                         </span>
-                      ) : isNote(a) ? (
-                        // A note: its time, then the whole text, as many lines as the tile has room for.
-                        <>
-                          <span className="font-medium">
-                            <span aria-hidden="true">✎ </span>
-                            {formatMinutes(startMin)}–{formatMinutes(endMin)}
-                            <span className="sr-only"> Notatka</span>
-                          </span>{" "}
-                          <span className="whitespace-pre-line">{appointmentLabel(a)}</span>
-                        </>
                       ) : (
-                      <span className="font-medium">
-                        {formatMinutes(startMin)}–{formatMinutes(endMin)}{" "}
-                        {a.status === "tentative" && <TentativeMark />}
-                        {appointmentLabel(a)}
-                        {!compact && a.firstVisit && a.status !== "cancelled" && a.status !== "no_show" && <FirstVisitMark />}
-                      </span>
-                      )}
-                      {!compact && all && !isNote(a) && (
-                        // Both clinics: a dot in the clinic's colour (the stripe is the doctor's now).
-                        <span
-                          className="absolute top-1 right-1 size-2 rounded-full ring-1 ring-surface"
-                          style={{ background: siteColor(a.siteId) }}
-                          aria-label={siteName(sites, a.siteId)}
-                          data-site-dot
+                        <VisitTileText
+                          a={a}
+                          startMin={startMin}
+                          endMin={endMin}
+                          height={height}
+                          siteLabel={all ? siteName(sites, a.siteId) : undefined}
                         />
-                      )}
-                      {!compact && a.status === "arrived" && <ArrivedMark />}
-                      {!compact && a.patientNote && (
-                        <span
-                          className="ml-1 font-semibold"
-                          aria-label={`Notatka o pacjencie: ${a.patientNote}`}
-                          data-note
-                        >
-                          ✎
-                        </span>
-                      )}
-                      {!compact && a.smsReminder && (
-                        <span className="ml-1 font-semibold" aria-label={SMS_REMINDER_LABEL[a.smsReminder]} data-sms={a.smsReminder}>
-                          {SMS_REMINDER_MARK[a.smsReminder]}
-                        </span>
-                      )}
-                      {!compact && a.noSms && !a.smsReminder && (
-                        <span className="ml-1 font-semibold line-through" aria-label="Bez SMS dla tej wizyty" title="Bez SMS dla tej wizyty" data-no-sms>
-                          ✉
-                        </span>
-                      )}
-                      {!compact && height >= 30 && !isNote(a) && (
-                        <span className="block truncate opacity-80">
-                          {a.serviceName ?? (a.patientName ? a.title ?? "Usługa spoza cennika" : "")}
-                          {a.source === "bot" ? " · bot" : ""}
-                        </span>
                       )}
                       {canEdit && live && toClinicTime(a.endsAt).date === date && (
                         <span

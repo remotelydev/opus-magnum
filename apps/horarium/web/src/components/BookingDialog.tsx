@@ -1,3 +1,4 @@
+import { segment } from "@opus-magnum/dentaplus-ui/components/segmented";
 import { Button } from "@opus-magnum/dentaplus-ui/components/button";
 import { Input, Label, Select } from "@opus-magnum/dentaplus-ui/components/field";
 import { hourKeys, MinutesInput } from "./MinutesInput.tsx";
@@ -222,7 +223,7 @@ export function BookingDialog({
           </p>
         )}
         {canNote && (
-          <div role="radiogroup" aria-label="Co dodać" className="grid grid-cols-2 rounded-md border border-border p-0.5 text-sm">
+          <div role="radiogroup" aria-label="Co dodać" className="grid grid-cols-2 gap-0.5 rounded-md bg-muted p-0.5 ring-1 ring-inset ring-border">
             {(["visit", "note"] as const).map((m) => (
               <button
                 key={m}
@@ -233,7 +234,7 @@ export function BookingDialog({
                   setMode(m);
                   setError(null);
                 }}
-                className={`rounded px-3 py-1.5 ${mode === m ? "bg-primary text-primary-foreground" : "text-muted-foreground hover:bg-muted"}`}
+                className={`${segment(mode === m)} justify-center`}
                 data-testid={`booking-mode-${m}`}
               >
                 {m === "visit" ? "Wizyta pacjenta" : "Notatka"}
@@ -251,7 +252,7 @@ export function BookingDialog({
               onChange={(e) => setNoteText(e.target.value)}
               autoFocus
               placeholder="np. Oddzwonić do p. Nowak w sprawie terminu"
-              className="w-full rounded-md border border-input bg-surface px-3 py-2 text-sm"
+              className="w-full rounded-md border border-input bg-surface px-3 py-2 text-sm shadow-xs"
             />
             <p className="text-xs text-muted-foreground">Bez pacjenta: nie wysyła się SMS i termin zostaje wolny do umówienia wizyty.</p>
           </div>

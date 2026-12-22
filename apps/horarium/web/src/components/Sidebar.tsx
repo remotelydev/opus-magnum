@@ -110,19 +110,19 @@ export function Sidebar({
   return (
     <aside
       className={cx(
-        "flex shrink-0 flex-col border-r border-border bg-surface transition-[width] duration-150",
-        collapsed ? "w-16" : "w-60",
+        "flex shrink-0 flex-col border-border transition-[width] duration-150 max-lg:border-r",
+        collapsed ? "w-16" : "w-62",
         className,
       )}
       aria-label="Panel boczny"
     >
       <div
-        className={cx("flex h-14 items-center gap-2.5 border-b border-border", collapsed ? "justify-center" : "px-4")}
+        className={cx("flex h-16 items-center gap-3", collapsed ? "justify-center" : "px-4")}
       >
         <Logo />
         {!collapsed && (
           <div className="min-w-0 leading-tight">
-            <div className="text-sm font-semibold text-foreground">Horarium</div>
+            <div className="text-base font-semibold tracking-tight text-foreground">Horarium</div>
             <div className="text-xs text-muted-foreground">DentaPlus+</div>
           </div>
         )}
@@ -138,7 +138,7 @@ export function Sidebar({
         )}
       </div>
 
-      <nav className="flex flex-1 flex-col gap-1 overflow-y-auto p-2" aria-label="Sekcje">
+      <nav className="flex flex-1 flex-col gap-0.5 overflow-y-auto px-2.5 py-1" aria-label="Sekcje">
         {items.map((item) => (
           <Item
             key={item.id}
@@ -156,7 +156,7 @@ export function Sidebar({
           (collapsed ? (
             <div className="mx-2 my-2 border-t border-border" role="separator" />
           ) : (
-            <div className="px-2.5 pt-4 pb-1 text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">
+            <div className="px-2.5 pt-4 pb-1 text-xs font-semibold text-muted-foreground">
               Ustawienia
             </div>
           ))}
@@ -173,7 +173,7 @@ export function Sidebar({
         ))}
       </nav>
 
-      <div className="flex flex-col gap-1 border-t border-border p-2 pb-[max(0.5rem,env(safe-area-inset-bottom))]">
+      <div className="flex flex-col gap-0.5 px-2.5 pt-2 pb-[max(0.5rem,env(safe-area-inset-bottom))]">
         {/* Ideas and problems from everyone, at the bottom where it is always in view. */}
         <Item
           icon={LightBulbIcon}
@@ -186,10 +186,10 @@ export function Sidebar({
           isNew={feedbackNew}
         />
         <div
-          className={cx("mb-1 flex items-center gap-2.5 rounded-md py-1.5", collapsed ? "justify-center" : "px-2")}
+          className={cx("my-1 flex items-center gap-2.5 border-t border-border pt-3 pb-1.5", collapsed ? "justify-center" : "px-1.5")}
           title={collapsed ? `${user.name} (${ROLE_LABEL[user.role]})` : undefined}
         >
-          <span className="flex size-8 shrink-0 items-center justify-center rounded-full bg-primary-soft text-xs font-semibold text-primary">
+          <span className="flex size-8 shrink-0 items-center justify-center rounded-full bg-primary text-xs font-semibold text-primary-foreground">
             {initials || "?"}
           </span>
           {!collapsed && (
@@ -266,25 +266,25 @@ function Item({
       aria-label={collapsed || title ? name : undefined}
       title={collapsed || title ? name : undefined}
       className={cx(
-        "flex h-9 items-center gap-3 rounded-md text-sm transition-colors pointer-coarse:h-11",
+        "flex h-9 shrink-0 items-center gap-2 rounded-md text-sm font-medium pointer-coarse:h-11",
         collapsed ? "justify-center" : "px-2.5",
         active
-          ? "bg-primary-soft font-medium text-primary"
-          : "text-muted-foreground hover:bg-muted hover:text-foreground",
+          ? "bg-surface font-semibold text-foreground shadow-sm ring-1 ring-border [&_svg]:text-primary"
+          : "text-muted-foreground hover:bg-foreground/5 hover:text-foreground",
       )}
     >
       <span className="relative shrink-0">
         <Icon className="size-5" aria-hidden="true" />
         {collapsed && !!badge && <span className="absolute -top-1 -right-1 size-2.5 rounded-full bg-destructive" aria-hidden="true" />}
         {collapsed && isNew && !badge && (
-          <span className="absolute -top-1 -right-1 size-2.5 rounded-full bg-emerald-500" aria-hidden="true" />
+          <span className="absolute -top-1 -right-1 size-2.5 rounded-full bg-status-confirmed-accent" aria-hidden="true" />
         )}
       </span>
       {!collapsed && <span className="truncate">{label}</span>}
       {isNew && (
         <span
           className={cx(
-            "rounded-full bg-emerald-600 px-1.5 text-[10px] font-bold leading-5 tracking-wide text-white",
+            "rounded-full bg-status-confirmed-accent px-1.5 text-[10px] font-bold leading-[1.125rem] text-white",
             collapsed ? "sr-only" : "ml-auto",
           )}
           aria-label="nowość"
@@ -295,7 +295,7 @@ function Item({
       )}
       {!!badge && (
         <span
-          className={cx("rounded-full bg-destructive px-1.5 text-[11px] font-semibold leading-5 text-white", collapsed ? "sr-only" : "ml-auto")}
+          className={cx("rounded-full bg-destructive px-1.5 min-w-5 text-center text-[11px] font-semibold leading-5 tabular-nums text-white", collapsed ? "sr-only" : !isNew && "ml-auto")}
           aria-label={`${badge} ${badgeLabel}`}
           data-badge
         >

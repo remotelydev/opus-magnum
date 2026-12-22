@@ -59,7 +59,7 @@ export function BotConfirm({
         <>
           <p>
             Dzwonił(a): <strong>{caller.name}</strong>, <a href={`tel:${caller.phone}`}>{caller.phone}</a>
-            {caller.urgent && <span className="ml-1 rounded-sm bg-destructive px-1 text-[10px] font-semibold uppercase text-white">pilne</span>}
+            {caller.urgent && <span className="ml-1 inline-block rounded-[0.25rem] bg-destructive px-1.5 text-[11px] font-semibold text-white first-letter:uppercase">pilne</span>}
             {caller.returning === true && <span className="text-muted-foreground"> · stały pacjent</span>}
             {caller.returning === false && <span className="text-muted-foreground"> · nowy pacjent</span>}
           </p>

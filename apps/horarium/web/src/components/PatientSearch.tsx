@@ -76,8 +76,8 @@ export function PatientSearch({
   };
 
   return (
-    <div ref={box} className="relative max-sm:order-first max-sm:w-full sm:w-64" data-testid="patient-search">
-      <MagnifyingGlassIcon className="pointer-events-none absolute top-1/2 left-2 size-4 -translate-y-1/2 text-muted-foreground" aria-hidden="true" />
+    <div ref={box} className="relative max-sm:order-first max-sm:w-full sm:w-72 sm:max-2xl:order-2 sm:max-2xl:ml-auto" data-testid="patient-search">
+      <MagnifyingGlassIcon className="pointer-events-none absolute top-1/2 left-2.5 size-4 -translate-y-1/2 text-muted-foreground" aria-hidden="true" />
       <input
         ref={input}
         type="search"
@@ -99,10 +99,10 @@ export function PatientSearch({
         placeholder="Szukaj pacjenta: nazwisko, telefon"
         aria-label="Szukaj pacjenta po nazwisku albo telefonie"
         autoComplete="off"
-        className="h-8 w-full rounded-md border border-input bg-surface pr-2 pl-8 text-sm pointer-coarse:h-10"
+        className="h-8 w-full rounded-md border border-input bg-surface pr-2 pl-8 text-sm shadow-xs placeholder:text-muted-foreground pointer-coarse:h-10"
       />
       {open && q.trim().length >= 2 && (
-        <div className="absolute right-0 z-50 mt-1 max-h-[70vh] w-full overflow-auto rounded-md border border-border bg-surface text-sm shadow-lg sm:w-96" role="listbox" aria-label="Znalezieni pacjenci">
+        <div className="absolute right-0 z-50 mt-1.5 max-h-[70vh] w-full overflow-auto rounded-lg border border-border bg-surface text-sm shadow-lg sm:w-96" role="listbox" aria-label="Znalezieni pacjenci">
           {error && <p className="px-3 py-2 text-destructive">{error}</p>}
           {!error && results === null && <p className="px-3 py-2 text-muted-foreground">Szukam…</p>}
           {!error && results?.length === 0 && <p className="px-3 py-2 text-muted-foreground">Nie ma takiego pacjenta.</p>}
