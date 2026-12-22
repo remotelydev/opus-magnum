@@ -91,7 +91,7 @@ export class LiveCalls {
 export interface LiveCallOptions {
   /** The shared key of the clinic's reception-api (BOT_API_KEY); null: the phone system is refused. */
   key: string | null;
-  /** Who sees the calls: reception and admins. */
+  /** Who sees the calls: reception only. */
   desk: preHandlerAsyncHookHandler;
   /** The Mac preview only: a button that plays a made-up call, as there is no phone system there. */
   demo?: boolean;
