@@ -45,10 +45,10 @@ export function SchedulePage({
   const [generated, setGenerated] = useState(0);
 
   return (
-    <div className="min-h-0 flex-1 overflow-auto p-3 sm:p-4">
+    <div className="min-h-0 flex-1 overflow-auto p-3 sm:p-4 lg:px-6 lg:py-5">
       <div className="mx-auto max-w-5xl space-y-4">
         <div className="flex flex-wrap items-center gap-3">
-          <h1 className="text-lg font-semibold">Grafik pracy</h1>
+          <h1 className="text-xl font-semibold tracking-tight">Grafik pracy</h1>
           <div className="w-full sm:w-72">
             <Select
               className="h-8"
@@ -144,7 +144,7 @@ function Coverage({
   return (
     <section className="rounded-lg border border-border bg-surface" data-testid="schedule-coverage">
       <div className="flex flex-wrap items-center gap-2 border-b border-border px-4 py-2.5">
-        <h2 className="text-sm font-semibold">Do kiedy jest grafik</h2>
+        <h2 className="text-[15px] font-semibold">Do kiedy jest grafik</h2>
         <span className="text-xs text-muted-foreground">Bez grafiku na dany dzień lekarz nie ma kolumny w terminarzu.</span>
       </div>
       <ul className="divide-y divide-border text-sm">
@@ -288,7 +288,7 @@ function PatternEditor({ member, sites, onGenerated }: { member: Staff; sites: S
   return (
     <section className="rounded-lg border border-border bg-surface">
       <div className="flex flex-wrap items-center gap-2 border-b border-border px-4 py-2.5">
-        <h2 className="text-sm font-semibold">Tygodniowy grafik</h2>
+        <h2 className="text-[15px] font-semibold">Tygodniowy grafik</h2>
         <span className="text-xs text-muted-foreground">
           {hours.toLocaleString("pl-PL")} h tygodniowo{member.title ? ` · ${member.title}` : ""}
         </span>
@@ -469,7 +469,7 @@ function WeekView({
   return (
     <section className="rounded-lg border border-border bg-surface">
       <div className="flex flex-wrap items-center gap-2 border-b border-border px-4 py-2.5">
-        <h2 className="text-sm font-semibold">
+        <h2 className="text-[15px] font-semibold">
           Tydzień {fmt(monday)} – {fmt(sunday)}
         </h2>
         <div className="flex items-center gap-1">

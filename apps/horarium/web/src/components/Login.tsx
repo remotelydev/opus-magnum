@@ -1,9 +1,9 @@
 import { Button } from "@opus-magnum/dentaplus-ui/components/button";
 import { Input, Label } from "@opus-magnum/dentaplus-ui/components/field";
 import { EyeIcon, EyeSlashIcon } from "@heroicons/react/20/solid";
-import { useEffect, useState, type FormEvent, type ReactNode } from "react";
+import { useEffect, useState, type FormEvent } from "react";
 import { api, type RequestableRole, type User } from "../lib/api.ts";
-import { ThemeToggle } from "./ThemeToggle.tsx";
+import { SignInFrame } from "./SignInFrame.tsx";
 
 type Stage =
   | { step: "password"; notice?: string }
@@ -55,21 +55,6 @@ export function Login({ onLogin, notice }: { onLogin: (user: User) => void; /** 
       onVerified={onLogin}
       onExpired={restart}
     />
-  );
-}
-
-export function Card({ children, onSubmit, wide }: { children: ReactNode; onSubmit?: (e: FormEvent) => void; wide?: boolean }) {
-  return (
-    <main className="relative flex h-full overflow-auto bg-background p-4">
-      <ThemeToggle className="absolute top-3 right-3 text-muted-foreground print:hidden" />
-      <form
-        onSubmit={onSubmit ?? ((e) => e.preventDefault())}
-        className={`m-auto w-full ${wide ? "max-w-sm" : "max-w-xs"} space-y-4 rounded-lg border border-border bg-surface p-6 shadow-sm`}
-      >
-        <h1 className="text-lg font-semibold text-primary">Horarium · DentaPlus+</h1>
-        {children}
-      </form>
-    </main>
   );
 }
 
@@ -160,7 +145,7 @@ function SetupApp({
   }, []);
 
   return (
-    <Card onSubmit={submit} wide>
+    <SignInFrame onSubmit={submit} wide>
       <div className="space-y-2 text-sm">
         <p className="font-medium">Włącz kody logowania w telefonie</p>
         <ol className="list-decimal space-y-1 pl-5 text-muted-foreground">
@@ -183,10 +168,10 @@ function SetupApp({
       <CodeInput value={code} onChange={setCode} />
       <TrustDevice allowed={canTrustDevice} checked={trust} onChange={setTrust} />
       <ErrorLine error={error} />
-      <Button type="submit" className="w-full" disabled={busy || !qr || code.length !== 6}>
+      <Button type="submit" className="h-10 w-full" disabled={busy || !qr || code.length !== 6}>
         {busy ? "Sprawdzam…" : "Włącz"}
       </Button>
-    </Card>
+    </SignInFrame>
   );
 }
 
@@ -209,7 +194,7 @@ function VerifyCode({
   }, onExpired);
   const looksComplete = /^\d{6}$/.test(code) || code.replace(/[^a-z0-9]/gi, "").length === 8;
   return (
-    <Card onSubmit={submit}>
+    <SignInFrame onSubmit={submit}>
       <p className="text-sm text-muted-foreground">
         Wpisz kod z aplikacji w telefonie.{" "}
         {hasBackupCodes ? "Bez telefonu użyj jednego z kodów awaryjnych." : "Bez telefonu poproś administratora o reset aplikacji."}
@@ -217,20 +202,20 @@ function VerifyCode({
       <CodeInput value={code} onChange={setCode} allowBackup={hasBackupCodes} />
       <TrustDevice allowed={canTrustDevice} checked={trust} onChange={setTrust} />
       <ErrorLine error={error} />
-      <Button type="submit" className="w-full" disabled={busy || !looksComplete}>
+      <Button type="submit" className="h-10 w-full" disabled={busy || !looksComplete}>
         {busy ? "Sprawdzam…" : "Zaloguj"}
       </Button>
       <Button variant="ghost" className="w-full" onClick={onExpired}>
         Wróć do hasła
       </Button>
-    </Card>
+    </SignInFrame>
   );
 }
 
 function BackupCodes({ codes, onDone }: { codes: string[]; onDone: () => void }) {
   const [saved, setSaved] = useState(false);
   return (
-    <Card wide>
+    <SignInFrame wide>
       <div className="space-y-1 text-sm">
         <p className="font-medium">Kody awaryjne</p>
         <p className="text-muted-foreground">
@@ -254,7 +239,7 @@ function BackupCodes({ codes, onDone }: { codes: string[]; onDone: () => void })
       <Button className="w-full print:hidden" disabled={!saved} onClick={onDone}>
         Przejdź do Horarium
       </Button>
-    </Card>
+    </SignInFrame>
   );
 }
 
@@ -274,7 +259,7 @@ export function ChangePassword({ user, onChanged, onLogout }: { user: User; onCh
   const mismatch = repeat.length > 0 && repeat !== password;
   const same = password.length > 0 && password === current;
   return (
-    <Card
+    <SignInFrame
       wide
       onSubmit={(e) => {
         e.preventDefault();
@@ -312,13 +297,13 @@ export function ChangePassword({ user, onChanged, onLogout }: { user: User; onCh
         {mismatch && <p className="text-xs text-destructive">Hasła się różnią.</p>}
       </div>
       <ErrorLine error={error} />
-      <Button type="submit" className="w-full" disabled={busy || !current || password.length < 10 || password !== repeat || same}>
+      <Button type="submit" className="h-10 w-full" disabled={busy || !current || password.length < 10 || password !== repeat || same}>
         {busy ? "Zapisuję…" : "Zapisz hasło i przejdź dalej"}
       </Button>
       <Button variant="ghost" className="w-full" onClick={onLogout}>
         Wyloguj
       </Button>
-    </Card>
+    </SignInFrame>
   );
 }
 
@@ -341,7 +326,7 @@ function RegisterForm({ onCancel, onDone }: { onCancel: () => void; onDone: () =
   const tooShort = password.length > 0 && password.length < 10;
   const mismatch = repeat.length > 0 && repeat !== password;
   return (
-    <Card
+    <SignInFrame
       wide
       onSubmit={(e) => {
         e.preventDefault();
@@ -390,13 +375,13 @@ function RegisterForm({ onCancel, onDone }: { onCancel: () => void; onDone: () =
         {mismatch && <p className="text-xs text-destructive">Hasła się różnią.</p>}
       </div>
       <ErrorLine error={error} />
-      <Button type="submit" className="w-full" disabled={busy || name.trim().length < 3 || !login.includes("@") || password.length < 10 || password !== repeat}>
+      <Button type="submit" className="h-10 w-full" disabled={busy || name.trim().length < 3 || !login.includes("@") || password.length < 10 || password !== repeat}>
         {busy ? "Wysyłam…" : "Wyślij prośbę o konto"}
       </Button>
       <Button variant="ghost" className="w-full" onClick={onCancel}>
         Wróć do logowania
       </Button>
-    </Card>
+    </SignInFrame>
   );
 }
 
@@ -436,10 +421,7 @@ function PasswordForm({
   };
 
   return (
-    <main className="relative flex h-full overflow-auto bg-background p-4">
-      <ThemeToggle className="absolute top-3 right-3 text-muted-foreground" />
-      <form onSubmit={submit} className="m-auto w-full max-w-xs space-y-4 rounded-lg border border-border bg-surface p-6 shadow-sm">
-        <h1 className="text-lg font-semibold text-primary">Horarium · DentaPlus+</h1>
+    <SignInFrame onSubmit={submit}>
         {notice && (
           <p role="status" className="rounded-md bg-muted p-2 text-sm">
             {notice}
@@ -490,7 +472,7 @@ function PasswordForm({
             {error}
           </p>
         )}
-        <Button type="submit" className="w-full" disabled={busy || !login || !password}>
+        <Button type="submit" className="h-10 w-full" disabled={busy || !login || !password}>
           {busy ? "Logowanie…" : "Zaloguj"}
         </Button>
         {canRegister && (
@@ -498,7 +480,6 @@ function PasswordForm({
             Nie masz konta? Załóż je
           </Button>
         )}
-      </form>
-    </main>
+    </SignInFrame>
   );
 }

@@ -143,7 +143,7 @@ export function NotePanel({ note: a, staff, sites, canEdit, onClose, onChanged, 
               rows={4}
               value={text}
               onChange={(e) => setText(e.target.value)}
-              className="w-full rounded-md border border-input bg-surface px-3 py-2 text-sm"
+              className="w-full rounded-md border border-input bg-surface px-3 py-2 text-sm shadow-xs"
             />
             <Button size="sm" variant="outline" disabled={busy || text.trim() === (a.notes ?? "")} onClick={saveText}>
               Zapisz notatkę

@@ -1,6 +1,8 @@
 /* DentaPlus+ base styles. Apps import this once and add `@source` for their own files. */
 @import "tailwindcss";
 @import "./tokens/tokens.css";
+/* Self-hosted: the clinic server has to work without the internet. */
+@import "@fontsource-variable/figtree";
 
 @source "./**/*.{ts,tsx}";
 
@@ -12,6 +14,13 @@
 @theme {
   --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
   --ease-drawer: cubic-bezier(0.32, 0.72, 0, 1);
+
+  /* Depth: a tight contact shadow plus a soft one, tinted with the app's own dark, not plain black. */
+  --shadow-xs: 0 1px 2px oklch(0.25 0.03 200 / 0.05);
+  --shadow-sm: 0 1px 1px oklch(0.25 0.03 200 / 0.04), 0 1px 3px oklch(0.25 0.03 200 / 0.08);
+  --shadow-md: 0 1px 2px oklch(0.25 0.03 200 / 0.06), 0 4px 12px oklch(0.25 0.03 200 / 0.08);
+  --shadow-lg: 0 2px 4px oklch(0.25 0.03 200 / 0.05), 0 12px 28px -4px oklch(0.25 0.03 200 / 0.16);
+  --shadow-xl: 0 4px 8px oklch(0.25 0.03 200 / 0.05), 0 24px 56px -8px oklch(0.25 0.03 200 / 0.26);
 }
 
 @layer base {
@@ -23,10 +32,120 @@
     background: var(--dp-background);
     color: var(--dp-foreground);
     font-family: var(--font-sans);
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+  }
+  h1,
+  h2,
+  h3 {
+    letter-spacing: -0.011em;
+    text-wrap: balance;
+  }
+  ::selection {
+    background: color-mix(in oklab, var(--dp-primary) 24%, transparent);
+  }
+  button:not(:disabled),
+  summary,
+  select {
+    cursor: pointer;
   }
   :focus-visible {
     outline: 2px solid var(--dp-ring);
-    outline-offset: 1px;
+    outline-offset: 2px;
+  }
+
+  /* Tick boxes and radios drawn by the app, so they look the same on Windows, Mac and iPad. */
+  input:where([type="checkbox"], [type="radio"]) {
+    appearance: none;
+    display: inline-grid;
+    flex-shrink: 0;
+    place-content: center;
+    width: 1rem;
+    height: 1rem;
+    border: 1.5px solid color-mix(in oklab, var(--dp-muted-foreground) 65%, transparent);
+    background: var(--dp-surface);
+    transition:
+      background-color 120ms ease,
+      border-color 120ms ease;
+  }
+  input:where([type="checkbox"]) {
+    border-radius: 0.3rem;
+  }
+  input:where([type="radio"]) {
+    border-radius: 9999px;
+  }
+  input:where([type="checkbox"], [type="radio"])::before {
+    content: "";
+    width: 0.625rem;
+    height: 0.625rem;
+    opacity: 0;
+    background: var(--dp-primary-foreground);
+  }
+  input:where([type="checkbox"])::before {
+    clip-path: polygon(14% 47%, 4% 58%, 38% 90%, 97% 24%, 86% 13%, 38% 67%);
+  }
+  input:where([type="radio"])::before {
+    width: 0.4rem;
+    height: 0.4rem;
+    border-radius: 9999px;
+  }
+  input:where([type="checkbox"], [type="radio"]):checked {
+    border-color: var(--dp-primary);
+    background: var(--dp-primary);
+  }
+  input:where([type="checkbox"], [type="radio"]):checked::before {
+    opacity: 1;
+  }
+  input:where([type="checkbox"], [type="radio"]):disabled {
+    opacity: 0.5;
+  }
+}
+
+/* Fields answer focus with their own edge and a soft halo. Outside the layers on purpose: the border
+   utilities on each field would win otherwise. */
+:is(input:not([type="checkbox"], [type="radio"], [type="range"], [type="file"]), select, textarea):focus-visible {
+  border-color: var(--dp-ring);
+  outline: 3px solid color-mix(in oklab, var(--dp-ring) 26%, transparent);
+  outline-offset: 0;
+}
+
+/* One arrow for every select, clear of the text. */
+select:not([multiple], [size]) {
+  appearance: none;
+  padding-right: 1.875rem;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='%23768a8d' stroke-width='1.75' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m4.5 6.5 3.5 3.5 3.5-3.5'/%3E%3C/svg%3E");
+  background-position: right 0.5rem center;
+  background-size: 1rem;
+  background-repeat: no-repeat;
+}
+
+/* Sections that open on a click: the same small chevron everywhere instead of the browser's triangle. */
+summary:not(.list-none) {
+  display: flex;
+  align-items: center;
+  gap: 0.375rem;
+  list-style: none;
+}
+summary:not(.list-none)::-webkit-details-marker {
+  display: none;
+}
+summary:not(.list-none)::before {
+  content: "";
+  width: 0.4rem;
+  height: 0.4rem;
+  flex-shrink: 0;
+  margin-inline: 0.125rem 0.25rem;
+  border: solid currentColor;
+  border-width: 0 1.5px 1.5px 0;
+  transform: rotate(-45deg);
+  transition: transform 160ms var(--ease-out);
+}
+details[open] > summary:not(.list-none)::before {
+  transform: rotate(45deg);
+}
+@media (prefers-reduced-motion: reduce) {
+  summary:not(.list-none)::before {
+    transition: none;
   }
 }
 

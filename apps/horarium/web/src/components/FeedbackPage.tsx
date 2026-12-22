@@ -76,7 +76,7 @@ export function FeedbackPage({ user, onCountChanged }: { user: User; onCountChan
     <div className="min-h-0 flex-1 overflow-y-auto">
       <div className="mx-auto max-w-3xl space-y-5 p-4">
         <header className="space-y-1">
-          <h1 className="text-lg font-semibold">Pomysły i uwagi</h1>
+          <h1 className="text-xl font-semibold tracking-tight">Pomysły i uwagi</h1>
           <p className="text-sm text-muted-foreground">
             Masz pomysł, co ułatwiłoby pracę, albo coś nie działa jak trzeba? Napisz tutaj i dołącz zrzut ekranu lub krótki film.
             Wszyscy widzą wpisy, a administrator odpowiada na każdy.
@@ -262,7 +262,7 @@ function NewPost({ onAdded }: { onAdded: () => void }) {
             : "Co się stało i gdzie? Np. „Po kliknięciu Zapisz na karcie pacjenta nic się nie dzieje”."
         }
         aria-label="Treść wpisu"
-        className="w-full rounded-md border border-input bg-surface px-3 py-2 text-sm"
+        className="w-full rounded-md border border-input bg-surface px-3 py-2 text-sm shadow-xs"
       />
 
       {files.length > 0 && (
@@ -547,7 +547,7 @@ function PostCard({
             maxLength={5000}
             autoFocus
             onChange={(e) => setAnswer(e.target.value)}
-            className="w-full rounded-md border border-input bg-surface px-3 py-2 text-sm"
+            className="w-full rounded-md border border-input bg-surface px-3 py-2 text-sm shadow-xs"
           />
           <div className="flex gap-2">
             <Button

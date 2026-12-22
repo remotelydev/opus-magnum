@@ -52,10 +52,10 @@ export function StaffPage({ onOpenSchedule }: { onOpenSchedule: (staffId: number
   }, [staff, filter, site, showInactive]);
 
   return (
-    <div className="min-h-0 flex-1 overflow-auto p-3 sm:p-4">
+    <div className="min-h-0 flex-1 overflow-auto p-3 sm:p-4 lg:px-6 lg:py-5">
       <div className="mx-auto max-w-5xl space-y-4">
         <div className="flex flex-wrap items-center gap-3">
-          <h1 className="text-lg font-semibold">Pracownicy</h1>
+          <h1 className="text-xl font-semibold tracking-tight">Pracownicy</h1>
           <div className="w-full sm:w-56">
             <Input
               className="h-8"
@@ -65,7 +65,7 @@ export function StaffPage({ onOpenSchedule }: { onOpenSchedule: (staffId: number
               aria-label="Szukaj pracownika"
             />
           </div>
-          <div className="w-full sm:w-40">
+          <div className="w-full sm:w-48">
             <Select className="h-8" value={site} onChange={(e) => setSite(e.target.value)} aria-label="Placówka">
               <option value="">Wszystkie placówki</option>
               {sites.map((s) => (
@@ -93,17 +93,17 @@ export function StaffPage({ onOpenSchedule }: { onOpenSchedule: (staffId: number
           <table className="w-full text-sm">
             <thead className="border-b border-border bg-muted text-left text-xs text-muted-foreground">
               <tr>
-                <th className="px-3 py-2 font-medium">Imię i nazwisko</th>
-                <th className="hidden px-3 py-2 font-medium sm:table-cell">Placówki</th>
-                <th className="hidden px-3 py-2 font-medium md:table-cell">Kontakt</th>
-                <th className="hidden px-3 py-2 font-medium lg:table-cell">Status</th>
+                <th className="px-4 py-2.5 font-medium">Imię i nazwisko</th>
+                <th className="hidden px-4 py-2.5 font-medium sm:table-cell">Placówki</th>
+                <th className="hidden px-4 py-2.5 font-medium md:table-cell">Kontakt</th>
+                <th className="hidden px-4 py-2.5 font-medium lg:table-cell">Status</th>
                 <th />
               </tr>
             </thead>
             <tbody>
               {list.map((s) => (
                 <tr key={s.id} className={`border-b border-border last:border-0 ${s.active ? "" : "opacity-50"}`}>
-                  <td className="px-3 py-2">
+                  <td className="px-4 py-2.5">
                     <div className="flex items-center gap-2 font-medium">
                       <span className="size-3 shrink-0 rounded-sm" style={{ background: staffColor(s) }} aria-hidden="true" />
                       {s.name}
@@ -117,15 +117,15 @@ export function StaffPage({ onOpenSchedule }: { onOpenSchedule: (staffId: number
                       {!s.active && " · nieaktywny"}
                     </div>
                   </td>
-                  <td className="hidden px-3 py-2 text-muted-foreground sm:table-cell">
+                  <td className="hidden px-4 py-2.5 text-muted-foreground sm:table-cell">
                     {s.sites.map((id) => siteName.get(id) ?? id).join(", ")}
                   </td>
-                  <td className="hidden px-3 py-2 text-xs text-muted-foreground md:table-cell">
+                  <td className="hidden px-4 py-2.5 text-xs text-muted-foreground md:table-cell">
                     {s.phone && <div>{s.phone}</div>}
                     {s.email && <div>{s.email}</div>}
                     {!s.phone && !s.email && "—"}
                   </td>
-                  <td className="hidden w-28 px-3 py-2 text-xs text-muted-foreground lg:table-cell">{s.active ? "aktywny" : "nieaktywny"}</td>
+                  <td className="hidden w-28 px-4 py-2.5 text-xs text-muted-foreground lg:table-cell">{s.active ? "aktywny" : "nieaktywny"}</td>
                   <td className="px-2 py-2 text-right whitespace-nowrap sm:w-44 sm:px-3">
                     <Button variant="ghost" size="sm" onClick={() => onOpenSchedule(s.id)}>
                       Grafik

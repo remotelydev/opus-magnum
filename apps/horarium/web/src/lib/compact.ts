@@ -36,3 +36,10 @@ export function saveCompact(on: boolean): void {
     /* private mode: the choice lasts until reload */
   }
 }
+
+/** "lek. dent. Anna Wróblewska" → ["lek. dent.", "Anna Wróblewska"]: the title goes small above the name. */
+export function splitTitle(name: string): [string, string] {
+  const words = name.trim().split(/\s+/);
+  const first = words.findIndex((w) => !/\.$/.test(w));
+  return first <= 0 ? ["", name] : [words.slice(0, first).join(" "), words.slice(first).join(" ")];
+}

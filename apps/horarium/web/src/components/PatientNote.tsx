@@ -7,8 +7,8 @@ export function PatientNote({ note, noReminders }: { note: string | null | undef
   return (
     <div className="space-y-1" data-patient-note>
       {note && (
-        <div role="note" className="rounded-md border border-warning/50 bg-warning/10 px-3 py-2 text-sm">
-          <p className="text-xs font-medium uppercase tracking-wide text-muted-foreground">Notatka o pacjencie</p>
+        <div role="note" className="rounded-md border border-warning/35 bg-warning/10 px-3 py-2 text-sm">
+          <p className="text-[13px] font-semibold text-muted-foreground">Notatka o pacjencie</p>
           <p className="whitespace-pre-line">{note}</p>
         </div>
       )}

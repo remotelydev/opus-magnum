@@ -1,3 +1,4 @@
+import { SEGMENTED, segment } from "@opus-magnum/dentaplus-ui/components/segmented";
 import { CalendarDaysIcon, ChevronLeftIcon, ChevronRightIcon } from "@heroicons/react/20/solid";
 import { Button } from "@opus-magnum/dentaplus-ui/components/button";
 import { useEffect, useRef, useState } from "react";
@@ -30,13 +31,13 @@ export function PeriodPicker({ period, today, onChange }: { period: Period; toda
 
   return (
     <div className="flex flex-wrap items-center gap-x-2 gap-y-1.5 text-xs">
-      <div className="flex overflow-hidden rounded-md border border-input" role="group" aria-label="Długość okresu">
+      <div className={SEGMENTED} role="group" aria-label="Długość okresu">
         {(Object.keys(UNIT_LABEL) as Unit[]).map((u) => (
           <button
             key={u}
             aria-pressed={period.unit === u}
             onClick={() => period.unit !== u && onChange(switchUnit(period, u, today))}
-            className={`px-2.5 py-1 pointer-coarse:py-2 ${period.unit === u ? "bg-primary text-primary-foreground" : "bg-surface hover:bg-muted"}`}
+            className={segment(period.unit === u)}
           >
             {UNIT_LABEL[u]}
           </button>

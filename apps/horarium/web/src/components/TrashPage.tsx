@@ -59,7 +59,7 @@ export function TrashPage({ site, sites, staff, onOpenVisit }: Props) {
   return (
     <div className="mx-auto max-w-4xl space-y-4 p-4">
       <header className="space-y-1">
-        <h1 className="text-lg font-semibold">Kosz</h1>
+        <h1 className="text-xl font-semibold tracking-tight">Kosz</h1>
         <p className="text-sm text-muted-foreground">
           Wizyty usunięte z terminarza w ostatnich 90 dniach{site === "all" ? "" : ` (${siteName(sites, site)})`}. „Przywróć” wstawia wizytę z
           powrotem w jej termin, z tym samym statusem.

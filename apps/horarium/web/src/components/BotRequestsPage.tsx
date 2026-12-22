@@ -67,7 +67,7 @@ export function BotRequestsPage({
   const card = (r: BotRequest) => (
     <li key={r.id} className="space-y-1.5 rounded-lg border border-border bg-surface p-3 text-sm" data-request={r.id}>
       <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
-        {r.urgent && <span className="rounded-sm bg-destructive px-1.5 text-[11px] font-semibold uppercase leading-5 text-white">pilne</span>}
+        {r.urgent && <span className="rounded-sm bg-destructive px-1.5 inline-block text-[11px] font-semibold leading-5 text-white first-letter:uppercase">pilne</span>}
         <span className="font-medium">{CATEGORY_LABEL[r.category]}</span>
         <span className="text-muted-foreground">· {siteName(r.siteId)} · {when(r.createdAt)}</span>
       </div>
@@ -124,10 +124,10 @@ export function BotRequestsPage({
   );
 
   return (
-    <div className="min-h-0 flex-1 overflow-auto p-3 sm:p-4">
+    <div className="min-h-0 flex-1 overflow-auto p-3 sm:p-4 lg:px-6 lg:py-5">
       <div className="mx-auto max-w-3xl space-y-4">
         <div>
-          <h1 className="text-base font-semibold">Zgłoszenia od Recepcji AI</h1>
+          <h1 className="text-xl font-semibold tracking-tight">Zgłoszenia od Recepcji AI</h1>
           <p className="text-sm text-muted-foreground">
             Rozmowy, które odebrał bot. Wizyta z terminem czeka w terminarzu jako przerywana „do potwierdzenia”: potwierdź ją albo odwołaj w
             jej panelu. Pozostałe sprawy zamknij przyciskiem „Załatwione”.

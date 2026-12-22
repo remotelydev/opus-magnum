@@ -1,3 +1,4 @@
+import { SEGMENTED, segment } from "@opus-magnum/dentaplus-ui/components/segmented";
 import { Button } from "@opus-magnum/dentaplus-ui/components/button";
 import { Input, Label } from "@opus-magnum/dentaplus-ui/components/field";
 import { Modal } from "@opus-magnum/dentaplus-ui/components/modal";
@@ -73,8 +74,10 @@ export function StatisticsPage({
   return (
     <div className="flex min-h-0 flex-1 flex-col overflow-auto">
       <header className="flex shrink-0 flex-wrap items-center gap-x-3 gap-y-2 border-b border-border bg-surface px-3 py-2 sm:px-4">
-        <h1 className="mr-2 text-base font-semibold">Statystyki</h1>
-        <div className="flex overflow-hidden rounded-md border border-input" role="tablist" aria-label="Placówka">
+        <h1 className="mr-2 max-2xl:order-1 text-xl font-semibold tracking-tight">Statystyki</h1>
+        <div className="hidden basis-full max-2xl:order-3 max-2xl:block" aria-hidden="true" />
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-2 max-2xl:order-4">
+        <div className={SEGMENTED} role="tablist" aria-label="Placówka">
           {[...sites, ...(tab === "cash" ? [] : [{ id: ALL_SITES, name: "Wszystkie" }])].map((s) => {
             const on = s.id === (tab === "cash" ? cashSite : site);
             const color = s.id === ALL_SITES ? null : siteColor(s.id);
@@ -84,20 +87,20 @@ export function StatisticsPage({
                 role="tab"
                 aria-selected={on}
                 onClick={() => setSite(s.id)}
-                className={`flex items-center gap-1.5 px-3 py-1 text-xs pointer-coarse:py-2 ${on ? (color ? "text-white" : "bg-primary text-primary-foreground") : "bg-surface hover:bg-muted"}`}
-                style={on && color ? { background: color } : undefined}
+                className={segment(on)}
               >
-                {color && !on && <span className="size-2 rounded-full" style={{ background: color }} aria-hidden="true" />}
+                {color && <span className="size-2 rounded-full" style={{ background: color }} aria-hidden="true" />}
                 {s.name}
               </button>
             );
           })}
         </div>
         <PeriodPicker period={period} today={today} onChange={setPeriod} />
+        </div>
         <Button
           size="sm"
           variant="outline"
-          className="ml-auto"
+          className="ml-auto max-2xl:order-2"
           disabled={!csv}
           onClick={() => csv && downloadCsv(`${tab}-${range.site === ALL_SITES && tab !== "cash" ? "wszystkie" : tab === "cash" ? cashSite : range.site}-${range.from}-${range.to}`, csv)}
         >
@@ -158,12 +161,12 @@ function State({ error, loading }: { error: string | null; loading: boolean }) {
 function Table({ head, rows, foot, align }: { head: string[]; rows: ReactNode[][]; foot?: ReactNode[]; align?: ("l" | "r")[] }) {
   const cls = (i: number) => (align?.[i] === "l" || (!align && i === 0) ? "text-left" : "text-right tabular-nums");
   return (
-    <div className="overflow-x-auto rounded-md border border-border">
+    <div className="overflow-x-auto rounded-lg border border-border">
       <table className="w-full text-sm">
         <thead className="bg-muted/50 text-xs text-muted-foreground">
           <tr>
             {head.map((h, i) => (
-              <th key={h} scope="col" className={`px-3 py-2 font-medium ${cls(i)}`}>
+              <th key={h} scope="col" className={`px-4 py-2.5 font-medium ${cls(i)}`}>
                 {h}
               </th>
             ))}
@@ -180,7 +183,7 @@ function Table({ head, rows, foot, align }: { head: string[]; rows: ReactNode[][
           {rows.map((r, ri) => (
             <tr key={ri}>
               {r.map((c, i) => (
-                <td key={i} className={`px-3 py-2 ${cls(i)}`}>
+                <td key={i} className={`px-4 py-2.5 ${cls(i)}`}>
                   {c}
                 </td>
               ))}
@@ -191,7 +194,7 @@ function Table({ head, rows, foot, align }: { head: string[]; rows: ReactNode[][
           <tfoot className="border-t border-border font-medium">
             <tr>
               {foot.map((c, i) => (
-                <td key={i} className={`px-3 py-2 ${cls(i)}`}>
+                <td key={i} className={`px-4 py-2.5 ${cls(i)}`}>
                   {c}
                 </td>
               ))}
@@ -205,9 +208,9 @@ function Table({ head, rows, foot, align }: { head: string[]; rows: ReactNode[][
 
 function Tile({ label, value }: { label: string; value: ReactNode }) {
   return (
-    <div className="rounded-md border border-border bg-surface px-4 py-3">
-      <div className="text-xs text-muted-foreground">{label}</div>
-      <div className="mt-1 text-lg font-semibold tabular-nums">{value}</div>
+    <div className="rounded-lg border border-border bg-surface px-5 py-4 shadow-xs">
+      <div className="text-[13px] font-medium text-muted-foreground">{label}</div>
+      <div className="mt-1.5 text-2xl font-semibold tracking-tight tabular-nums">{value}</div>
     </div>
   );
 }
@@ -272,7 +275,7 @@ function Financial({ range, sites, staffName, onCsv }: ReportProps & { sites: Si
         <Tile label="Średnio na wizytę" value={data.totals.visits ? formatMoney(data.totals.revenue / data.totals.visits) : "—"} />
       </div>
       <section className="space-y-2">
-        <h2 className="text-sm font-medium">Udział form płatności w utargu</h2>
+        <h2 className="text-[15px] font-semibold">Udział form płatności w utargu</h2>
         {data.methods.length === 0 ? (
           <p className="text-sm text-muted-foreground">Brak płatności w tym okresie.</p>
         ) : (
@@ -285,8 +288,8 @@ function Financial({ range, sites, staffName, onCsv }: ReportProps & { sites: Si
                     {formatMoney(m.amount)} ({percent(m.amount, data.totals.revenue)})
                   </span>
                 </div>
-                <div className="mt-0.5 h-1.5 rounded bg-muted">
-                  <div className="h-full rounded bg-primary" style={{ width: `${data.totals.revenue ? (m.amount / data.totals.revenue) * 100 : 0}%` }} />
+                <div className="mt-1 h-2 overflow-hidden rounded-full bg-muted">
+                  <div className="bar-grow h-full rounded-full bg-primary" style={{ width: `${data.totals.revenue ? (m.amount / data.totals.revenue) * 100 : 0}%` }} />
                 </div>
               </li>
             ))}
@@ -295,7 +298,7 @@ function Financial({ range, sites, staffName, onCsv }: ReportProps & { sites: Si
       </section>
       <section className="space-y-2">
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <h2 className="text-sm font-medium">Dane w podziale na pracowników</h2>
+          <h2 className="text-[15px] font-semibold">Dane w podziale na pracowników</h2>
           <SplitToggle range={range} split={split} onSplit={setSplit} />
         </div>
         <Table
@@ -543,7 +546,7 @@ function Commissions({ range, sites, staff, staffName, onCsv }: ReportProps & { 
         wcześniejszych miesięcy. Bez produktów (magazyn pominięty).
       </p>
       <section className="space-y-2">
-        <h2 className="text-sm font-medium">Stawki prowizji</h2>
+        <h2 className="text-[15px] font-semibold">Stawki prowizji</h2>
         {saveError && <p role="alert" className="text-sm text-destructive">{saveError}</p>}
         {rates === null ? (
           <p className="text-sm text-muted-foreground">Ładowanie…</p>

@@ -86,16 +86,16 @@ export function SmsRemindersPage({
   const rest = inbox.filter((m) => !toRead.includes(m));
 
   return (
-    <div ref={scroller} data-scroll-key="sms" className="min-h-0 flex-1 overflow-auto p-3 sm:p-4">
+    <div ref={scroller} data-scroll-key="sms" className="min-h-0 flex-1 overflow-auto p-3 sm:p-4 lg:px-6 lg:py-5">
       <div className="mx-auto max-w-5xl space-y-4">
-        <h1 className="text-lg font-semibold">Przypomnienia SMS</h1>
+        <h1 className="text-xl font-semibold tracking-tight">Przypomnienia SMS</h1>
         {error && <p className="text-sm text-destructive">{error}</p>}
         {data && (
           <>
             <Status data={data} />
 
             <section className="rounded-lg border border-border bg-surface">
-              <h2 className="border-b border-border px-4 py-2.5 text-sm font-semibold">
+              <h2 className="border-b border-border px-4 py-3 text-[15px] font-semibold">
                 Do obsłużenia {data.attention.length > 0 && <span className="text-muted-foreground">({data.attention.length})</span>}
               </h2>
               {data.attention.length === 0 ? (
@@ -124,7 +124,7 @@ export function SmsRemindersPage({
             </section>
 
             <section className="rounded-lg border border-border bg-surface">
-              <h2 className="border-b border-border px-4 py-2.5 text-sm font-semibold">Wiadomości od pacjentów (14 dni)</h2>
+              <h2 className="border-b border-border px-4 py-3 text-[15px] font-semibold">Wiadomości od pacjentów (14 dni)</h2>
               {inbox.length === 0 ? (
                 <p className="px-4 py-3 text-sm text-muted-foreground">Brak wiadomości.</p>
               ) : (
@@ -178,7 +178,7 @@ function Status({ data }: { data: SmsRemindersOverview }) {
   const sentTotal = Object.entries(lastWeek)
     .filter(([k]) => k !== "failed" && k !== "sending")
     .reduce((sum, [, v]) => sum + (v ?? 0), 0);
-  const dot = (ok: boolean) => <span className={`inline-block size-2 rounded-full ${ok ? "bg-emerald-500" : "bg-destructive"}`} aria-hidden="true" />;
+  const dot = (ok: boolean) => <span className={`inline-block size-2 rounded-full ${ok ? "bg-status-confirmed-accent" : "bg-destructive"}`} aria-hidden="true" />;
   return (
     <div className="grid gap-2 text-sm sm:grid-cols-3">
       <div className="rounded-lg border border-border bg-surface px-4 py-2.5">
@@ -247,7 +247,7 @@ function SettingsCard({
 
   return (
     <section className="rounded-lg border border-border bg-surface">
-      <h2 className="border-b border-border px-4 py-2.5 text-sm font-semibold">Ustawienia</h2>
+      <h2 className="border-b border-border px-4 py-3 text-[15px] font-semibold">Ustawienia</h2>
       <form onSubmit={save} className="space-y-3 p-3 sm:p-4">
         <fieldset disabled={!canChange || busy} className="space-y-3">
           <label className="flex items-center gap-2 text-sm">
@@ -389,7 +389,7 @@ function TextsCard({
 
   return (
     <section className="rounded-lg border border-border bg-surface">
-      <h2 className="border-b border-border px-4 py-2.5 text-sm font-semibold">Treści SMS-ów</h2>
+      <h2 className="border-b border-border px-4 py-3 text-[15px] font-semibold">Treści SMS-ów</h2>
       <form onSubmit={save} className="space-y-5 p-3 sm:p-4">
         <p className="text-xs text-muted-foreground">
           Wstawki w nawiasach klamrowych Horarium uzupełnia przy wysyłce, np. {"{data}"} to data wizyty. {"{telefon}"} to numer placówki, w której jest wizyta. Kliknij wstawkę pod polem, żeby ją dodać.
@@ -417,7 +417,7 @@ function TextsCard({
                 readOnly={!canChange}
                 value={body}
                 onChange={(e) => set(t.key, e.target.value)}
-                className="w-full rounded-md border border-input bg-surface px-3 py-2 text-sm read-only:bg-muted"
+                className="w-full rounded-md border border-input bg-surface px-3 py-2 text-sm shadow-xs read-only:bg-muted"
               />
               <div className="flex flex-wrap items-center gap-1.5 text-xs">
                 {canChange &&

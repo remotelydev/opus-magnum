@@ -1,3 +1,4 @@
+import { SEGMENTED, segment } from "@opus-magnum/dentaplus-ui/components/segmented";
 import { Button } from "@opus-magnum/dentaplus-ui/components/button";
 import { StatusBadge } from "@opus-magnum/dentaplus-ui/components/status";
 import { Input, Label } from "@opus-magnum/dentaplus-ui/components/field";
@@ -165,7 +166,7 @@ export function PatientsPage({
 
   if (selected !== null) {
     return (
-      <div ref={scroller} className="min-h-0 flex-1 overflow-auto p-3 sm:p-4">
+      <div ref={scroller} className="min-h-0 flex-1 overflow-auto p-3 sm:p-4 lg:px-6 lg:py-5">
         <div className="mx-auto mb-4 max-w-6xl">
           {/* "Powróć": back where the card was opened from (calendar, treatment plans…), else the patient list. */}
           <Button size="sm" variant="outline" onClick={onBack} data-testid="card-back">
@@ -215,7 +216,7 @@ export function PatientsPage({
   const to = Math.min(page * PAGE_SIZE, total);
 
   return (
-    <div ref={scroller} className="min-h-0 flex-1 overflow-auto p-3 sm:p-4">
+    <div ref={scroller} className="min-h-0 flex-1 overflow-auto p-3 sm:p-4 lg:px-6 lg:py-5">
       <div className="mx-auto max-w-5xl space-y-4">
         <div className="flex flex-wrap items-end gap-3">
           <div className="min-w-0 flex-1 basis-64 space-y-1">
@@ -237,7 +238,7 @@ export function PatientsPage({
           )}
         </div>
 
-        <div className="flex flex-wrap overflow-hidden rounded-md border border-input w-fit" role="tablist" aria-label="Lista pacjentów">
+        <div className={SEGMENTED} role="tablist" aria-label="Lista pacjentów">
           {LIST_TABS.map((t) => {
             const n = t.view === "suspect" ? result?.counts.suspect : t.view === "archived" ? result?.counts.archived : undefined;
             return (
@@ -250,7 +251,7 @@ export function PatientsPage({
                   setView(t.view);
                   setPage(1);
                 }}
-                className={`px-3 py-1 text-xs pointer-coarse:py-2 ${view === t.view ? "bg-primary text-primary-foreground" : "bg-surface hover:bg-muted"}`}
+                className={segment(view === t.view)}
               >
                 {t.label}
                 {n !== undefined ? ` (${n})` : ""}
@@ -273,14 +274,14 @@ export function PatientsPage({
 
         {error && <p className="text-sm text-destructive">{error}</p>}
 
-        <div className="overflow-hidden rounded-md border border-border bg-surface">
+        <div className="overflow-hidden rounded-lg border border-border bg-surface">
           <table className="w-full table-fixed text-sm">
             <thead className="bg-muted text-left text-xs text-muted-foreground">
               <tr>
-                <th className="px-3 py-2 font-medium">Nazwisko i imię</th>
-                <th className="w-36 px-3 py-2 font-medium sm:w-44">Telefon</th>
-                <th className="hidden w-40 px-3 py-2 font-medium sm:table-cell">Data urodzenia</th>
-                {isAdmin && view !== "all" && <th className="w-32 px-3 py-2 font-medium" aria-label="Akcja" />}
+                <th className="px-4 py-2.5 font-medium">Nazwisko i imię</th>
+                <th className="w-36 px-4 py-2.5 font-medium sm:w-44">Telefon</th>
+                <th className="hidden w-40 px-4 py-2.5 font-medium sm:table-cell">Data urodzenia</th>
+                {isAdmin && view !== "all" && <th className="w-32 px-4 py-2.5 font-medium" aria-label="Akcja" />}
               </tr>
             </thead>
             <tbody className={`divide-y divide-border ${loading ? "opacity-60" : ""}`}>
@@ -299,7 +300,7 @@ export function PatientsPage({
                     }
                   }}
                 >
-                  <td className="px-3 py-2">
+                  <td className="px-4 py-2.5">
                     <span className="font-medium">
                       {p.lastName.trim() || p.firstName.trim() ? (
                         `${p.lastName} ${p.firstName}`
@@ -317,14 +318,14 @@ export function PatientsPage({
                       </span>
                     )}
                   </td>
-                  <td className="px-3 py-2 tabular-nums">
+                  <td className="px-4 py-2.5 tabular-nums">
                     {p.phone ?? <span className="text-muted-foreground">brak</span>}
                   </td>
-                  <td className="hidden px-3 py-2 tabular-nums sm:table-cell">
+                  <td className="hidden px-4 py-2.5 tabular-nums sm:table-cell">
                     {p.birthDate ? formatDate(p.birthDate) : <span className="text-muted-foreground">—</span>}
                   </td>
                   {isAdmin && view !== "all" && (
-                    <td className="px-3 py-2 text-right">
+                    <td className="px-4 py-2.5 text-right">
                       <Button
                         size="sm"
                         variant="outline"
@@ -549,8 +550,15 @@ function PatientCardView({
         </div>
       )}
       <section className="flex flex-wrap items-start justify-between gap-3">
-        <div className="space-y-1 text-sm">
-          <h1 className="text-lg font-semibold">
+        <div className="flex min-w-0 gap-4">
+        <span
+          className="flex size-14 shrink-0 items-center justify-center rounded-full bg-primary-soft text-xl font-semibold text-primary max-sm:hidden"
+          aria-hidden="true"
+        >
+          {`${card.firstName.trim()[0] ?? ""}${card.lastName.trim()[0] ?? ""}`.toUpperCase() || "?"}
+        </span>
+        <div className="min-w-0 space-y-1 text-sm">
+          <h1 className="text-2xl font-semibold tracking-tight">
             {card.firstName} {card.lastName}
             <AttentionSymbol codes={card.attention} note={card.attentionNote} className="ml-1" />
           </h1>
@@ -588,6 +596,7 @@ function PatientCardView({
               onSaved={(attention, attentionNote) => setCard({ ...card, attention, attentionNote })}
             />
           </div>
+        </div>
         </div>
         <div className="flex gap-2">
           {canBook && bookable.length > 0 && (
@@ -648,7 +657,7 @@ function PatientCardView({
         />
       )}
 
-      <div className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_20rem]">
+      <div className="grid gap-8 lg:grid-cols-[minmax(0,1fr)_20rem]">
         {/* Always in view: first on a phone, a sticky column beside the card on a wide screen, with the upcoming
             visits under the medical panel. The column scrolls on its own when a long list does not fit the screen. */}
         <aside className="order-first space-y-6 lg:order-last lg:sticky lg:top-0 lg:max-h-dvh lg:self-start lg:overflow-y-auto">
@@ -660,7 +669,7 @@ function PatientCardView({
             onSaved={(medical) => setCard({ ...card, medical })}
           />
           <section className="space-y-2" data-testid="upcoming-visits">
-            <h2 className="text-sm font-medium">Nadchodzące wizyty</h2>
+            <h2 className="text-[15px] font-semibold">Nadchodzące wizyty</h2>
             {upcoming.length ? visitList(upcoming) : <p className="text-sm text-muted-foreground">Brak.</p>}
           </section>
         </aside>
@@ -714,7 +723,7 @@ function PatientCardView({
 
           <section className="space-y-2">
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <h2 className="text-sm font-medium">
+              <h2 className="text-[15px] font-semibold">
                 Wcześniejsze wizyty ({past.length})
                 {calls.length > 0 && <span className="font-normal text-muted-foreground"> · porady telefoniczne ({calls.length})</span>}
               </h2>
@@ -795,7 +804,7 @@ function PatientDetails({
   ];
   return (
     <section className="space-y-2">
-      <h2 className="text-sm font-medium">Dane osobowe</h2>
+      <h2 className="text-[15px] font-semibold">Dane osobowe</h2>
       <dl className="grid grid-cols-[max-content_1fr] gap-x-4 gap-y-1 text-sm">
         {rows
           .filter(([, value]) => value)
@@ -960,7 +969,7 @@ function PatientForm({
 
   return (
     <form onSubmit={submit} className="mx-auto max-w-2xl space-y-4">
-      <h1 className="text-lg font-semibold">{patient ? "Edycja danych pacjenta" : "Nowy pacjent"}</h1>
+      <h1 className="text-xl font-semibold tracking-tight">{patient ? "Edycja danych pacjenta" : "Nowy pacjent"}</h1>
       <div className="grid gap-3 sm:grid-cols-2">
         {field("firstName", "Imię")}
         {field("lastName", "Nazwisko")}
@@ -1002,7 +1011,7 @@ function PatientForm({
           rows={3}
           value={form.description}
           onChange={(e) => set("description")(e.target.value)}
-          className="w-full rounded-md border border-input bg-surface px-3 py-2 text-sm"
+          className="w-full rounded-md border border-input bg-surface px-3 py-2 text-sm shadow-xs"
         />
       </div>
       <div className="space-y-1">
@@ -1016,7 +1025,7 @@ function PatientForm({
           rows={3}
           value={form.notes}
           onChange={(e) => set("notes")(e.target.value)}
-          className="w-full rounded-md border border-input bg-surface px-3 py-2 text-sm"
+          className="w-full rounded-md border border-input bg-surface px-3 py-2 text-sm shadow-xs"
         />
       </div>
       <label className="flex items-center gap-2 text-sm">

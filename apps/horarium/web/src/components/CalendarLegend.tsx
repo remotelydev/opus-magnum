@@ -6,10 +6,10 @@ import { FirstVisitMark } from "./FirstVisitMark.tsx";
 export function CalendarLegend() {
   return (
     <details className="relative" data-testid="calendar-legend">
-      <summary className="cursor-pointer list-none rounded-md px-1.5 py-0.5 hover:bg-muted hover:text-foreground pointer-coarse:py-1.5">
+      <summary className="cursor-pointer list-none rounded-md px-2 py-1 hover:bg-muted hover:text-foreground pointer-coarse:py-1.5">
         Legenda
       </summary>
-      <div className="absolute left-0 z-50 mt-1 w-64 space-y-1.5 rounded-md border border-border bg-surface p-3 text-xs text-foreground shadow-lg">
+      <div className="absolute left-0 z-50 mt-1.5 w-64 space-y-2 rounded-lg border border-border bg-surface p-4 text-xs text-foreground shadow-lg">
         {(["booked", "confirmed", "tentative", "arrived", "done", "no_show", "cancelled"] as const).map((s) => (
           <div key={s}>
             <StatusBadge status={s} />

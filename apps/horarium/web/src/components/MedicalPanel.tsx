@@ -162,7 +162,7 @@ function MedicalForm({
   const id = (k: string) => `med-${k}-${patientId}`;
   return (
     <form onSubmit={submit} className={`space-y-2 rounded-lg border border-border bg-surface p-3 ${compact ? "text-xs" : "text-sm"}`}>
-      <h2 className="text-sm font-semibold">Informacje medyczne</h2>
+      <h2 className="text-[15px] font-semibold">Informacje medyczne</h2>
       {TEXT_FIELDS.map((f) => (
         <div key={f.key} className="space-y-1">
           <Label htmlFor={id(f.key)} className={f.key === "allergies" ? "text-destructive" : undefined}>

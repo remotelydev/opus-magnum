@@ -58,10 +58,10 @@ export function ServicesPage() {
   const categories = useMemo(() => [...new Set(services.map((s) => s.category))].sort(), [services]);
 
   return (
-    <div className="relative min-h-0 flex-1 overflow-auto p-3 sm:p-4">
+    <div className="relative min-h-0 flex-1 overflow-auto p-3 sm:p-4 lg:px-6 lg:py-5">
       <div className="mx-auto max-w-5xl space-y-4">
         <div className="flex flex-wrap items-center gap-3">
-          <h1 className="text-lg font-semibold">Usługi i cennik</h1>
+          <h1 className="text-xl font-semibold tracking-tight">Usługi i cennik</h1>
           <div className="w-full sm:w-60">
             <Input
               className="h-8"
@@ -87,7 +87,7 @@ export function ServicesPage() {
 
         {groups.map(([category, list]) => (
           <section key={category} className="overflow-hidden rounded-lg border border-border bg-surface">
-            <h2 className="border-b border-border bg-muted px-3 py-1.5 text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+            <h2 className="border-b border-border bg-muted px-4 py-2 text-[13px] font-semibold text-foreground">
               {category}
             </h2>
             <table className="w-full text-sm">
@@ -103,7 +103,7 @@ export function ServicesPage() {
               <tbody>
                 {list.map((s) => (
                   <tr key={s.id} className={`border-b border-border last:border-0 ${s.active ? "" : "opacity-50"}`}>
-                    <td className="px-3 py-2">
+                    <td className="px-4 py-2.5">
                       <div className="font-medium">{s.name}</div>
                       {s.description && <div className="text-xs text-muted-foreground">{s.description}</div>}
                       {/* Phones: time, price and status folded under the name. */}
@@ -113,9 +113,9 @@ export function ServicesPage() {
                         {!s.active ? "wyłączona" : !s.priced ? "tylko terminarz" : s.showOnline ? "na stronie" : "tylko recepcja"}
                       </div>
                     </td>
-                    <td className="hidden w-20 px-3 py-2 text-muted-foreground sm:table-cell">{s.durationMinutes} min</td>
-                    <td className="hidden w-48 px-3 py-2 sm:table-cell">{formatPrice(s)}</td>
-                    <td className="hidden w-36 px-3 py-2 text-xs text-muted-foreground md:table-cell">
+                    <td className="hidden w-24 px-4 py-2.5 whitespace-nowrap text-muted-foreground sm:table-cell">{s.durationMinutes} min</td>
+                    <td className="hidden w-48 px-4 py-2.5 sm:table-cell">{formatPrice(s)}</td>
+                    <td className="hidden w-36 px-4 py-2.5 text-xs text-muted-foreground md:table-cell">
                       {!s.active ? "wyłączona" : !s.priced ? "tylko terminarz" : s.showOnline ? "na stronie" : "tylko recepcja"}
                     </td>
                     <td className="w-20 px-2 py-2 text-right sm:px-3">
