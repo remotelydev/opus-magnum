@@ -1,0 +1,290 @@
+import { CheckIcon, ClipboardDocumentIcon, PhoneArrowDownLeftIcon, XMarkIcon } from "@heroicons/react/20/solid";
+import { useEffect, useMemo, useState } from "react";
+import { api, STATUS_LABEL, type PatientLookup, type Site } from "../lib/api.ts";
+import { formatCaller, formatDuration, lookupDigits, ringKey, shownCalls, type LiveCall } from "../lib/live-calls.ts";
+import { ALL_SITES, siteColor, siteName } from "../lib/sites.ts";
+import { toClinicTime } from "../lib/time.ts";
+
+const visitFmt = new Intl.DateTimeFormat("pl-PL", {
+  timeZone: "Europe/Warsaw",
+  weekday: "short",
+  day: "numeric",
+  month: "short",
+  hour: "2-digit",
+  minute: "2-digit",
+});
+const dayFmt = new Intl.DateTimeFormat("pl-PL", { timeZone: "Europe/Warsaw", day: "numeric", month: "short", year: "numeric" });
+
+/**
+ * The calls ringing at reception, as the phone system reports them (src/live-calls.ts). One stream per tab;
+ * the browser reconnects by itself, and after a refused or failed stream (session ended, server restarting)
+ * it tries again every half minute.
+ */
+export function useLiveCalls(enabled: boolean): { calls: LiveCall[]; demo: boolean } {
+  const [state, setState] = useState<{ calls: LiveCall[]; demo: boolean }>({ calls: [], demo: false });
+  useEffect(() => {
+    if (!enabled || typeof EventSource === "undefined") return;
+    let source: EventSource | null = null;
+    let retry: ReturnType<typeof setTimeout> | undefined;
+    const open = () => {
+      source = new EventSource("/api/calls/stream");
+      source.onmessage = (e) => {
+        try {
+          const data = JSON.parse(e.data) as { calls: LiveCall[]; demo: boolean };
+          setState({ calls: data.calls, demo: data.demo });
+        } catch {
+          // A broken message: the next one carries the whole list again.
+        }
+      };
+      source.onerror = () => {
+        if (source?.readyState !== EventSource.CLOSED) return;
+        retry = setTimeout(open, 30_000);
+      };
+    };
+    open();
+    return () => {
+      clearTimeout(retry);
+      source?.close();
+    };
+  }, [enabled]);
+  return state;
+}
+
+/** Ticks while a call is on screen: durations and the moment a finished call leaves. */
+function useNow(active: boolean): number {
+  const [now, setNow] = useState(Date.now);
+  useEffect(() => {
+    if (!active) return;
+    setNow(Date.now());
+    const timer = setInterval(() => setNow(Date.now()), 1000);
+    return () => clearInterval(timer);
+  }, [active]);
+  return now;
+}
+
+/**
+ * "Kto dzwoni": the bottom right corner of reception's screen while a patient's call rings at reception
+ * (the desk phone, or Poddębice's mobile, which shows Turek's number). The caller's number and, when a card
+ * has it, who it is and their next visits. Only calls for the clinic chosen in the calendar.
+ */
+export function CallerCorner({
+  calls,
+  demo,
+  site,
+  sites,
+  onOpenPatient,
+  onOpenVisit,
+}: {
+  calls: LiveCall[];
+  demo: boolean;
+  site: string;
+  sites: Site[];
+  onOpenPatient: (patientId: number) => void;
+  onOpenVisit: (siteId: string, day: string, appointmentId: number) => void;
+}) {
+  const [closed, setClosed] = useState<ReadonlySet<string>>(() => new Set());
+  const now = useNow(calls.length > 0);
+  const shown = useMemo(() => shownCalls(calls, site, closed, now), [calls, site, closed, now]);
+  const close = (call: LiveCall) => setClosed((was) => new Set(was).add(ringKey(call)));
+
+  if (!shown.length && !demo) return null;
+  return (
+    <div
+      className="pointer-events-none fixed right-3 bottom-[calc(4.5rem+env(safe-area-inset-bottom))] z-40 flex w-[min(22rem,calc(100vw-1.5rem))] flex-col items-end gap-2 md:right-4 md:bottom-4"
+      aria-live="polite"
+      data-testid="caller-corner"
+    >
+      {shown.map((call) => (
+        <CallCard
+          key={ringKey(call)}
+          call={call}
+          now={now}
+          sites={sites}
+          onClose={() => close(call)}
+          onOpenPatient={onOpenPatient}
+          onOpenVisit={onOpenVisit}
+        />
+      ))}
+      {demo && <DemoButton site={site} />}
+    </div>
+  );
+}
+
+function CallCard({
+  call,
+  now,
+  sites,
+  onClose,
+  onOpenPatient,
+  onOpenVisit,
+}: {
+  call: LiveCall;
+  now: number;
+  sites: Site[];
+  onClose: () => void;
+  onOpenPatient: (patientId: number) => void;
+  onOpenVisit: (siteId: string, day: string, appointmentId: number) => void;
+}) {
+  const ringing = call.state === "ringing";
+  const status =
+    call.state === "ringing"
+      ? "Dzwoni"
+      : call.state === "answered"
+        ? `Rozmowa ${formatDuration(now - Date.parse(call.answeredAt ?? call.ringingAt))}`
+        : call.state === "unanswered"
+          ? "Nieodebrane"
+          : "Zakończona";
+  return (
+    <section
+      className="call-card pointer-events-auto w-full overflow-hidden rounded-xl border border-border bg-surface text-sm shadow-lg ring-1 ring-black/5"
+      aria-label={`Połączenie: ${call.caller ? formatCaller(call.caller) : "numer zastrzeżony"}`}
+      data-state={call.state}
+      data-testid="caller-card"
+    >
+      <header className="flex items-center gap-2 border-b border-border px-3 py-2" style={{ boxShadow: `inset 3px 0 0 ${siteColor(call.site)}` }}>
+        <span className={`relative flex size-6 items-center justify-center rounded-full ${ringing ? "bg-primary text-primary-foreground" : "bg-muted text-muted-foreground"}`}>
+          {ringing && <span className="call-pulse absolute inset-0 rounded-full bg-primary" aria-hidden="true" />}
+          <PhoneArrowDownLeftIcon className="relative size-3.5" aria-hidden="true" />
+        </span>
+        <span className="font-medium tabular-nums">{status}</span>
+        <span className="truncate text-muted-foreground">· {siteName(sites, call.site)}</span>
+        <button
+          type="button"
+          onClick={onClose}
+          className="-mr-1 ml-auto flex size-7 items-center justify-center rounded-md text-muted-foreground hover:bg-muted hover:text-foreground pointer-coarse:size-9"
+          aria-label="Zamknij"
+          title="Zamknij"
+        >
+          <XMarkIcon className="size-4" aria-hidden="true" />
+        </button>
+      </header>
+      <div className="px-3 pt-2 pb-3">
+        {call.caller ? <CallerNumber caller={call.caller} /> : <p className="text-base font-semibold">Numer zastrzeżony</p>}
+        {call.caller && <CardsFor caller={call.caller} sites={sites} onOpenPatient={onOpenPatient} onOpenVisit={onOpenVisit} />}
+      </div>
+    </section>
+  );
+}
+
+function CallerNumber({ caller }: { caller: string }) {
+  const [copied, setCopied] = useState(false);
+  const text = formatCaller(caller);
+  const copy = () => {
+    navigator.clipboard
+      ?.writeText(text.replace(/\s/g, ""))
+      .then(() => {
+        setCopied(true);
+        setTimeout(() => setCopied(false), 1500);
+      })
+      .catch(() => {});
+  };
+  return (
+    <div className="flex items-center gap-1.5">
+      <p className="text-lg font-semibold tracking-wide tabular-nums" data-testid="caller-number">
+        {text}
+      </p>
+      <button
+        type="button"
+        onClick={copy}
+        className="flex size-7 items-center justify-center rounded-md text-muted-foreground hover:bg-muted hover:text-foreground"
+        aria-label={copied ? "Skopiowano" : "Kopiuj numer"}
+        title={copied ? "Skopiowano" : "Kopiuj numer"}
+      >
+        {copied ? <CheckIcon className="size-4 text-primary" aria-hidden="true" /> : <ClipboardDocumentIcon className="size-4" aria-hidden="true" />}
+      </button>
+    </div>
+  );
+}
+
+/** The cards with this number (a family can share one), looked up once per call. */
+function CardsFor({
+  caller,
+  sites,
+  onOpenPatient,
+  onOpenVisit,
+}: {
+  caller: string;
+  sites: Site[];
+  onOpenPatient: (patientId: number) => void;
+  onOpenVisit: (siteId: string, day: string, appointmentId: number) => void;
+}) {
+  const [found, setFound] = useState<PatientLookup[] | null>(null);
+  const [error, setError] = useState(false);
+  useEffect(() => {
+    let live = true;
+    const digits = lookupDigits(caller);
+    api
+      .lookupPatients(digits)
+      // The search also matches part of a number; the corner wants this number only.
+      .then((r) => live && setFound(r.filter((p) => p.phone && lookupDigits(p.phone) === digits)))
+      .catch(() => live && setError(true));
+    return () => {
+      live = false;
+    };
+  }, [caller]);
+
+  if (error) return <p className="mt-1 text-muted-foreground">Nie udało się sprawdzić kart.</p>;
+  if (!found) return <p className="mt-1 text-muted-foreground">Szukam karty…</p>;
+  if (!found.length) return <p className="mt-1 text-muted-foreground">Nowy numer: nie ma karty z tym telefonem.</p>;
+  return (
+    <ul className="mt-1.5 max-h-64 space-y-2 overflow-auto" data-testid="caller-cards">
+      {found.length > 1 && <li className="text-xs text-muted-foreground">Ten numer ma {found.length} {found.length >= 5 ? "kart" : "karty"}:</li>}
+      {found.slice(0, 4).map((p) => (
+        <li key={p.id}>
+          <button type="button" onClick={() => onOpenPatient(p.id)} className="text-left font-medium text-primary hover:underline" title="Otwórz kartę pacjenta">
+            {p.firstName} {p.lastName}
+          </button>
+          {p.birthDate && <span className="ml-1.5 text-xs text-muted-foreground">ur. {p.birthDate.slice(0, 4)}</span>}
+          {p.upcoming.length ? (
+            <ul className="mt-0.5 space-y-0.5">
+              {p.upcoming.slice(0, 2).map((v) => (
+                <li key={v.id}>
+                  <button
+                    type="button"
+                    onClick={() => onOpenVisit(v.siteId, toClinicTime(v.startsAt).date, v.id)}
+                    className="flex w-full items-center gap-1.5 rounded-sm px-1 py-0.5 text-left text-xs hover:bg-muted"
+                    title="Pokaż wizytę w terminarzu"
+                  >
+                    <span className="size-2 shrink-0 rounded-full" style={{ background: siteColor(v.siteId) }} aria-label={siteName(sites, v.siteId)} />
+                    <span className="font-medium">{visitFmt.format(new Date(v.startsAt))}</span>
+                    <span className="min-w-0 truncate text-muted-foreground">
+                      {v.staffName}
+                      {v.status !== "booked" ? ` · ${STATUS_LABEL[v.status]}` : ""}
+                    </span>
+                  </button>
+                </li>
+              ))}
+            </ul>
+          ) : (
+            <p className="mt-0.5 text-xs text-muted-foreground">
+              Brak umówionych wizyt{p.lastVisit ? ` · ostatnia ${dayFmt.format(new Date(p.lastVisit))}` : ""}
+            </p>
+          )}
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+/** The Mac preview has no phone system: this plays a made-up call (a demo patient, or a new number). */
+function DemoButton({ site }: { site: string }) {
+  const [busy, setBusy] = useState(false);
+  const play = (known: boolean) => {
+    setBusy(true);
+    api
+      .demoCall(site === ALL_SITES ? "poddebice" : site, known)
+      .catch(() => {})
+      .finally(() => setBusy(false));
+  };
+  return (
+    <div className="pointer-events-auto flex gap-1 rounded-full border border-dashed border-border bg-surface/90 p-1 text-xs shadow-sm">
+      <span className="px-2 py-1 text-muted-foreground">Podgląd:</span>
+      <button type="button" disabled={busy} onClick={() => play(true)} className="rounded-full px-2 py-1 font-medium hover:bg-muted disabled:opacity-50">
+        Zadzwoń jako pacjent
+      </button>
+      <button type="button" disabled={busy} onClick={() => play(false)} className="rounded-full px-2 py-1 font-medium hover:bg-muted disabled:opacity-50">
+        Nowy numer
+      </button>
+    </div>
+  );
+}

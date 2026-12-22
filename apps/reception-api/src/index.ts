@@ -6,6 +6,7 @@ import { agentAvailabilityQuery, agentCancelBody, agentTicketBody, callerName, c
 import {
   HorariumError,
   horariumCallCheck,
+  horariumCallState,
   horariumCancelVisit,
   horariumCreateRequest,
   horariumFreeSlots,
@@ -27,7 +28,7 @@ import {
 } from "./transcripts.js";
 import { isValidElevenLabsSignature, postCallTranscript, type PostCallEvent } from "./elevenlabs-webhook.js";
 import { visitChangeAlert } from "./visit-change-alert.js";
-import { checkPhoneAuth, missedCallTicket, phoneTranscript, siteState, type PhoneTranscriptBody } from "./phone.js";
+import { callStateUpdate, checkPhoneAuth, missedCallTicket, phoneTranscript, siteState, type PhoneTranscriptBody } from "./phone.js";
 loadLocalEnv();
 
 const config = loadConfig();
@@ -394,6 +395,7 @@ await app.register(async (scope) => {
 
 // The clinic's Asterisk (phone/): opening state, a callback request when nobody answered, reception transcripts.
 const phoneKey = process.env.PHONE_API_KEY?.trim();
+let callStates: Promise<void> = Promise.resolve();
 await app.register(async (phoneScope) => {
   phoneScope.addContentTypeParser(
     "application/x-www-form-urlencoded",
@@ -424,6 +426,27 @@ await app.register(async (phoneScope) => {
     }
     const delivery = await deliverTicket(ticket);
     return reply.code(delivery.status).send(delivery.body);
+  });
+
+  // "Kto dzwoni": passed on to Horarium in the order Asterisk sent them, without keeping Asterisk waiting.
+  phoneScope.post<{ Body: { id?: string; site?: string; caller?: string; state?: string } }>("/phone/call", async (request, reply) => {
+    let update: ReturnType<typeof callStateUpdate>;
+    try {
+      update = callStateUpdate(config, request.body ?? {});
+    } catch (error) {
+      return reply.code(400).send({ error: (error as Error).message });
+    }
+    const env = resolveHorariumEnv();
+    if (!env.ok) {
+      return reply.code(503).send({ error: "horarium_not_configured", missing: env.missing });
+    }
+    callStates = callStates
+      .then(() => horariumCallState(env.config, update))
+      .then(
+        () => undefined,
+        (error) => app.log.warn({ err: (error as Error).message, state: update.state }, "call state not passed to Horarium"),
+      );
+    return reply.code(202).send({ ok: true });
   });
 
   phoneScope.post<{ Body: PhoneTranscriptBody }>("/phone/transcripts", async (request, reply) => {

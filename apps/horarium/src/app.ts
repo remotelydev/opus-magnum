@@ -21,6 +21,7 @@ import { visitHistory } from "./visit-history.js";
 import { registerHiddenReports } from "./hidden-reports.js";
 import { registerIntake } from "./intake.js";
 import { markBooked, registerBot } from "./bot.js";
+import { LiveCalls, registerLiveCalls } from "./live-calls.js";
 import { createLoginLimiter, type LoginLimiter } from "./login-limit.js";
 import { normalizePhone } from "./phone.js";
 import { loadSmsTexts, registerReminders, sendLogged, SMS_HOLD_MINUTES, type SmsGatewayStatus } from "./reminders.js";
@@ -315,6 +316,10 @@ export interface AppOptions {
    * name the real client in X-Forwarded-For; everyone else is judged by their own address.
    */
   trustProxy?: string;
+  /** Calls ringing at reception ("Kto dzwoni"); tests pass their own. */
+  liveCalls?: LiveCalls;
+  /** The Mac preview: a button plays a made-up call (PHONE_DEMO=on). */
+  callDemo?: boolean;
 }
 
 // Request logs keep the path only: search queries (?q=surname or phone) must not land in log files.
@@ -481,6 +486,8 @@ export function buildApp(db: Db, opts: AppOptions = {}): FastifyInstance {
   registerTreatmentPlans(app, db, { read: guard(ALL), plan: guard(["admin", "doctor", "hygienist"]), contact: guard(ALL) }, opts.sendSms);
   // "Pomysły i uwagi": everyone writes and reads; an admin answers.
   registerFeedback(app, db, { all: guard(ALL), admin: guard(ADMIN) });
+  // "Kto dzwoni": reception (and admins) see who is calling in the corner of the screen.
+  registerLiveCalls(app, db, opts.liveCalls ?? new LiveCalls(), { key: opts.botKey ?? null, desk: guard(["admin", "reception"]), demo: opts.callDemo });
 
   // --- patients ---------------------------------------------------------------------------
   app.get<{ Querystring: { q?: string; limit?: number } }>(

@@ -37,6 +37,29 @@ export function checkPhoneAuth(
   return { ok: true };
 }
 
+export const CALL_STATES = ["ringing", "answered", "unanswered", "ended"] as const;
+export type CallState = (typeof CALL_STATES)[number];
+export interface CallStateUpdate {
+  id: string;
+  site: string;
+  caller: string | null;
+  state: CallState;
+}
+
+/**
+ * "Kto dzwoni": Asterisk's word that a call rings at reception, was answered, rang out or ended, for Horarium's
+ * corner on reception's screen. Throws on a malformed request.
+ */
+export function callStateUpdate(config: AppConfig, input: { id?: string; site?: string; caller?: string; state?: string }): CallStateUpdate {
+  const id = (input.id ?? "").trim();
+  if (!/^[\w.-]{1,64}$/.test(id)) throw new Error("invalid_call_id");
+  if (!input.site || !findLocation(config, input.site)) throw new Error("unknown_site");
+  if (!CALL_STATES.includes(input.state as CallState)) throw new Error("invalid_state");
+  let caller: string | null = (input.caller ?? "").replace(/[^\d+]/g, "") || null;
+  if (caller && /^48\d{9}$/.test(caller)) caller = `+${caller}`;
+  return { id, site: input.site, caller, state: input.state as CallState };
+}
+
 /** "open" or "closed" for the site's opening hours and closed dates (holidays included), as plain text. */
 export function siteState(config: AppConfig, siteId: string, now = new Date()): "open" | "closed" | null {
   const location = findLocation(config, siteId);

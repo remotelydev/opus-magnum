@@ -834,6 +834,8 @@ export const api = {
   createSchedule: (body: { staffId: number; siteId: string; startsAt: string; endsAt: string; kind: "work" | "absence" }) =>
     request<{ id: number }>("POST", "/api/schedules", body),
   deleteSchedule: (id: number) => request<{ ok: true }>("DELETE", `/api/schedules/${id}`),
+  /** The preview's made-up call ("Kto dzwoni"); only where the server runs with PHONE_DEMO=on. */
+  demoCall: (site: string, known: boolean) => request<{ ok: true }>("POST", "/api/calls/demo", { site, known }),
   lookupPatients: (q: string) => request<PatientLookup[]>("GET", `/api/patients/lookup?${qs({ q })}`),
   searchPatients: (q: string) => request<PatientSummary[]>("GET", `/api/patients?${qs({ q, limit: 15 })}`),
   listPatients: (q: string, page: number, pageSize: number, view: PatientListView = "all") =>

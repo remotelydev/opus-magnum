@@ -27,14 +27,21 @@ export class HorariumError extends Error {
   }
 }
 
-async function call<T>(env: HorariumEnv, method: "GET" | "POST", path: string, body?: unknown, fetchImpl: typeof fetch = fetch): Promise<T> {
+async function call<T>(
+  env: HorariumEnv,
+  method: "GET" | "POST",
+  path: string,
+  body?: unknown,
+  fetchImpl: typeof fetch = fetch,
+  timeoutMs = 8_000,
+): Promise<T> {
   let response: Response;
   try {
     response = await fetchImpl(`${env.url}${path}`, {
       method,
       headers: { "x-bot-key": env.key, ...(body === undefined ? {} : { "content-type": "application/json" }) },
       body: body === undefined ? undefined : JSON.stringify(body),
-      signal: AbortSignal.timeout(8_000),
+      signal: AbortSignal.timeout(timeoutMs),
     });
   } catch (error) {
     throw new HorariumError(503, `horarium_unreachable: ${(error as Error).message}`);
@@ -146,4 +153,13 @@ export function horariumCallCheck(
   fetchImpl?: typeof fetch,
 ): Promise<{ ok: true; action: "sms" | "request" }> {
   return call(env, "POST", "/api/bot/call-check", body, fetchImpl);
+}
+
+/** "Kto dzwoni": a call's state for reception's screen. Short timeout: it is only worth anything at once. */
+export function horariumCallState(
+  env: HorariumEnv,
+  body: { id: string; site: string; caller: string | null; state: string },
+  fetchImpl?: typeof fetch,
+): Promise<{ ok: true; changed: boolean }> {
+  return call(env, "POST", "/api/bot/calls", body, fetchImpl, 3_000);
 }

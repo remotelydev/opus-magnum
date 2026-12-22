@@ -166,7 +166,7 @@ export function botKeyFromEnv(env: NodeJS.ProcessEnv): string | null {
   return key && key.length >= 16 ? key : null;
 }
 
-function sameSecret(given: unknown, expected: string): boolean {
+export function sameSecret(given: unknown, expected: string): boolean {
   if (typeof given !== "string") return false;
   const a = Buffer.from(given);
   const b = Buffer.from(expected);

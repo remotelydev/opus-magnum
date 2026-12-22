@@ -281,7 +281,40 @@ html.kiosk textarea {
   }
 }
 
+/* "Kto dzwoni" (CallerCorner): a call rises into the bottom right corner; the phone mark pulses while it rings. */
+.call-card {
+  transition:
+    transform 300ms var(--ease-out),
+    opacity 200ms var(--ease-out);
+  @starting-style {
+    transform: translateY(1rem);
+    opacity: 0;
+  }
+}
+.call-pulse {
+  animation: call-pulse 1.4s var(--ease-out) infinite;
+}
+@keyframes call-pulse {
+  from {
+    transform: scale(1);
+    opacity: 0.55;
+  }
+  to {
+    transform: scale(1.9);
+    opacity: 0;
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
+  .call-card {
+    transition: opacity 150ms var(--ease-out);
+    @starting-style {
+      transform: none;
+    }
+  }
+  .call-pulse {
+    animation: none;
+  }
   .signin-dial,
   .bar-grow {
     transition: opacity 150ms var(--ease-out);

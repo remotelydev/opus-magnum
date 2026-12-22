@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { loadConfig } from "./config.js";
-import { checkPhoneAuth, MISSED_CALL_NAME, missedCallTicket, phoneTranscript, siteState } from "./phone.js";
+import { callStateUpdate, checkPhoneAuth, MISSED_CALL_NAME, missedCallTicket, phoneTranscript, siteState } from "./phone.js";
 
 const config = loadConfig();
 
@@ -67,5 +67,23 @@ describe("reception transcript", () => {
 
   it("refuses broken times", () => {
     assert.throws(() => phoneTranscript({ callId: "x", startedAt: "nope", endedAt: base.endedAt }), /invalid_times/);
+  });
+});
+
+describe("call state (Kto dzwoni)", () => {
+  it("passes on the call, with the caller as +48…", () => {
+    assert.deepEqual(callStateUpdate(config, { id: "1766400000.42", site: "poddebice", caller: "48600111222", state: "ringing" }), {
+      id: "1766400000.42",
+      site: "poddebice",
+      caller: "+48600111222",
+      state: "ringing",
+    });
+    assert.equal(callStateUpdate(config, { id: "1.2", site: "turek", caller: "", state: "ended" }).caller, null);
+  });
+
+  it("refuses what Asterisk would never send", () => {
+    assert.throws(() => callStateUpdate(config, { id: "1.2", site: "nowhere", state: "ringing" }), /unknown_site/);
+    assert.throws(() => callStateUpdate(config, { id: "1.2", site: "turek", state: "dialling" }), /invalid_state/);
+    assert.throws(() => callStateUpdate(config, { id: "a b", site: "turek", state: "ringing" }), /invalid_call_id/);
   });
 });
