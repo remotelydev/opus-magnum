@@ -15,6 +15,7 @@ import { BotRequestsPage } from "./components/BotRequestsPage.tsx";
 import { PatientsPage } from "./components/PatientsPage.tsx";
 import { CalendarLegend } from "./components/CalendarLegend.tsx";
 import { PatientSearch } from "./components/PatientSearch.tsx";
+import { CallerCorner, useLiveCalls } from "./components/CallerCorner.tsx";
 import { TreatmentPlansPage } from "./components/TreatmentPlansPage.tsx";
 import { OpeningHoursPage } from "./components/OpeningHoursPage.tsx";
 import { SchedulePage } from "./components/SchedulePage.tsx";
@@ -290,6 +291,8 @@ function LoggedIn({ user, logout }: { user: User; logout: () => Promise<void> })
   // A green "NEW" on the item until this login first opens the page (remembered on the server, per login).
   const [feedbackNew, setFeedbackNew] = useState(false);
   const desk = worksAtDesk(user.role);
+  // "Kto dzwoni": who is calling reception right now, for reception and admins.
+  const live = useLiveCalls(user.role === "reception" || user.role === "admin");
   const refreshBotCount = useCallback(() => {
     if (desk) api.botRequestCount().then((c) => setBotCount(c.open)).catch(() => {});
   }, [desk]);
@@ -441,6 +444,14 @@ function LoggedIn({ user, logout }: { user: User; logout: () => Promise<void> })
           <Outlet />
           <BottomNav view={view} onView={data.openView} onMenu={() => setMenuOpen((o) => !o)} menuOpen={menuOpen} />
         </main>
+        <CallerCorner
+          calls={live.calls}
+          demo={live.demo}
+          site={site}
+          sites={sites}
+          onOpenPatient={(id) => data.openPatientCard(id)}
+          onOpenVisit={data.openVisit}
+        />
       </div>
     </WorkspaceContext.Provider>
   );
