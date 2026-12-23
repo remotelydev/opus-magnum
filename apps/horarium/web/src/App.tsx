@@ -292,7 +292,7 @@ function LoggedIn({ user, logout }: { user: User; logout: () => Promise<void> })
   const [feedbackNew, setFeedbackNew] = useState(false);
   const desk = worksAtDesk(user.role);
   // "Kto dzwoni": who is calling reception right now, for reception and admins.
-  const live = useLiveCalls(user.role === "reception" || user.role === "admin");
+  const live = useLiveCalls(user.role === "reception");
   const refreshBotCount = useCallback(() => {
     if (desk) api.botRequestCount().then((c) => setBotCount(c.open)).catch(() => {});
   }, [desk]);

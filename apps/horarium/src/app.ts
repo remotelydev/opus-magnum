@@ -487,7 +487,7 @@ export function buildApp(db: Db, opts: AppOptions = {}): FastifyInstance {
   // "Pomysły i uwagi": everyone writes and reads; an admin answers.
   registerFeedback(app, db, { all: guard(ALL), admin: guard(ADMIN) });
   // "Kto dzwoni": reception (and admins) see who is calling in the corner of the screen.
-  registerLiveCalls(app, db, opts.liveCalls ?? new LiveCalls(), { key: opts.botKey ?? null, desk: guard(["admin", "reception"]), demo: opts.callDemo });
+  registerLiveCalls(app, db, opts.liveCalls ?? new LiveCalls(), { key: opts.botKey ?? null, desk: guard(["reception"]), demo: opts.callDemo });
 
   // --- patients ---------------------------------------------------------------------------
   app.get<{ Querystring: { q?: string; limit?: number } }>(

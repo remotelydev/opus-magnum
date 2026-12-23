@@ -130,8 +130,8 @@ describe("live calls (routes)", { skip: TEST_DATABASE_URL ? false : "TEST_DATABA
     );
   });
 
-  test("admins see it too; doctors do not", async () => {
-    assert.equal((await stream(app, "admin", 1)).status, 200);
+  test("only reception sees it; admins and doctors do not", async () => {
+    assert.equal((await stream(app, "admin", 1)).status, 403);
     assert.equal((await stream(app, "doctor", 1)).status, 403);
     assert.equal((await app.inject({ method: "GET", url: "/api/calls/stream" })).statusCode, 401);
   });
