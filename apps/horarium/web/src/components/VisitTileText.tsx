@@ -50,12 +50,15 @@ export function VisitTileText({
     );
   }
 
+  // Right after the name, as before the new look: the reception missed it among the marks by the time.
+  const firstVisit = a.firstVisit && a.status !== "cancelled" && a.status !== "no_show";
   const service = a.serviceName ?? (a.patientName ? a.title ?? "Usługa spoza cennika" : "");
   return (
     <span className="block">
       <span className="flex items-center gap-1">
         {time}
         {short && <span className="min-w-0 truncate font-semibold">{label}</span>}
+        {short && firstVisit && <span className="shrink-0"><FirstVisitMark /></span>}
         <span className="ml-auto flex shrink-0 items-center gap-0.5">
           {a.status === "tentative" && <TentativeMark />}
           {a.status === "arrived" && <ArrivedMark />}
@@ -75,7 +78,6 @@ export function VisitTileText({
               <span className="absolute inset-x-0 top-1/2 h-[1.5px] -rotate-45 bg-current" aria-hidden="true" />
             </span>
           )}
-          {a.firstVisit && a.status !== "cancelled" && a.status !== "no_show" && <FirstVisitMark />}
           {siteLabel && (
             <span
               className="size-2 rounded-full ring-1 ring-surface"
@@ -87,7 +89,7 @@ export function VisitTileText({
           )}
         </span>
       </span>
-      {!short && <span className="line-clamp-2 text-xs leading-[1.2] font-semibold">{label}</span>}
+      {!short && <span className="line-clamp-2 text-xs leading-[1.2] font-semibold">{label}{firstVisit && <FirstVisitMark />}</span>}
       {!short && service && (
         <span className="block truncate opacity-75">
           {service}
