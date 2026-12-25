@@ -18,6 +18,12 @@ The first run creates `deploy/.env` with a random database password and a backup
 
 `install.sh` also adds `HORARIUM_TOTP_KEY` (encrypts the authenticator-app secrets) to `deploy/.env` when it is missing. Keep a copy of the key next to `RESTIC_PASSWORD`: it is not in the database backups, and without it everyone has to set up the app again.
 
+From another computer with ssh access, one command does the update and returns when it is over (no polling; the exit code tells whether it worked):
+
+```bash
+apps/horarium/deploy/remote.sh user@server
+```
+
 ## Recepcja AI (the reception bot) on the same server
 
 `install.sh` adds `BOT_API_KEY` (the bot's key to Horarium) and `TRANSCRIPT_KEY` (encrypts call transcripts) to `deploy/.env`. Keep a copy of `TRANSCRIPT_KEY` next to `RESTIC_PASSWORD`. To run the bot next to Horarium, add these lines to `deploy/.env` and run `install.sh` again:
