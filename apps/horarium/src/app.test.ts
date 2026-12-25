@@ -7,7 +7,7 @@ import type { FastifyInstance } from "fastify";
 import { buildApp } from "./app.js";
 import { createUser } from "./auth.js";
 import { createLoginLimiter } from "./login-limit.js";
-import type { Db } from "./db.js";
+import { visitOverlaps, type Db } from "./db.js";
 import { freshDb, TEST_DATABASE_URL } from "./test-db.js";
 
 const PASSWORD = "correct-horse-battery";
@@ -444,6 +444,23 @@ describe("horarium API", { skip: TEST_DATABASE_URL ? false : "TEST_DATABASE_URL 
     // The long entry holds its slot on its last day too.
     const clash = await call("POST", "/api/appointments", "recepcja.turek", { siteId: "turek", staffId, startsAt: "2027-02-04T07:00:00Z", endsAt: "2027-02-04T07:30:00Z" });
     assert.deepEqual([clash.status, clash.body.code], [409, "overlap"]);
+  });
+
+  test("visits in a time range are found through the index, not by reading them all", async () => {
+    const client = await db.connect();
+    try {
+      await client.query("BEGIN");
+      await client.query(
+        `INSERT INTO appointments (site_id, staff_id, title, starts_at, ends_at, overlap_allowed)
+         SELECT 'turek', (SELECT min(id) FROM staff), 'Indeks', t, t + interval '30 minutes', true
+           FROM generate_series('2020-01-01T08:00Z'::timestamptz, '2025-12-31T08:00Z', interval '8 hours') t`,
+      );
+      const { rows } = await client.query(`EXPLAIN SELECT 1 FROM appointments a WHERE ${visitOverlaps("$1", "$2")}`, ["2025-12-01T00:00Z", "2025-12-02T00:00Z"]);
+      assert.match(rows.map((r) => r["QUERY PLAN"]).join("\n"), /appointments_time_idx/);
+    } finally {
+      await client.query("ROLLBACK");
+      client.release();
+    }
   });
 
   test("one slot booked by many at once: exactly one gets it", async () => {
