@@ -482,10 +482,11 @@ export function buildApp(db: Db, opts: AppOptions = {}): FastifyInstance {
   registerReminders(app, db, { desk: guard(WRITE_ROLES), admin: guard(ADMIN), all: guard(ALL) }, opts.smsGateway ?? (() => ({ sending: Boolean(opts.sendSms), receiving: false })));
   if (twoFactor) registerTwoFactor(app, db, { limiter, config: twoFactor, admin: guard(ADMIN) });
   registerAccounts(app, db, { admin: guard(ADMIN), limiter: signupLimiter, twoFactor });
-  // Plans are written and ticked off by doctors and hygienists; everyone reads them and records contacts.
+  // Texts someone asked for just now: the request does not wait for the gateway to the end.
   const patientTexts = opts.sendSms && createPatientTexts(db, opts.sendSms, (err) => app.log.error({ err }, "sms in the background failed"));
   app.addHook("onClose", async () => patientTexts?.close());
   registerBot(app, db, { key: opts.botKey ?? null, desk: guard(WRITE_ROLES), sendSms: opts.sendSms, patientTexts });
+  // Plans are written and ticked off by doctors and hygienists; everyone reads them and records contacts.
   registerTreatmentPlans(app, db, { read: guard(ALL), plan: guard(["admin", "doctor", "hygienist"]), contact: guard(ALL) }, patientTexts);
   // "Pomysły i uwagi": everyone writes and reads; an admin answers.
   registerFeedback(app, db, { all: guard(ALL), admin: guard(ADMIN) });
