@@ -8,3 +8,9 @@
 - Then tell him the change is live at http://127.0.0.1:8791. Never ask him to pull, check out a branch or run a command to see it.
 - Only one PR is shown at a time: the one pushed last. If another thread pushed after you, say which PR the preview shows.
 - The public tunnel is off by default. He starts it himself when he wants to show the app to others: `apps/horarium/preview/share.sh` (and `share.sh stop`).
+
+## Horarium: SQL and shell
+
+- Before writing SQL, read `apps/horarium/docs/schema.md` instead of querying `information_schema`.
+- SQL for the clinic server goes to `psql` on stdin, never nested in quotes: `ssh <host> 'cd ~/opus-magnum/apps/horarium/deploy && docker compose exec -T db psql -U horarium -d horarium -X -v ON_ERROR_STOP=1' <<'SQL'`.
+- The Mac's shell is zsh: quote globs (`--include='*.ts'`); a glob that matches nothing fails the whole command.
