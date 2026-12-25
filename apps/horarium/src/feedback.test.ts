@@ -1,10 +1,11 @@
 import assert from "node:assert/strict";
+import { randomBytes } from "node:crypto";
 import { after, before, describe, test } from "node:test";
 import type { FastifyInstance } from "fastify";
 import { buildApp } from "./app.js";
 import { createUser } from "./auth.js";
 import type { Db } from "./db.js";
-import { feedbackUpload, MAX_FEEDBACK_FILES, parseRange } from "./feedback.js";
+import { feedbackUpload, MAX_FEEDBACK_FILES, parseRange, VIDEO_SLICE_BYTES } from "./feedback.js";
 import { freshDb, TEST_DATABASE_URL } from "./test-db.js";
 
 describe("feedback files", () => {
@@ -110,6 +111,84 @@ describe("Pomysły i uwagi", { skip: TEST_DATABASE_URL ? false : "TEST_DATABASE_
       headers: { authorization: `Bearer ${tokens.lekarz}`, range: `bytes=${video.length}-` },
     });
     assert.equal(past.statusCode, 416);
+  });
+
+  test("a recording is read in slices, yet every answer covers exactly the range asked for", async (t) => {
+    const { id } = (await call("recepcja", "POST", "/api/feedback", { body: "Nagranie w częściach" })).json();
+    const bytes = randomBytes(20 * VIDEO_SLICE_BYTES + 1000);
+    const size = bytes.length;
+    const video = (await upload("recepcja", id, bytes, "a.mp4", "video/mp4")).json().id;
+    const pdf = (await upload("recepcja", id, bytes, "a.pdf", "application/pdf")).json().id;
+    const url = (file: number) => `/api/feedback/${id}/attachments/${file}`;
+    const headers = { authorization: `Bearer ${tokens.lekarz}` };
+    const get = (path: string, range?: string, method: "GET" | "HEAD" = "GET") =>
+      app.inject({ method, url: path, headers: { ...headers, ...(range && { range }) } });
+    const real = db.query.bind(db) as (...args: unknown[]) => unknown;
+    const query = t.mock.method(db, "query");
+    // The lengths read from the file's bytes since the last call.
+    const reads = () => {
+      const lengths = query.mock.calls
+        .filter((c) => String(c.arguments[0]).includes("substring(data"))
+        .map((c) => (c.arguments as unknown as [string, number[]])[1][2]);
+      query.mock.resetCalls();
+      return lengths;
+    };
+
+    for (const [range, start, end] of [
+      ["bytes=0-", 0, size - 1],
+      ["bytes=0-1", 0, 1],
+      [`bytes=0-${size - 1}`, 0, size - 1],
+      [`bytes=${VIDEO_SLICE_BYTES - 1}-${2 * VIDEO_SLICE_BYTES}`, VIDEO_SLICE_BYTES - 1, 2 * VIDEO_SLICE_BYTES],
+      [`bytes=${size - 7}-`, size - 7, size - 1],
+      ["bytes=-500", size - 500, size - 1],
+      [`bytes=-${size * 2}`, 0, size - 1],
+    ] as const) {
+      const res = await get(url(video), range);
+      assert.equal(res.statusCode, 206, range);
+      assert.equal(res.headers["content-range"], `bytes ${start}-${end}/${size}`);
+      assert.equal(res.headers["content-length"], String(end - start + 1));
+      assert.ok(res.rawPayload.equals(bytes.subarray(start, end + 1)), range);
+      assert.ok(reads().every((n) => n <= VIDEO_SLICE_BYTES));
+    }
+    for (const path of [url(video), `${url(video)}?download=1`]) {
+      const whole = await get(path);
+      assert.equal(whole.statusCode, 200);
+      assert.equal(whole.headers["content-length"], String(size));
+      assert.ok(whole.rawPayload.equals(bytes));
+      assert.equal(reads().length, 21);
+    }
+    // Other files go out as before: in one piece.
+    assert.ok((await get(url(pdf), "bytes=0-")).rawPayload.equals(bytes));
+    assert.deepEqual(reads(), [size]);
+
+    // The database fails before anything was sent: an ordinary error, not a broken recording.
+    let good = 0;
+    query.mock.mockImplementation(((sql: string, params: unknown[]) =>
+      sql.includes("substring(data") && good-- <= 0 ? Promise.reject(new Error("db gone")) : real(sql, params)) as never);
+    const failed = await get(url(video), "bytes=0-");
+    assert.equal(failed.statusCode, 500);
+    assert.equal(failed.headers["content-length"], String(failed.rawPayload.length));
+
+    // It fails halfway: the connection breaks, so nobody takes the beginning for the whole file.
+    const base = await app.listen({ port: 0, host: "127.0.0.1" });
+    good = 2;
+    await assert.rejects(async () => (await fetch(base + url(video), { headers })).arrayBuffer());
+
+    // A player that leaves after the first bytes stops the reading.
+    good = Infinity;
+    reads();
+    const leave = new AbortController();
+    const res = await fetch(base + url(video), { headers, signal: leave.signal });
+    await res.body!.getReader().read();
+    leave.abort();
+    await new Promise((r) => setTimeout(r, 200));
+    assert.ok(reads().length < 21);
+
+    const head = await get(url(video), undefined, "HEAD");
+    assert.equal(head.statusCode, 200);
+    assert.equal(head.headers["content-length"], String(size));
+    assert.equal(head.rawPayload.length, 0);
+    assert.equal((await call("admin", "DELETE", `/api/feedback/${id}`)).statusCode, 200);
   });
 
   test("the admin answers: rejecting needs a reason; only the admin answers; the count shows unanswered posts", async () => {

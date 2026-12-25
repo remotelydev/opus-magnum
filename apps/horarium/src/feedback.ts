@@ -2,6 +2,7 @@
 // screenshots or a short screen recording to it; an admin answers: in progress, done ("Wdrożone") or rejected
 // ("Nie będziemy robić") with the reason. Under each post anyone comments: the admin asks what exactly was meant,
 // the author answers. Posts say nothing about patients, so reading them is not logged.
+import { Readable } from "node:stream";
 import type { FastifyInstance, preHandlerAsyncHookHandler } from "fastify";
 import { attachmentUpload } from "./app.js";
 import { audit, type Db } from "./db.js";
@@ -12,6 +13,8 @@ export type FeedbackStatus = (typeof FEEDBACK_STATUSES)[number];
 /** A screen recording of a minute or two from Snipping Tool or the Xbox Game Bar fits easily. */
 export const MAX_FEEDBACK_FILE_MB = 100;
 const MAX_FEEDBACK_FILE_BYTES = MAX_FEEDBACK_FILE_MB * 1024 * 1024;
+/** How much of a recording is read from the database at a time. */
+export const VIDEO_SLICE_BYTES = 1024 * 1024;
 export const MAX_FEEDBACK_FILES = 10;
 export const MAX_FEEDBACK_TEXT = 5000;
 /** Recordings the browser plays in the page: Windows records MP4, a Mac MOV, Chrome WebM. */
@@ -46,6 +49,18 @@ export function parseRange(header: string | undefined, size: number): { start: n
   }
   if (size === 0) return "unsatisfiable";
   return { start, end };
+}
+
+/** `length` bytes of a file from `start`, read slice by slice as the client takes them; stops when it leaves. */
+async function* fileSlices(db: Db, id: number, start: number, length: number) {
+  for (let sent = 0; sent < length; sent += VIDEO_SLICE_BYTES) {
+    const { rows } = await db.query<{ part: Buffer }>(
+      "SELECT substring(data FROM $2 FOR $3) AS part FROM feedback_attachments WHERE id = $1",
+      [id, start + sent + 1, Math.min(VIDEO_SLICE_BYTES, length - sent)],
+    );
+    if (!rows[0]) throw new Error(`feedback attachment ${id} was deleted while being sent`);
+    yield rows[0].part;
+  }
 }
 
 const postProps = {
@@ -299,11 +314,16 @@ export function registerFeedback(
       if (range === "unsatisfiable") return reply.code(416).header("content-range", `bytes */${file.size}`).send();
       const start = range?.start ?? 0;
       const length = range ? range.end - range.start + 1 : file.size;
+      if (range) reply.code(206).header("content-range", `bytes ${range.start}-${range.end}/${file.size}`);
+      // Players open a recording with "bytes=0-" and take only its beginning, so it is not read whole first.
+      // The answer still covers the full range asked for: whether Safari accepts a shorter one is not documented.
+      if (VIDEO_TYPES.test(file.content_type)) {
+        return reply.header("content-length", length).send(Readable.from(fileSlices(db, req.params.attachmentId, start, length)));
+      }
       const { rows } = await db.query<{ part: Buffer }>(
         "SELECT substring(data FROM $2 FOR $3) AS part FROM feedback_attachments WHERE id = $1",
         [req.params.attachmentId, start + 1, length],
       );
-      if (range) reply.code(206).header("content-range", `bytes ${range.start}-${range.end}/${file.size}`);
       return reply.send(rows[0].part);
     },
   );
