@@ -1,0 +1,154 @@
+import assert from "node:assert/strict";
+import { afterEach, beforeEach, mock, test } from "node:test";
+import { ApiError } from "./api.ts";
+import { createRefresher, FRESH_MS, REFRESH_MS, retryDelay, STUCK_MS } from "./refresh.ts";
+
+beforeEach(() => mock.timers.enable({ apis: ["setTimeout", "Date"], now: 1_000_000 }));
+afterEach(() => mock.timers.reset());
+
+const settle = () => new Promise((r) => setImmediate(r));
+const tick = async (ms: number) => {
+  mock.timers.tick(ms);
+  await settle();
+};
+
+/** A refresher whose loads are answered by hand: `calls[n].ok()` or `calls[n].fail(e)`. */
+function setup() {
+  const calls: { signal: AbortSignal; ok: () => void; fail: (e?: Error) => void }[] = [];
+  const shown: number[] = [];
+  const errors: string[] = [];
+  const refresher = createRefresher(
+    async (signal) => {
+      const n = calls.length;
+      await new Promise<void>((ok, fail) => calls.push({ signal, ok, fail: (e = new TypeError("Failed to fetch")) => fail(e) }));
+      if (!signal.aborted) shown.push(n);
+    },
+    (e) => errors.push(e.message),
+  );
+  return { calls, shown, errors, refresher, live: () => calls.filter((c) => !c.signal.aborted).length };
+}
+
+test("loads at once, then every 30 s", async () => {
+  const { calls, refresher } = setup();
+  void refresher.run();
+  calls[0].ok();
+  await settle();
+  await tick(REFRESH_MS - 1);
+  assert.equal(calls.length, 1);
+  await tick(1);
+  assert.equal(calls.length, 2);
+});
+
+test("coming back loads old data now, fresh data once it is 3 s old", async () => {
+  const { calls, refresher } = setup();
+  void refresher.run();
+  refresher.wake();
+  assert.equal(calls.length, 1, "a load on its way is enough");
+  calls[0].ok();
+  await settle();
+  await tick(FRESH_MS - 1);
+  refresher.wake();
+  refresher.wake();
+  assert.equal(calls.length, 1);
+  await tick(1);
+  assert.equal(calls.length, 2);
+  calls[1].ok();
+  await settle();
+  await tick(FRESH_MS);
+  refresher.wake();
+  assert.equal(calls.length, 3);
+  await tick(STUCK_MS);
+  refresher.wake();
+  assert.equal(calls.length, 4, "a load that hangs is started again");
+  assert.ok(calls[2].signal.aborted);
+});
+
+test("a failed load is tried again within seconds, and every 30 s once it works", async () => {
+  const { calls, errors, refresher } = setup();
+  void refresher.run();
+  calls[0].fail();
+  await settle();
+  assert.deepEqual(errors, ["Failed to fetch"]);
+  await tick(1_250);
+  assert.equal(calls.length, 2);
+  calls[1].fail(new ApiError(502, "Błąd 502"));
+  await settle();
+  await tick(1_625);
+  assert.equal(calls.length, 3);
+  calls[2].ok();
+  await settle();
+  await tick(REFRESH_MS - 1);
+  assert.equal(calls.length, 3);
+});
+
+test("back after a long outage the retry is quick again", async () => {
+  const { calls, refresher } = setup();
+  void refresher.run();
+  for (let i = 0; i < 12; i++) {
+    calls[i].fail();
+    await settle();
+    await tick(6_250);
+  }
+  assert.equal(calls.length, 13);
+  refresher.wake();
+  calls[12].fail();
+  await settle();
+  await tick(1_250);
+  assert.equal(calls.length, 14);
+});
+
+test("a load without an answer is started again, each time with more patience", async () => {
+  const { calls, shown, refresher, live } = setup();
+  void refresher.run();
+  await tick(REFRESH_MS);
+  assert.equal(calls.length, 2);
+  assert.equal(live(), 1);
+  await tick(REFRESH_MS * 2 - 1);
+  assert.equal(calls.length, 2);
+  calls[1].ok();
+  await settle();
+  assert.deepEqual(shown, [1]);
+});
+
+test("a refusal is not repeated sooner", async () => {
+  const { calls, refresher } = setup();
+  void refresher.run();
+  calls[0].fail(new ApiError(403, "Brak dostępu"));
+  await settle();
+  await tick(REFRESH_MS - 1);
+  assert.equal(calls.length, 1);
+});
+
+test("a reload after a change replaces the running load, whose answer is dropped", async () => {
+  const { calls, shown, errors, refresher, live } = setup();
+  void refresher.run();
+  void refresher.run();
+  assert.equal(live(), 1);
+  calls[1].ok();
+  await settle();
+  calls[0].ok();
+  await settle();
+  assert.deepEqual(shown, [1]);
+  void refresher.run();
+  void refresher.run();
+  calls[2].fail();
+  await settle();
+  assert.deepEqual(errors, []);
+});
+
+test("nothing after stop", async () => {
+  const { calls, shown, refresher } = setup();
+  void refresher.run();
+  refresher.stop();
+  calls[0].ok();
+  await settle();
+  await tick(REFRESH_MS * 3);
+  assert.equal(calls.length, 1);
+  assert.deepEqual(shown, []);
+});
+
+test("the waits grow from about 1 s to about 5 s", () => {
+  assert.equal(retryDelay(1, 0.5), 1_000);
+  assert.equal(retryDelay(50, 0), 3_750);
+  assert.equal(retryDelay(50, 1), 6_250);
+});
