@@ -9,6 +9,7 @@
     "build": "vite build --config web/vite.config.ts",
     "start": "tsx src/index.ts",
     "migrate": "tsx scripts/migrate.ts",
+    "schema:doc": "TZ=Europe/Warsaw tsx scripts/schema-doc.ts",
     "user:create": "tsx scripts/create-user.ts",
     "seed:demo": "tsx scripts/seed-demo.ts",
     "import:versum-patients": "tsx scripts/import-versum-patients.ts",
