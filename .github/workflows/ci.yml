@@ -32,5 +32,5 @@ jobs:
           node-version: 24.24.0
           cache: pnpm
       - run: pnpm install --frozen-lockfile
-      - run: pnpm lint
-      - run: pnpm test
+      # Lint and tests side by side.
+      - run: pnpm turbo run lint test
