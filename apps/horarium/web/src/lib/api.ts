@@ -395,8 +395,11 @@ export interface PatientPage {
   total: number;
   page: number;
   pageSize: number;
-  /** Sizes of the "Do archiwizacji" and "Zarchiwizowani" tabs, whatever the search. */
-  counts: { suspect: number; archived: number };
+}
+/** Sizes of the "Do archiwizacji" and "Zarchiwizowani" tabs, whatever the search. */
+export interface PatientCounts {
+  suspect: number;
+  archived: number;
 }
 export interface HistoryEntry {
   id: number;
@@ -839,7 +842,9 @@ export const api = {
   lookupPatients: (q: string) => request<PatientLookup[]>("GET", `/api/patients/lookup?${qs({ q })}`),
   searchPatients: (q: string) => request<PatientSummary[]>("GET", `/api/patients?${qs({ q, limit: 15 })}`),
   listPatients: (q: string, page: number, pageSize: number, view: PatientListView = "all") =>
-    request<PatientPage>("GET", `/api/patients/list?${qs({ q, page, pageSize, view })}`),
+    request<PatientPage>("GET", `/api/patients/list?${qs({ q, page, pageSize, view, counts: "false" })}`),
+  /** Slower than a page of the list, so the list does not wait for them. */
+  patientCounts: () => request<PatientCounts>("GET", "/api/patients/list/counts"),
   /** Admins: off the patient list ("Archiwizuj"), or back on it ("Przywróć"). Nothing is deleted. */
   archivePatient: (id: number) => request<{ ok: true }>("POST", `/api/patients/${id}/archive`),
   restorePatient: (id: number) => request<{ ok: true }>("DELETE", `/api/patients/${id}/archive`),
