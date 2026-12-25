@@ -102,6 +102,8 @@ docker compose exec app ./node_modules/.bin/tsx scripts/import-versum-patients.t
 docker compose exec app ./node_modules/.bin/tsx scripts/import-versum-visits.ts /import
 ```
 
+A repeated visit import rewrites only visits whose Versum record changed. Add `--force` after a change to the import's mapping (its code, the price list's names, the staff names).
+
 ```bash
 docker compose exec app sh -c './node_modules/.bin/tsx scripts/import-versum-extras.ts /import/versum-dodatki-*.ndjson /import/versum-zalaczniki-*.zip'
 ```

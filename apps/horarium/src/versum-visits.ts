@@ -177,6 +177,8 @@ export interface ImportReport {
   read: number;
   inserted: number;
   updated: number;
+  /** Same Versum record as at the last import, not rewritten. */
+  unchanged: number;
   skipped: Record<string, number>;
   /** Staff entries without a clinic suffix, with their visit counts. */
   staffWithoutSite: Record<string, number>;
@@ -242,12 +244,19 @@ export async function importVisits(
      * imported yet are left alone, so changes made in Horarium since go-live are never rolled back.
      */
     historyOnly?: boolean;
+    /**
+     * Rewrite every visit. Without it, a visit whose Versum record is the same as at its last import is left
+     * alone, so a repeated run costs one query per visit. Needed after the mapping itself has changed (this
+     * file, the price list's names, the staff names in the export).
+     */
+    force?: boolean;
   } = {},
 ): Promise<ImportReport> {
   const report: ImportReport = {
     read: 0,
     inserted: 0,
     updated: 0,
+    unchanged: 0,
     skipped: {},
     staffWithoutSite: {},
     staffCreated: [],
@@ -278,6 +287,17 @@ export async function importVisits(
         if (raw.rowCount) report.historyUpdated = (report.historyUpdated ?? 0) + 1;
         else skip("wizyty nie ma w Horarium (tryb tylko historia)");
         continue;
+      }
+      if (!opts.force) {
+        const same = await client.query(
+          `SELECT 1 FROM import_raw r JOIN import_refs f USING (source, entity, source_id)
+            WHERE r.source = $1 AND r.entity = 'appointment' AND r.source_id = $2 AND r.data = $3::jsonb`,
+          [SOURCE, String(rec.id), JSON.stringify(rec)],
+        );
+        if (same.rowCount) {
+          report.unchanged++;
+          continue;
+        }
       }
       const v = normalizeVisit(rec, staffNames);
       if (!v) {
