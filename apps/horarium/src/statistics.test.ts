@@ -249,9 +249,10 @@ describe("statistics, closing visits and the cash register", { skip: TEST_DATABA
       );
       return rows[0].id;
     };
-    // Two visits at the same moment: the one entered first is the first visit, and the other is not a return.
+    // Two visits at the same moment: the one entered first is the first visit, also in a report of the other's
+    // clinic, and the other is not a return.
     await add(drA, tied, "2031-03-12T09:00:00Z");
-    await add(drB, tied, "2031-03-12T09:00:00Z");
+    await add(drB, tied, "2031-03-12T09:00:00Z", "poddebice");
     // First seen by Dr B in Poddębice before the range, then by Dr A in Turek in it: served, not new.
     await add(drB, elsewhere, "2031-03-03T09:00:00Z", "poddebice");
     await add(drA, elsewhere, "2031-03-12T10:00:00Z");
@@ -274,8 +275,8 @@ describe("statistics, closing visits and the cash register", { skip: TEST_DATABA
     };
     assert.deepEqual(await report("site=all&from=2031-03-12&to=2031-03-12"), { A: [2, 1, 0, 0], B: [2, 1, 0, 0] });
     assert.deepEqual(await report("site=all&from=2031-03-01&to=2031-03-12"), { A: [2, 1, 0, 0], B: [3, 2, 1, 0] });
-    assert.deepEqual(await report("site=turek&from=2031-03-01&to=2031-03-12"), { A: [2, 1, 0, 0], B: [2, 1, 0, 0] });
-    assert.deepEqual(await report("site=poddebice&from=2031-03-01&to=2031-03-12"), { B: [1, 1, 1, 0] });
+    assert.deepEqual(await report("site=turek&from=2031-03-01&to=2031-03-12"), { A: [2, 1, 0, 0], B: [1, 1, 0, 0] });
+    assert.deepEqual(await report("site=poddebice&from=2031-03-01&to=2031-03-12"), { B: [2, 1, 1, 0] });
     assert.deepEqual(await report("site=all&from=2031-03-30&to=2031-03-30"), { A: [2, 2, 1, 1] });
     assert.deepEqual(await report("site=all&from=2031-03-31&to=2031-03-31"), { A: [1, 1, 0, 0] });
     // A doctor sees their own row; whether a patient is new still depends on everyone's visits.

@@ -192,8 +192,9 @@ export function registerStatistics(
   // - served: distinct patients they saw;
   // - new: of those, patients whose first visit at the clinic ever falls in the range and was with them;
   // - returned to clinic / to them: of the new ones, how many came back later (to anyone / to them).
-  // Earlier and later visits are looked up in the table itself, not in a CTE of all visits: a CTE has no
-  // index, and would be read again from the start for every new patient.
+  // Each patient seen is looked up once by index (appointments_patient_idx). The lookup selects by patient
+  // only and checks the status in FILTER: with the status in WHERE and no table statistics (a database just
+  // restored from a backup) Postgres reads every closed visit for each patient.
   app.get<{ Querystring: Range }>(
     "/api/stats/returning",
     { config: { access: "staff" }, preHandler: guards.stats, schema: rangeSchema },
@@ -206,24 +207,26 @@ export function registerStatistics(
             WHERE a.status = 'done' AND a.patient_id IS NOT NULL AND ${WINDOW}
          ), served AS (
            SELECT staff_id, count(DISTINCT patient_id)::int AS served FROM seen GROUP BY 1
+         ), first AS (
+           SELECT DISTINCT ON (patient_id) id, patient_id, staff_id, starts_at
+             FROM seen ORDER BY patient_id, starts_at, id
          ), fresh AS (
-           SELECT a.staff_id,
+           SELECT f.staff_id,
                   count(*)::int AS new,
-                  count(*) FILTER (WHERE EXISTS (
-                    SELECT 1 FROM appointments d WHERE d.status = 'done' AND d.patient_id = a.patient_id
-                       AND d.starts_at > a.starts_at))::int AS back_clinic,
-                  count(*) FILTER (WHERE EXISTS (
-                    SELECT 1 FROM appointments d WHERE d.status = 'done' AND d.patient_id = a.patient_id
-                       AND d.starts_at > a.starts_at AND d.staff_id = a.staff_id))::int AS back_staff
-             FROM seen a
-            WHERE NOT EXISTS (
-                    SELECT 1 FROM appointments d WHERE d.status = 'done' AND d.patient_id = a.patient_id
-                       AND (d.starts_at, d.id) < (a.starts_at, a.id))
+                  count(*) FILTER (WHERE h.to_clinic)::int AS back_clinic,
+                  count(*) FILTER (WHERE h.to_staff)::int AS back_staff
+             FROM first f CROSS JOIN LATERAL (
+                    SELECT bool_or((d.starts_at, d.id) < (f.starts_at, f.id)) FILTER (WHERE d.status = 'done') AS seen_before,
+                           bool_or(d.starts_at > f.starts_at) FILTER (WHERE d.status = 'done') AS to_clinic,
+                           bool_or(d.starts_at > f.starts_at AND d.staff_id = f.staff_id) FILTER (WHERE d.status = 'done') AS to_staff
+                      FROM appointments d WHERE d.patient_id = f.patient_id) h
+            WHERE NOT h.seen_before
             GROUP BY 1
          )
          SELECT s.staff_id, s.served, coalesce(f.new, 0) AS new,
                 coalesce(f.back_clinic, 0) AS back_clinic, coalesce(f.back_staff, 0) AS back_staff
-           FROM served s LEFT JOIN fresh f ON f.staff_id = s.staff_id`,
+           FROM served s LEFT JOIN fresh f ON f.staff_id = s.staff_id
+          ORDER BY s.staff_id`,
         params(req.query, s.staffId),
       );
       return rows.map((r) => ({
