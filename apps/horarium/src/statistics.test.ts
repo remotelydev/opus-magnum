@@ -235,6 +235,53 @@ describe("statistics, closing visits and the cash register", { skip: TEST_DATABA
     assert.deepEqual(byStaff[drB], { staffId: drB, served: 1, new: 1, backToClinic: 1, backToStaff: 0 });
   });
 
+  test("returning clients: first visit by time and then by number, whole clinic days, only closed visits", async () => {
+    // A year of its own (2031), so the other tests' ranges do not see these visits.
+    const patients = await db.query<{ id: number }>(
+      `INSERT INTO patients (first_name, last_name) SELECT 'Test', 'P' || g FROM generate_series(1, 6) g RETURNING id`,
+    );
+    const [tied, elsewhere, onlyCancelled, early, late, twice] = patients.rows.map((r) => r.id);
+    const add = async (staffId: number, patientId: number | null, startsAt: string, site = "turek", status = "done") => {
+      const { rows } = await db.query<{ id: number }>(
+        `INSERT INTO appointments (site_id, staff_id, patient_id, starts_at, ends_at, status, overlap_allowed)
+         VALUES ($1, $2, $3, $4, $4::timestamptz + interval '30 min', $5, true) RETURNING id`,
+        [site, staffId, patientId, startsAt, status],
+      );
+      return rows[0].id;
+    };
+    // Two visits at the same moment: the one entered first is the first visit, and the other is not a return.
+    await add(drA, tied, "2031-03-12T09:00:00Z");
+    await add(drB, tied, "2031-03-12T09:00:00Z");
+    // First seen by Dr B in Poddębice before the range, then by Dr A in Turek in it: served, not new.
+    await add(drB, elsewhere, "2031-03-03T09:00:00Z", "poddebice");
+    await add(drA, elsewhere, "2031-03-12T10:00:00Z");
+    // Cancelled, missed, deleted and still open visits are neither a first visit nor a return.
+    await add(drA, onlyCancelled, "2031-03-04T09:00:00Z", "turek", "cancelled");
+    await add(drB, onlyCancelled, "2031-03-12T11:00:00Z");
+    for (const status of ["cancelled", "no_show", "deleted", "arrived", "booked"]) await add(drB, onlyCancelled, "2031-03-20T09:00:00Z", "turek", status);
+    // 30.03.2031 has 23 hours in Poland: it runs from 23:00 UTC to 22:00 UTC. The first minute counts, midnight after it does not.
+    await add(drA, early, "2031-03-29T23:00:00Z");
+    await add(drA, late, "2031-03-30T22:00:00Z");
+    // Two visits in one day with the same person: one patient, new, and back.
+    await add(drA, twice, "2031-03-30T08:00:00Z");
+    await add(drA, twice, "2031-03-30T12:00:00Z");
+    // A closed visit without a patient counts for nobody.
+    await add(drB, null, "2031-03-30T09:00:00Z");
+
+    const report = async (query: string, who = "admin") => {
+      const rows = (await call("GET", `/api/stats/returning?${query}`, who)).body as { staffId: number; served: number; new: number; backToClinic: number; backToStaff: number }[];
+      return Object.fromEntries(rows.map((r) => [r.staffId === drA ? "A" : "B", [r.served, r.new, r.backToClinic, r.backToStaff]]));
+    };
+    assert.deepEqual(await report("site=all&from=2031-03-12&to=2031-03-12"), { A: [2, 1, 0, 0], B: [2, 1, 0, 0] });
+    assert.deepEqual(await report("site=all&from=2031-03-01&to=2031-03-12"), { A: [2, 1, 0, 0], B: [3, 2, 1, 0] });
+    assert.deepEqual(await report("site=turek&from=2031-03-01&to=2031-03-12"), { A: [2, 1, 0, 0], B: [2, 1, 0, 0] });
+    assert.deepEqual(await report("site=poddebice&from=2031-03-01&to=2031-03-12"), { B: [1, 1, 1, 0] });
+    assert.deepEqual(await report("site=all&from=2031-03-30&to=2031-03-30"), { A: [2, 2, 1, 1] });
+    assert.deepEqual(await report("site=all&from=2031-03-31&to=2031-03-31"), { A: [1, 1, 0, 0] });
+    // A doctor sees their own row; whether a patient is new still depends on everyone's visits.
+    assert.deepEqual(await report("site=all&from=2031-03-01&to=2031-03-12", "dr.a"), { A: [2, 1, 0, 0] });
+  });
+
   test("work time: planned hours and days off from the schedule, time at visits", async () => {
     await db.query(
       `INSERT INTO schedules (staff_id, site_id, starts_at, ends_at, kind) VALUES
