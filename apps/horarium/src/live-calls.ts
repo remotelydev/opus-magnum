@@ -5,9 +5,13 @@
 //
 // Nothing is stored: the calls live in memory for a few minutes. Only the number, the clinic and the times;
 // the card is looked up by the browser with the user's own session.
+//
+// The same stream tells every signed-in browser that visits changed (src/visit-changes.ts), so a tab holds one
+// request, not two. Calls go to reception only.
 import type { FastifyInstance, FastifyReply, FastifyRequest, preHandlerAsyncHookHandler } from "fastify";
 import { sameSecret } from "./bot.js";
 import type { Db } from "./db.js";
+import { listenForVisitChanges, VisitChanges } from "./visit-changes.js";
 
 export const CALL_STATES = ["ringing", "answered", "unanswered", "ended"] as const;
 export type CallState = (typeof CALL_STATES)[number];
@@ -93,11 +97,22 @@ export interface LiveCallOptions {
   key: string | null;
   /** Who sees the calls: reception only. */
   desk: preHandlerAsyncHookHandler;
+  /** Who may open the stream: everyone signed in. */
+  staff: preHandlerAsyncHookHandler;
+  /** Whether this login's stream carries the calls; the same roles as `desk`. */
+  seesCalls: (req: FastifyRequest) => boolean;
   /** The Mac preview only: a button that plays a made-up call, as there is no phone system there. */
   demo?: boolean;
 }
 
 export function registerLiveCalls(app: FastifyInstance, db: Db, calls: LiveCalls, opts: LiveCallOptions) {
+  const visits = new VisitChanges();
+  let stopListening: (() => void) | undefined;
+  app.addHook("onListen", async () => {
+    stopListening = listenForVisitChanges(db, visits, app.log);
+  });
+  app.addHook("onClose", async () => stopListening?.());
+
   // Open streams never go idle: the server ends them itself when it stops, or a restart would wait for them.
   const open = new Set<() => void>();
   app.addHook("preClose", async () => {
@@ -129,8 +144,8 @@ export function registerLiveCalls(app: FastifyInstance, db: Db, calls: LiveCalls
     },
   );
 
-  // The browser's stream: every change sends the whole (short) list.
-  app.get("/api/calls/stream", { config: { access: "staff" }, preHandler: opts.desk }, async (req: FastifyRequest, reply: FastifyReply) => {
+  // The browser's stream: every change of a call sends the whole (short) list; "visits" only says they changed.
+  app.get("/api/calls/stream", { config: { access: "staff" }, preHandler: opts.staff }, async (req: FastifyRequest, reply: FastifyReply) => {
     reply.hijack();
     const res = reply.raw;
     res.writeHead(200, {
@@ -141,13 +156,16 @@ export function registerLiveCalls(app: FastifyInstance, db: Db, calls: LiveCalls
     });
     const send = (list: LiveCall[]) => res.write(`data: ${JSON.stringify({ calls: list, demo: Boolean(opts.demo) })}\n\n`);
     res.write("retry: 2000\n\n");
-    send(calls.list());
-    const unsubscribe = calls.subscribe(send);
+    const unsubscribe = [visits.subscribe(() => res.write("event: visits\ndata: changed\n\n"))];
+    if (opts.seesCalls(req)) {
+      send(calls.list());
+      unsubscribe.push(calls.subscribe(send));
+    }
     const heartbeat = setInterval(() => res.write(": ping\n\n"), HEARTBEAT_MS);
     const done = () => {
       clearInterval(heartbeat);
       clearTimeout(limit);
-      unsubscribe();
+      for (const stop of unsubscribe) stop();
       open.delete(end);
     };
     const end = () => {

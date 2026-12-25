@@ -53,6 +53,8 @@ const WRITE_ROLES: Role[] = ["admin", "reception", "hygienist"];
 const BOOKING_ROLES: Role[] = [...ROLES];
 const ADMIN: Role[] = ["admin"];
 const ALL: Role[] = [...ROLES];
+// Who sees the callers' numbers ("Kto dzwoni").
+const CALL_ROLES: Role[] = ["reception"];
 
 const APPOINTMENT_STATUSES = ["booked", "confirmed", "arrived", "cancelled", "no_show", "done"] as const;
 const PG_EXCLUSION_VIOLATION = "23P01";
@@ -487,7 +489,13 @@ export function buildApp(db: Db, opts: AppOptions = {}): FastifyInstance {
   // "Pomysły i uwagi": everyone writes and reads; an admin answers.
   registerFeedback(app, db, { all: guard(ALL), admin: guard(ADMIN) });
   // "Kto dzwoni": reception (and admins) see who is calling in the corner of the screen.
-  registerLiveCalls(app, db, opts.liveCalls ?? new LiveCalls(), { key: opts.botKey ?? null, desk: guard(["reception"]), demo: opts.callDemo });
+  registerLiveCalls(app, db, opts.liveCalls ?? new LiveCalls(), {
+    key: opts.botKey ?? null,
+    desk: guard(CALL_ROLES),
+    staff: guard(ALL),
+    seesCalls: (req) => CALL_ROLES.includes(req.user!.role),
+    demo: opts.callDemo,
+  });
 
   // --- patients ---------------------------------------------------------------------------
   app.get<{ Querystring: { q?: string; limit?: number } }>(

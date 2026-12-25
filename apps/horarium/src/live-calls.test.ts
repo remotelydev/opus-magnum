@@ -138,9 +138,12 @@ describe("live calls (routes)", { skip: TEST_DATABASE_URL ? false : "TEST_DATABA
     assert.deepEqual((await first()).at(-1), ["late", "ended"]);
   });
 
-  test("only reception sees it; admins and doctors do not", async () => {
-    assert.equal((await stream(app, "admin", 1)).status, 403);
-    assert.equal((await stream(app, "doctor", 1)).status, 403);
+  test("only reception may play the made-up call; the stream needs a login", async () => {
+    for (const role of ["admin", "doctor"]) {
+      const auth = { authorization: `Bearer ${tokens[role]}` };
+      const res = await demoApp.inject({ method: "POST", url: "/api/calls/demo", payload: { site: "turek" }, headers: auth });
+      assert.equal(res.statusCode, 403);
+    }
     assert.equal((await app.inject({ method: "GET", url: "/api/calls/stream" })).statusCode, 401);
   });
 
