@@ -2,12 +2,14 @@
 //
 //   pnpm --filter horarium import:versum-visits <folder with versum-visits-*.ndjson and -meta.json>
 //   pnpm --filter horarium import:versum-visits --history-only <folder>
+//   pnpm --filter horarium import:versum-visits --force <folder>
 //
 // --history-only: once Horarium is in use, only refresh each already-imported visit's raw Versum record
 // (what "Historia wizyty" shows). Appointments, payments and new visits are not touched.
 //
 // Patients must be imported first (their Versum ids in import_refs); visits of patients not found yet
 // are skipped and counted, and a later run picks them up. Safe to run again: it updates, never duplicates.
+// Visits whose Versum record has not changed are not rewritten; --force rewrites them too.
 import { createReadStream } from "node:fs";
 import { readdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
@@ -17,6 +19,7 @@ import { importVisits, type ExportedVisit } from "../src/versum-visits.js";
 
 const args = process.argv.slice(2);
 const historyOnly = args.includes("--history-only");
+const force = args.includes("--force");
 const dir = args.find((a) => !a.startsWith("--")) ?? "";
 if (!dir) {
   console.error("Podaj folder z plikami versum-visits-*.");
@@ -46,11 +49,12 @@ const db = createPool();
 await migrate(db);
 const report = await importVisits(db, records(), meta.employees, {
   historyOnly,
+  force,
   onProgress: (r) =>
     console.log(
       historyOnly
         ? `… ${r.read} przeczytanych, ${r.historyUpdated ?? 0} z odświeżoną historią`
-        : `… ${r.read} przeczytanych, ${r.inserted} nowych, ${r.updated} zaktualizowanych`,
+        : `… ${r.read} przeczytanych, ${r.inserted} nowych, ${r.updated} zaktualizowanych, ${r.unchanged} bez zmian`,
     ),
 });
 await db.end();

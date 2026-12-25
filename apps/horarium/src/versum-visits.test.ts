@@ -151,8 +151,14 @@ describe("importVisits", { skip: !TEST_DATABASE_URL }, () => {
     assert.equal(one.treatment_notes, "poprawione");
     assert.equal(one.n, 1);
 
+    // The same record again is not rewritten; with force it is.
+    const same = await importVisits(db, [calendarVisit(1, { description: "poprawione" })], STAFF);
+    assert.deepEqual([same.updated, same.unchanged], [0, 1]);
+    const forced = await importVisits(db, [calendarVisit(1, { description: "poprawione" })], STAFF, { force: true });
+    assert.deepEqual([forced.updated, forced.unchanged], [1, 0]);
+
     // The double booking survives a re-run, and the rule still holds for visits booked in Horarium.
-    const rerun = await importVisits(db, [calendarVisit(6, { start: "2025-03-04T10:15:00.000+01:00", end: "2025-03-04T10:30:00.000+01:00" })], STAFF);
+    const rerun = await importVisits(db, [calendarVisit(6, { start: "2025-03-04T10:15:00.000+01:00", end: "2025-03-04T10:30:00.000+01:00" })], STAFF, { force: true });
     assert.deepEqual([rerun.updated, rerun.overlaps], [1, ["6"]]);
     const first = (await db.query("SELECT site_id, staff_id, starts_at, ends_at FROM appointments a JOIN import_refs r ON r.entity_id = a.id AND r.entity = 'appointment' AND r.source_id = '1'")).rows[0];
     await assert.rejects(
