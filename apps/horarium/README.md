@@ -73,7 +73,7 @@ Install, first admin, Versum import and nightly backups to the QNAP: [deploy/REA
 
 The Mac keeps a local preview at http://127.0.0.1:8791 that follows the most recently updated open pull request by itself (or `main` when none is open). A launchd job runs `preview/watch.sh` every 2 minutes: it asks GitHub for the newest open PR, and when its commit changed, checks it out in its own clone (`.preview/src`, never your working copy), rebuilds the Docker image and shows a macOS notification when it is ready. The preview has its own database with made-up demo data (`preview/start.sh` seeds it) and never touches the clinic database: real patient data stays on the clinic server.
 
-One-time setup (Docker Desktop must be running). It generates the password for the demo logins `recepcja` and `admin` and prints it; it is kept in `.preview/.env`:
+One-time setup (Docker Desktop must be running). It generates the password for the demo logins `recepcja` and `admin` and keeps it in `.preview/.env` (`CLINIC_PASSWORD`); it is never printed:
 
 ```bash
 apps/horarium/preview/install.sh
