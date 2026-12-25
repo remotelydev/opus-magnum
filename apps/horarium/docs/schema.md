@@ -31,7 +31,7 @@ Relations between tables: [database.md](database.md).
 - **sessions**: token_hash text, user_id integer, expires_at timestamp with time zone, pending boolean
 - **sites**: id text, name text, phone text
 - **sms_inbox**: id integer, phone text, body text, received_at timestamp with time zone, reminder_id integer, outcome text, handled_by integer, handled_at timestamp with time zone
-- **sms_outbox**: id integer, phone text, body text, kind text, sent boolean, reason text, appointment_id integer, patient_id integer, user_id integer, created_at timestamp with time zone
+- **sms_outbox**: id integer, phone text, body text, kind text, sent boolean, reason text, appointment_id integer, patient_id integer, user_id integer, created_at timestamp with time zone, needs_attention boolean, handled_by integer, handled_at timestamp with time zone
 - **sms_reminder_settings**: id boolean, enabled boolean, window_start time without time zone, window_end time without time zone, no_reply text, updated_at timestamp with time zone, test_phones text[], remind_at time without time zone, cancel_at time without time zone
 - **sms_reminders**: id integer, appointment_id integer, starts_at timestamp with time zone, phone text, status text, reason text, attempts smallint, sent_at timestamp with time zone, replied_at timestamp with time zone, handled_by integer, handled_at timestamp with time zone, created_at timestamp with time zone, updated_at timestamp with time zone
 - **sms_texts**: key text, body text, updated_at timestamp with time zone

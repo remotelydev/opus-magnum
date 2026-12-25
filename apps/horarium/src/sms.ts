@@ -13,6 +13,8 @@ export interface SmsResult {
 /** Which clinic a text is from, so it goes out of that clinic's own SIM card. */
 export interface SmsFrom {
   siteId?: string | null;
+  /** Asked when the text's turn comes, before it goes to the gateway: a reason not to send it after all. */
+  beforeSend?: () => Promise<string | null>;
 }
 
 export type SendSms = (to: string, text: string, from?: SmsFrom) => Promise<SmsResult>;
@@ -114,7 +116,10 @@ export function createTg200Sender(config: Tg200Config): SendSms {
   const sendOne = createTg200SendOne(config);
   let queue: Promise<unknown> = Promise.resolve();
   return (to, text, from) => {
-    const next = queue.then(() => sendOne(to, text, from));
+    const next = queue.then(async () => {
+      const stop = await from?.beforeSend?.();
+      return stop ? { sent: false, reason: stop } : sendOne(to, text, from);
+    });
     queue = next.catch(() => undefined);
     return next;
   };

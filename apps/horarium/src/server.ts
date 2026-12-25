@@ -3,6 +3,7 @@ import type { FastifyInstance } from "fastify";
 import { buildApp } from "./app.js";
 import { botKeyFromEnv } from "./bot.js";
 import type { Db } from "./db.js";
+import { recordInterruptedTexts } from "./patient-texts.js";
 import { handleIncomingSms, startReminderLoop } from "./reminders.js";
 import { createTg200Listener, createTg200Sender, tg200FromEnv, type SmsListener } from "./sms.js";
 import { twoFactorFromEnv } from "./two-factor.js";
@@ -26,6 +27,15 @@ export function createServer(db: Db, env: NodeJS.ProcessEnv, webDist: string): F
   if (!twoFactor.key) app.log.error("HORARIUM_TOTP_KEY missing or not 64 hex characters: nobody can finish logging in");
   app.log.info({ trustedNetworks: twoFactor.trustedNetworks, trustedExclude: twoFactor.trustedExclude }, "two-factor");
   app.log.info(tg200 ? { sms: tg200.host, span: tg200.span, siteSpans: tg200.siteSpans, testList: tg200.onlyTo?.length ?? 0 } : { sms: "off" }, "sms gateway");
+
+  app.addHook("onReady", async () => {
+    try {
+      const interrupted = await recordInterruptedTexts(db);
+      if (interrupted) app.log.warn({ interrupted }, "sms: texts cut off by a restart");
+    } catch (err) {
+      app.log.error({ err }, "sms: texts cut off by a restart not recorded");
+    }
+  });
 
   // Visit reminders and patients' TAK/NIE answers need the gateway; SMS_REMINDERS=off stops both
   // (e.g. a second copy of the app pointed at the same database).

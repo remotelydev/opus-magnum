@@ -24,7 +24,8 @@ import { markBooked, registerBot } from "./bot.js";
 import { LiveCalls, registerLiveCalls } from "./live-calls.js";
 import { createLoginLimiter, type LoginLimiter } from "./login-limit.js";
 import { normalizePhone } from "./phone.js";
-import { loadSmsTexts, registerReminders, sendLogged, SMS_HOLD_MINUTES, type SmsGatewayStatus } from "./reminders.js";
+import { createPatientTexts } from "./patient-texts.js";
+import { loadSmsTexts, registerReminders, SMS_HOLD_MINUTES, type SmsGatewayStatus } from "./reminders.js";
 import { movedVisitText, type SendSms } from "./sms.js";
 import { SMS_TEXT_MAX } from "./sms-texts.js";
 import { registerServices } from "./services.js";
@@ -482,8 +483,10 @@ export function buildApp(db: Db, opts: AppOptions = {}): FastifyInstance {
   if (twoFactor) registerTwoFactor(app, db, { limiter, config: twoFactor, admin: guard(ADMIN) });
   registerAccounts(app, db, { admin: guard(ADMIN), limiter: signupLimiter, twoFactor });
   // Plans are written and ticked off by doctors and hygienists; everyone reads them and records contacts.
-  registerBot(app, db, { key: opts.botKey ?? null, desk: guard(WRITE_ROLES), sendSms: opts.sendSms });
-  registerTreatmentPlans(app, db, { read: guard(ALL), plan: guard(["admin", "doctor", "hygienist"]), contact: guard(ALL) }, opts.sendSms);
+  const patientTexts = opts.sendSms && createPatientTexts(db, opts.sendSms, (err) => app.log.error({ err }, "sms in the background failed"));
+  app.addHook("onClose", async () => patientTexts?.close());
+  registerBot(app, db, { key: opts.botKey ?? null, desk: guard(WRITE_ROLES), sendSms: opts.sendSms, patientTexts });
+  registerTreatmentPlans(app, db, { read: guard(ALL), plan: guard(["admin", "doctor", "hygienist"]), contact: guard(ALL) }, patientTexts);
   // "Pomysły i uwagi": everyone writes and reads; an admin answers.
   registerFeedback(app, db, { all: guard(ALL), admin: guard(ADMIN) });
   // "Kto dzwoni": reception (and admins) see who is calling in the corner of the screen.
@@ -1069,17 +1072,27 @@ export function buildApp(db: Db, opts: AppOptions = {}): FastifyInstance {
     async (req, reply) => {
       const text = req.body.text.replace(/\r\n/g, "\n").trim();
       if (!text) return reply.code(400).send({ error: "Wpisz treść SMS-a." });
-      if (!opts.sendSms) return reply.code(503).send({ error: "Wysyłka SMS nie jest skonfigurowana." });
+      if (!patientTexts) return reply.code(503).send({ error: "Wysyłka SMS nie jest skonfigurowana." });
       const { rows } = await db.query<{ phone: string | null }>("SELECT phone FROM patients WHERE id = $1", [req.params.id]);
       if (!rows[0]) return reply.code(404).send({ error: "Nie ma takiego pacjenta." });
       const phone = rows[0].phone ? normalizePhone(rows[0].phone) : null;
       if (!phone) return reply.code(400).send({ error: "Pacjent nie ma prawidłowego numeru telefonu." });
       const siteId = req.body.siteId ?? null;
       if (siteId && !(await db.query("SELECT 1 FROM sites WHERE id = $1", [siteId])).rowCount) return reply.code(400).send({ error: "Nie ma takiej placówki." });
-      const result = await sendLogged(db, opts.sendSms, phone, text, { kind: "custom", patientId: req.params.id, userId: req.user!.id, siteId });
       // No message text in the change log: it is kept in "Łączność".
-      await audit(db, req.user!.id, "patient.sms", "patient", req.params.id, { sent: result.sent, reason: result.reason });
-      if (!result.sent) return reply.code(502).send({ error: `SMS nie został wysłany: ${result.reason ?? "nieznany błąd bramki"}.` });
+      const log = (changes: object) => audit(db, req.user!.id, "patient.sms", "patient", req.params.id, changes);
+      const sms = await patientTexts.send({
+        to: phone,
+        text,
+        kind: "custom",
+        patientId: req.params.id,
+        userId: req.user!.id,
+        siteId,
+        onResult: (result) => log({ sent: result.sent, reason: result.reason }),
+      });
+      if (sms.state === "failed") return reply.code(502).send({ error: `SMS nie został wysłany: ${sms.reason ?? "nieznany błąd bramki"}.` });
+      if (sms.state === "sending" || sms.repeated) await log({ [sms.state]: true, repeated: sms.repeated });
+      if (sms.state === "sending") return { ok: true, phone, sending: true };
       return { ok: true, phone };
     },
   );
@@ -1274,29 +1287,52 @@ export function buildApp(db: Db, opts: AppOptions = {}): FastifyInstance {
    * Texts the patient the new time of a moved visit, when reception ticked "Powiadom pacjenta".
    * Sent whatever the SMS consent: it is information about their visit, not marketing. Returns the
    * line reception sees; the change log records whether it went, never the text or the number.
+   * With several texts waiting, one whose visit has a newer time by its turn does not go out: the patient
+   * gets the newest time only, and never a time that is no longer true.
    */
   async function notifyMoved(
     userId: number,
     appointmentId: number,
     patientId: number | null,
     next: { startsAt: string; siteId: string },
-    kind: "moved" | "booked" = "moved",
   ): Promise<string> {
+    const log = (sent: boolean, reason?: string) => audit(db, userId, "appointment.notify", "appointment", appointmentId, { channel: "sms", sent, reason });
+    const notSent = (reason = "nieznany błąd bramki") => `SMS nie został wysłany: ${reason}.`;
     const fail = async (reason: string) => {
-      await audit(db, userId, "appointment.notify", "appointment", appointmentId, { channel: "sms", sent: false, reason });
-      return `SMS nie został wysłany: ${reason}.`;
+      await log(false, reason);
+      return notSent(reason);
     };
-    if (!opts.sendSms) return fail("wysyłka SMS nie jest skonfigurowana");
+    if (!patientTexts) return fail("wysyłka SMS nie jest skonfigurowana");
     if (!patientId) return fail("to nie jest wizyta pacjenta");
     const { rows } = await db.query(
       "SELECT p.phone, s.name AS site_name, s.phone AS site_phone FROM patients p, sites s WHERE p.id = $1 AND s.id = $2",
       [patientId, next.siteId],
     );
     if (!rows[0]?.phone) return fail("pacjent nie ma numeru telefonu");
-    const text = movedVisitText(new Date(next.startsAt), rows[0].site_name, (await loadSmsTexts(db))[kind], rows[0].site_phone ?? "");
-    const result = await sendLogged(db, opts.sendSms, rows[0].phone, text, { kind, appointmentId, patientId, userId });
-    if (!result.sent) return fail(result.reason ?? "nieznany błąd bramki");
-    await audit(db, userId, "appointment.notify", "appointment", appointmentId, { channel: "sms", sent: true });
+    const text = movedVisitText(new Date(next.startsAt), rows[0].site_name, (await loadSmsTexts(db)).moved, rows[0].site_phone ?? "");
+    const sms = await patientTexts.send({
+      to: rows[0].phone,
+      text,
+      kind: "moved",
+      appointmentId,
+      patientId,
+      userId,
+      stillWanted: async (outboxId) => {
+        const { rows: now } = await db.query<{ same: boolean; newer: boolean }>(
+          `SELECT starts_at = $2 AND site_id = $3 AND patient_id = $4 AND status NOT IN ('cancelled', 'deleted', 'no_show') AS same,
+                  EXISTS (SELECT 1 FROM sms_outbox WHERE appointment_id = $1 AND kind = 'moved' AND id > $5) AS newer
+             FROM appointments WHERE id = $1`,
+          [appointmentId, next.startsAt, next.siteId, patientId, outboxId],
+        );
+        if (now[0]?.same) return null;
+        return now[0]?.newer
+          ? { reason: "zastąpił go nowszy SMS o tej wizycie", handled: true }
+          : { reason: "wizytę zmieniono lub odwołano przed wysłaniem SMS-a" };
+      },
+      onResult: (result) => log(result.sent, result.sent ? undefined : (result.reason ?? "nieznany błąd bramki")),
+    });
+    if (sms.state === "failed") return notSent(sms.reason);
+    if (sms.state === "sending") return `SMS do pacjenta (${rows[0].phone}) jest wysyłany. Jeśli nie wyjdzie, pojawi się w „Przypomnienia SMS”.`;
     return `Wysłano SMS do pacjenta (${rows[0].phone}).`;
   }
 
@@ -1590,7 +1626,7 @@ export function buildApp(db: Db, opts: AppOptions = {}): FastifyInstance {
       if (confirming) await markBooked(db, req.params.id, req.user!.id);
       const sms = !notifyPatient || note ? undefined
         : confirming ? await holdBookedSms(req.user!.id, req.params.id, next.patientId)
-        : await notifyMoved(req.user!.id, req.params.id, next.patientId, next, "moved");
+        : await notifyMoved(req.user!.id, req.params.id, next.patientId, next);
       return { ok: true, endsAt: next.endsAt, siteId: next.siteId, warnings, ...(sms ? { sms } : {}) };
     },
   );
