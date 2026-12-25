@@ -15,37 +15,62 @@ const visitFmt = new Intl.DateTimeFormat("pl-PL", {
 });
 const dayFmt = new Intl.DateTimeFormat("pl-PL", { timeZone: "Europe/Warsaw", day: "numeric", month: "short", year: "numeric" });
 
+/** Wait before opening a refused stream again; random, so the desks do not all come back at the same moment. */
+const RETRY_MIN_MS = 2_000;
+const RETRY_MAX_MS = 5_000;
+/** A tab hidden this long forgets its calls, so an old one does not flash when the tab is shown again. */
+export const FORGET_MS = 60_000;
+
 /**
- * The calls ringing at reception, as the phone system reports them (src/live-calls.ts). One stream per tab;
- * the browser reconnects by itself, and after a refused or failed stream (session ended, server restarting)
- * it tries again every half minute.
+ * The stream of calls (src/live-calls.ts), open only while the tab is visible: over plain HTTP a browser allows
+ * six connections to a server for all its tabs together, and a stream holds one. A hidden tab gives no sign of
+ * a call anyway, and the server sends the current calls as soon as the stream opens. The browser reconnects a
+ * dropped stream by itself, but not a refused one (session ended, server restarting).
  */
+export function watchCalls(onCalls: (calls: LiveCall[], demo?: boolean) => void): () => void {
+  let source: EventSource | undefined;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const close = () => {
+    clearTimeout(timer);
+    source?.close();
+  };
+  const open = () => {
+    close();
+    if (document.visibilityState === "hidden") {
+      timer = setTimeout(() => onCalls([]), FORGET_MS);
+      return;
+    }
+    const stream = new EventSource("/api/calls/stream");
+    source = stream;
+    stream.onmessage = (e) => {
+      try {
+        const data = JSON.parse(e.data) as { calls: LiveCall[]; demo: boolean };
+        onCalls(data.calls, data.demo);
+      } catch {
+        // A broken message: the next one carries the whole list again.
+      }
+    };
+    stream.onerror = () => {
+      if (stream.readyState !== EventSource.CLOSED) return;
+      timer = setTimeout(open, RETRY_MIN_MS + Math.random() * (RETRY_MAX_MS - RETRY_MIN_MS));
+    };
+  };
+  open();
+  document.addEventListener("visibilitychange", open);
+  window.addEventListener("online", open);
+  return () => {
+    document.removeEventListener("visibilitychange", open);
+    window.removeEventListener("online", open);
+    close();
+  };
+}
+
+/** The calls ringing at reception, as the phone system reports them. */
 export function useLiveCalls(enabled: boolean): { calls: LiveCall[]; demo: boolean } {
   const [state, setState] = useState<{ calls: LiveCall[]; demo: boolean }>({ calls: [], demo: false });
   useEffect(() => {
     if (!enabled || typeof EventSource === "undefined") return;
-    let source: EventSource | null = null;
-    let retry: ReturnType<typeof setTimeout> | undefined;
-    const open = () => {
-      source = new EventSource("/api/calls/stream");
-      source.onmessage = (e) => {
-        try {
-          const data = JSON.parse(e.data) as { calls: LiveCall[]; demo: boolean };
-          setState({ calls: data.calls, demo: data.demo });
-        } catch {
-          // A broken message: the next one carries the whole list again.
-        }
-      };
-      source.onerror = () => {
-        if (source?.readyState !== EventSource.CLOSED) return;
-        retry = setTimeout(open, 30_000);
-      };
-    };
-    open();
-    return () => {
-      clearTimeout(retry);
-      source?.close();
-    };
+    return watchCalls((calls, demo) => setState((was) => ({ calls, demo: demo ?? was.demo })));
   }, [enabled]);
   return state;
 }
