@@ -587,6 +587,44 @@ describe("horarium API", { skip: TEST_DATABASE_URL ? false : "TEST_DATABASE_URL 
     assert.equal(view.userName, "Dr Kowalska");
   });
 
+  test("patient history: own entries only, visits moved away or in the trash, newest first, at most 200", async () => {
+    const [one, two] = (await db.query("INSERT INTO patients (first_name, last_name) VALUES ('Historia', 'Pierwsza'), ('Historia', 'Druga') RETURNING id")).rows.map((r) => r.id as number);
+    const visits = (
+      await db.query(
+        `INSERT INTO appointments (id, site_id, staff_id, patient_id, starts_at, ends_at, overlap_allowed)
+         SELECT 900000 + n, 'turek', (SELECT min(id) FROM staff), $1, '2023-05-01T08:00:00Z', '2023-05-01T08:30:00Z', true
+           FROM generate_series(1, 4) n RETURNING id`,
+        [one],
+      )
+    ).rows.map((r) => r.id as number);
+    const [kept, moved, trashed, removed] = visits;
+    const log = (entity: string, id: number, at: string, times = 1) =>
+      db.query("INSERT INTO audit_log (at, action, entity, entity_id) SELECT $3, 'test', $1, $2 FROM generate_series(1, $4)", [entity, String(id), at, times]);
+    const read = async (id: number) =>
+      (await call("GET", `/api/patients/${id}/history`, "admin")).body as { id: number; at: string; entity: string; entityId: string }[];
+    const keys = async (id: number) => (await read(id)).map((e) => `${e.entity} ${e.entityId}`);
+    assert.deepEqual(await read(one), []);
+
+    // All at the same moment: the entry written last comes first.
+    for (const id of visits) await log("appointment", id, "2023-04-01T08:00:00Z");
+    await log("patient", one, "2023-04-01T08:00:00Z");
+    // Same number, other kind of entry: not this patient's.
+    await log("appointment", one, "2023-04-01T08:00:00Z");
+    await log("patient", kept, "2023-04-01T08:00:00Z");
+    await db.query("UPDATE appointments SET patient_id = $2 WHERE id = $1", [moved, two]);
+    await db.query("UPDATE appointments SET status = 'deleted', deleted_at = now(), deleted_from_status = 'booked' WHERE id = $1", [trashed]);
+    await db.query("DELETE FROM appointments WHERE id = $1", [removed]);
+    assert.deepEqual(await keys(one), [`patient ${one}`, `appointment ${trashed}`, `appointment ${kept}`]);
+    assert.deepEqual(await keys(two), [`appointment ${moved}`]);
+
+    await log("patient", one, "2023-04-02T08:00:00Z", 150);
+    await log("appointment", kept, "2023-04-02T08:00:00Z", 150);
+    const full = await read(one);
+    assert.equal(full.length, 200);
+    assert.deepEqual(full.map((e) => e.id), full.map((e) => e.id).sort((a, b) => b - a));
+    assert.equal(full.filter((e) => e.entity === "appointment").length, 150);
+  });
+
   test("printing a card: logged as a printout, with amounts, never without a login", async () => {
     const patientId = (await call("GET", "/api/patients?q=testowy", "admin")).body[0].id;
     const visit = (await db.query("SELECT id FROM appointments WHERE patient_id = $1 ORDER BY id LIMIT 1", [patientId])).rows[0];
