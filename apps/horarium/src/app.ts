@@ -73,6 +73,8 @@ export const MAX_ATTACHMENT_MB = 20;
 const MAX_ATTACHMENT_BYTES = MAX_ATTACHMENT_MB * 1024 * 1024;
 /** Image types the browser shows as a photo on the card (and opens inline). */
 const PHOTO_TYPES = /^image\/(png|jpeg|gif|webp)$/;
+/** Largest thumbnail the card may store beside a photo (web/src/lib/thumbnails.ts says the same). */
+export const MAX_THUMBNAIL_BYTES = 128 * 1024;
 
 /** Name, type and kind of an uploaded file, from what the browser said about it. */
 export function attachmentUpload(q: { name: string; type?: string; description?: string }) {
@@ -710,7 +712,8 @@ export function buildApp(db: Db, opts: AppOptions = {}): FastifyInstance {
         loadDentalEntries(db, req.params.id),
         loadPhoneConsultations(db, req.params.id),
         db.query(
-          `SELECT f.id, f.kind, f.name, f.content_type, f.size, f.description, f.added_at, f.added_by, u.name AS added_by_name
+          `SELECT f.id, f.kind, f.name, f.content_type, f.size, f.description, f.added_at, f.added_by, u.name AS added_by_name,
+                  f.thumbnail IS NOT NULL AS has_thumbnail
              FROM patient_attachments f LEFT JOIN users u ON u.id = f.added_by
             WHERE f.patient_id = $1 ORDER BY f.added_at DESC, f.id DESC`,
           [req.params.id],
@@ -731,6 +734,7 @@ export function buildApp(db: Db, opts: AppOptions = {}): FastifyInstance {
           addedAt: (f.added_at as Date).toISOString(),
           addedById: f.added_by ?? null,
           addedByName: f.added_by_name ?? null,
+          hasThumbnail: f.has_thumbnail,
         })),
       };
     };
@@ -743,8 +747,9 @@ export function buildApp(db: Db, opts: AppOptions = {}): FastifyInstance {
   // The same card for the printout ("Drukuj"), logged as a print: a paper copy leaves the system.
   app.get<{ Params: { id: number } }>("/api/patients/:id/print", cardRoute, patientCard("patient.print"));
 
-  // A photo or file from the card. Opening one is logged like opening the card.
-  app.get<{ Params: { id: number; attachmentId: number }; Querystring: { download?: string } }>(
+  // A photo or file from the card. Opening one is logged like opening the card. `?thumbnail` answers with the
+  // small picture for the card's tile, logged the same way; a photo without one answers with the original.
+  app.get<{ Params: { id: number; attachmentId: number }; Querystring: { download?: string; thumbnail?: string } }>(
     "/api/patients/:id/attachments/:attachmentId",
     {
       config: { access: "staff", audited: true },
@@ -753,22 +758,28 @@ export function buildApp(db: Db, opts: AppOptions = {}): FastifyInstance {
     },
     async (req, reply) => {
       const { rows } = await db.query(
-        "SELECT name, content_type, data FROM patient_attachments WHERE id = $1 AND patient_id = $2",
-        [req.params.attachmentId, req.params.id],
+        `SELECT name, content_type, CASE WHEN $3 THEN thumbnail END AS thumbnail,
+                CASE WHEN $3 AND thumbnail IS NOT NULL THEN NULL ELSE data END AS data
+           FROM patient_attachments WHERE id = $1 AND patient_id = $2`,
+        [req.params.attachmentId, req.params.id, req.query.thumbnail !== undefined && req.query.download === undefined],
       );
       if (!rows[0]) return reply.code(404).send({ error: "Nie ma takiego pliku." });
+      // Named as what it is, so a tile saved from the browser is not mistaken for the photo.
+      const file = rows[0].thumbnail
+        ? { name: `miniatura ${rows[0].name}.jpg`, content_type: "image/jpeg", data: rows[0].thumbnail }
+        : rows[0];
       await audit(db, req.user!.id, "patient.attachment_view", "patient", req.params.id, { attachmentId: req.params.attachmentId });
       // Only images and PDFs open in the browser; anything else is downloaded, never rendered.
-      const inline = req.query.download === undefined && /^(image\/(png|jpeg|gif|webp)|application\/pdf)$/.test(rows[0].content_type);
+      const inline = req.query.download === undefined && /^(image\/(png|jpeg|gif|webp)|application\/pdf)$/.test(file.content_type);
       return reply
-        .header("content-type", rows[0].content_type)
+        .header("content-type", file.content_type)
         .header("x-content-type-options", "nosniff")
         .header("cache-control", "private, no-store")
         .header(
           "content-disposition",
-          `${inline ? "inline" : "attachment"}; filename*=UTF-8''${encodeURIComponent(rows[0].name)}`,
+          `${inline ? "inline" : "attachment"}; filename*=UTF-8''${encodeURIComponent(file.name)}`,
         )
-        .send(rows[0].data);
+        .send(file.data);
     },
   );
 
@@ -812,6 +823,30 @@ export function buildApp(db: Db, opts: AppOptions = {}): FastifyInstance {
         size: req.body.length,
       });
       return reply.code(201).send({ id: rows[0].id });
+    },
+  );
+
+  // The thumbnail of a photo, made by the browser that has just uploaded it (raw JPEG bytes as the body). Only the
+  // person who added the photo sends it, once; it is kept beside the original and never replaces it.
+  app.put<{ Params: { id: number; attachmentId: number }; Body: Buffer }>(
+    "/api/patients/:id/attachments/:attachmentId/thumbnail",
+    {
+      config: { access: "staff", audited: true },
+      preHandler: guard(ALL),
+      bodyLimit: MAX_THUMBNAIL_BYTES,
+      schema: { params: { type: "object", properties: { id: { type: "integer" }, attachmentId: { type: "integer" } } } },
+    },
+    async (req, reply) => {
+      const isJpeg = Buffer.isBuffer(req.body) && req.body.subarray(0, 3).equals(Buffer.from([0xff, 0xd8, 0xff]));
+      if (!isJpeg) return reply.code(400).send({ error: "Miniatura musi być plikiem JPEG." });
+      const { rowCount } = await db.query(
+        `UPDATE patient_attachments SET thumbnail = $3
+          WHERE id = $1 AND patient_id = $2 AND added_by = $4 AND kind = 'photo' AND thumbnail IS NULL`,
+        [req.params.attachmentId, req.params.id, req.body, req.user!.id],
+      );
+      if (!rowCount) return reply.code(404).send({ error: "Nie ma takiego zdjęcia bez miniatury." });
+      await audit(db, req.user!.id, "patient.attachment_thumbnail", "patient", req.params.id, { attachmentId: req.params.attachmentId });
+      return { ok: true };
     },
   );
 

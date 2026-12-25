@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { after, before, describe, test } from "node:test";
 import type { FastifyInstance } from "fastify";
-import { attachmentUpload, buildApp, MAX_ATTACHMENT_MB } from "./app.js";
+import { attachmentUpload, buildApp, MAX_ATTACHMENT_MB, MAX_THUMBNAIL_BYTES } from "./app.js";
 import { createUser } from "./auth.js";
 import type { Db } from "./db.js";
 import { freshDb, TEST_DATABASE_URL } from "./test-db.js";
@@ -130,5 +130,67 @@ describe("files added to the patient card", { skip: TEST_DATABASE_URL ? false : 
     assert.equal((await remove("admin", 999999)).statusCode, 404);
     const deleted = await db.query("SELECT count(*)::int AS n FROM audit_log WHERE action = 'patient.attachment_delete'");
     assert.equal(deleted.rows[0].n, 2);
+  });
+
+  test("a photo's thumbnail is kept beside it: checked, stored once, logged like the photo, gone with it", async () => {
+    const photo = Buffer.concat([Buffer.from("89504e470d0a1a0a", "hex"), Buffer.alloc(300_000, 7)]);
+    const jpeg = (fill: number, size = 2000) => Buffer.concat([Buffer.from("ffd8ffe0", "hex"), Buffer.alloc(size - 4, fill)]);
+    const id = (await upload("recepcja", photo, `name=${encodeURIComponent("uśmiech.png")}&type=image%2Fpng`)).json().id;
+    const headers = { authorization: `Bearer ${tokens.recepcja}` };
+    const get = (query = "", of = patientId) =>
+      app.inject({ method: "GET", url: `/api/patients/${of}/attachments/${id}${query}`, headers });
+    const put = (body: Buffer, attachmentId = id, of = patientId, who: Record<string, string> = headers) =>
+      app.inject({
+        method: "PUT",
+        url: `/api/patients/${of}/attachments/${attachmentId}/thumbnail`,
+        headers: { ...who, "content-type": "application/octet-stream" },
+        payload: body,
+      });
+    const onCard = async () => (await card()).attachments.find((a: { id: number }) => a.id === id);
+    const count = async (action: string) =>
+      (await db.query("SELECT count(*)::int AS n FROM audit_log WHERE action = $1 AND changes = $2", [action, { attachmentId: id }])).rows[0].n;
+
+    assert.equal((await onCard()).hasThumbnail, false);
+    assert.ok((await get("?thumbnail")).rawPayload.equals(photo), "without a thumbnail: the original");
+
+    assert.equal((await put(jpeg(1), id, patientId, {})).statusCode, 401);
+    assert.equal((await put(photo.subarray(0, 2000))).statusCode, 400);
+    assert.equal((await put(Buffer.alloc(0))).statusCode, 400);
+    assert.equal((await put(jpeg(1, MAX_THUMBNAIL_BYTES + 1))).statusCode, 413);
+    assert.equal((await put(jpeg(1), id, patientId + 1)).statusCode, 404);
+    const file = (await upload("recepcja", Buffer.from("x"), "name=a.txt")).json().id;
+    assert.equal((await put(jpeg(1), file)).statusCode, 404);
+    assert.equal((await put(jpeg(1), id, patientId, { authorization: `Bearer ${tokens.admin}` })).statusCode, 404, "someone else's photo");
+    const versum = await db.query(
+      "INSERT INTO patient_attachments (patient_id, kind, name, size, data) VALUES ($1, 'photo', 'z-versum.jpg', 1, 'x') RETURNING id",
+      [patientId],
+    );
+    assert.equal((await put(jpeg(1), versum.rows[0].id)).statusCode, 404, "a photo from Versum");
+    assert.equal((await onCard()).hasThumbnail, false);
+
+    assert.equal((await put(jpeg(1))).statusCode, 200);
+    assert.equal((await put(jpeg(2))).statusCode, 404, "the first one stays");
+    assert.equal(await count("patient.attachment_thumbnail"), 1);
+    const listed = await onCard();
+    assert.equal(listed.hasThumbnail, true);
+    assert.equal(listed.size, photo.length);
+
+    const viewed = await count("patient.attachment_view");
+    const small = await get("?thumbnail");
+    assert.ok(small.rawPayload.equals(jpeg(1)));
+    assert.equal(small.headers["content-type"], "image/jpeg");
+    assert.equal(small.headers["cache-control"], "private, no-store");
+    assert.equal(small.headers["x-content-type-options"], "nosniff");
+    assert.equal(await count("patient.attachment_view"), viewed + 1);
+    for (const query of ["", "?download", "?download&thumbnail"]) {
+      const original = await get(query);
+      assert.ok(original.rawPayload.equals(photo), `original for "${query}"`);
+      assert.equal(original.headers["content-type"], "image/png");
+    }
+    assert.equal((await get("?thumbnail", patientId + 1)).statusCode, 404);
+    assert.equal((await app.inject({ method: "GET", url: `/api/patients/${patientId}/attachments/${id}?thumbnail` })).statusCode, 401);
+
+    assert.equal((await remove("recepcja", id)).statusCode, 200);
+    assert.equal((await get("?thumbnail")).statusCode, 404);
   });
 });
