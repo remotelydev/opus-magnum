@@ -219,6 +219,16 @@ describe("texts sent in the background", { skip: TEST_DATABASE_URL ? false : "TE
     assert.equal((await list())[0].kind, "cancelled");
   });
 
+  test("a visit the bot cancelled and reception restored: the patient does not hear it is cancelled", async () => {
+    await call("POST", `/api/patients/${patient}/sms`, { text: "Zajmuje bramkę." });
+    await call("POST", `/api/bot/visits/${visit}/cancel`, { phone: "600100200", name: "Testowa" }, { "x-bot-key": KEY });
+    await call("PATCH", `/api/appointments/${visit}`, { status: "booked" });
+    await gateway.confirm();
+    await settled();
+    assert.equal(gateway.texts.length, 1);
+    assert.match((await list())[0].reason, /przywrócono/);
+  });
+
   test("a plan reminder is noted as a contact only once it went out", async () => {
     const plan = (await db.query("INSERT INTO treatment_plans (patient_id, title) VALUES ($1, 'Implant') RETURNING id", [patient])).rows[0].id;
     const contacts = async () => (await db.query("SELECT 1 FROM treatment_plan_contacts WHERE plan_id = $1", [plan])).rowCount;
