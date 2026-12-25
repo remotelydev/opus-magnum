@@ -3,6 +3,7 @@
 // Everyone else gets 403 and the screens do not show them.
 import type { FastifyInstance, FastifyReply, FastifyRequest, preHandlerAsyncHookHandler } from "fastify";
 import { audit, type Db } from "./db.js";
+import { paidPerVisit } from "./statistics.js";
 
 const TZ = "Europe/Warsaw";
 const ALL_SITES = "all";
@@ -31,10 +32,6 @@ const WINDOW = `a.status = 'done' AND a.patient_id IS NOT NULL
   AND a.starts_at < ($2::date + 1)::timestamp AT TIME ZONE '${TZ}'
   AND ($3 = '${ALL_SITES}' OR a.site_id = $3)`;
 
-/** What was paid per visit. */
-const PAID = `LEFT JOIN (SELECT appointment_id, sum(amount) AS amount FROM appointment_payments GROUP BY 1) pay
-  ON pay.appointment_id = a.id`;
-
 function checkRange(q: Range, reply: FastifyReply): boolean {
   const days = (Date.parse(q.to) - Date.parse(q.from)) / 86_400_000;
   if (days < 0) {
@@ -62,7 +59,7 @@ export function registerHiddenReports(app: FastifyInstance, db: Db, guards: { hi
                 count(DISTINCT a.patient_id)::int AS patients,
                 count(*)::int AS visits,
                 coalesce(sum(pay.amount), 0)::float AS revenue
-           FROM appointments a JOIN patients p ON p.id = a.patient_id ${PAID}
+           FROM appointments a JOIN patients p ON p.id = a.patient_id ${paidPerVisit(req.query)}
           WHERE ${WINDOW}
           GROUP BY 1 ORDER BY 2 DESC, 1`,
         [req.query.from, req.query.to, req.query.site],
@@ -116,7 +113,7 @@ export function registerHiddenReports(app: FastifyInstance, db: Db, guards: { hi
         `SELECT a.staff_id, a.site_id, count(*)::int AS visits,
                 coalesce(sum(pay.amount), 0)::float AS revenue,
                 coalesce(max(sc.rate), 0)::float AS rate
-           FROM appointments a ${PAID}
+           FROM appointments a ${paidPerVisit(req.query)}
            LEFT JOIN staff_commissions sc ON sc.staff_id = a.staff_id
           WHERE ${WINDOW}
           GROUP BY 1, 2`,

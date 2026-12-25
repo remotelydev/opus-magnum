@@ -120,4 +120,55 @@ describe("hidden reports: client origins and commissions", { skip: TEST_DATABASE
       { staffId: drB, siteId: "turek", visits: 2, revenue: 600, rate: 0, commission: 0 },
     ]);
   });
+
+  test("money of the visits in the range only: split, unpaid, zero, cancelled, deleted and the clinic's midnight", async () => {
+    // A January day in Poland runs from 23:00 to 23:00 UTC.
+    const visit = async (startsAt: string, status: string, amounts: number[], source = "desk", site = "turek") => {
+      const { rows } = await db.query<{ id: number }>(
+        `INSERT INTO appointments (site_id, staff_id, patient_id, starts_at, ends_at, status, source)
+         VALUES ($1, $2, $3, $4::timestamptz, $4::timestamptz + interval '1 min', $5, $6) RETURNING id`,
+        [site, drA, anna, startsAt, status, source],
+      );
+      for (const [i, amount] of amounts.entries()) {
+        await db.query("INSERT INTO appointment_payments (appointment_id, method, amount, source) VALUES ($1, $2, $3, $4)", [
+          rows[0].id, i ? "card" : "cash", amount, source,
+        ]);
+      }
+    };
+    await visit("2027-01-12T22:59:00Z", "done", [1000]); // the evening before
+    await visit("2027-01-12T23:00:00Z", "done", [100.1, 50.25]); // first moment of the day, cash and card
+    await visit("2027-01-13T09:00:00Z", "done", []); // nothing paid
+    await visit("2027-01-13T10:00:00Z", "done", [0]);
+    await visit("2027-01-13T11:00:00Z", "done", [20.2, 0.03], "import", "poddebice");
+    await visit("2027-01-13T12:00:00Z", "cancelled", [2000]);
+    await visit("2027-01-13T13:00:00Z", "deleted", [3000]);
+    await visit("2027-01-13T23:00:00Z", "done", [4000]); // the next day
+
+    const get = async (report: string, site: string) =>
+      (await call("GET", `/api/stats/${report}?site=${site}&from=2027-01-13&to=2027-01-13`, "bartosz")).body;
+    const financial = await get("financial", "all");
+    assert.deepEqual(financial.totals, { visits: 4, minutes: 4, revenue: 170.58 });
+    assert.deepEqual(
+      financial.methods.map((m: { method: string; amount: number }) => [m.method, m.amount]),
+      [["cash", 120.3], ["card", 50.28]],
+    );
+    assert.deepEqual((await get("financial", "turek")).totals, { visits: 3, minutes: 3, revenue: 150.35 });
+    const commissions = await get("commissions", "all");
+    assert.deepEqual(
+      commissions.map((r: { siteId: string; visits: number; revenue: number }) => [r.siteId, r.visits, r.revenue]).sort(),
+      [["poddebice", 1, 20.23], ["turek", 3, 150.35]],
+    );
+    assert.deepEqual(await get("origins", "all"), [{ origin: "Facebook", patients: 1, visits: 4, revenue: 170.58, average: 170.58 }]);
+
+    // Over a year the payments are totalled another way: the empty years before must not change the money.
+    for (const report of ["financial", "commissions", "origins"]) {
+      const rows = async (from: string) => {
+        const { body } = await call("GET", `/api/stats/${report}?site=all&from=${from}&to=2027-01-13`, "bartosz");
+        return (body.staff ?? body).map((r: unknown) => JSON.stringify(r)).sort();
+      };
+      const long = await rows("2024-06-01");
+      assert.ok(long.length > 0);
+      assert.deepEqual(long, await rows("2026-06-01"), report);
+    }
+  });
 });
