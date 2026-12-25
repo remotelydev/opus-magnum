@@ -1,8 +1,9 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, describe, test } from "node:test";
+import { gzipSync } from "node:zlib";
 import type { FastifyInstance } from "fastify";
 import { buildApp } from "./app.js";
 import { createUser } from "./auth.js";
@@ -61,6 +62,43 @@ describe("horarium API", { skip: TEST_DATABASE_URL ? false : "TEST_DATABASE_URL 
     assert.equal((await get("/api/nope")).statusCode, 404);
     assert.doesNotMatch((await get("/..%2f..%2fetc/passwd")).body, /root:/);
     assert.equal((await withUi.inject({ method: "GET", url: "/api/patients" })).statusCode, 401);
+    await withUi.close();
+  });
+
+  test("the UI's hashed files are kept by the browser and sent compressed, the page itself is checked every time", async () => {
+    const webRoot = mkdtempSync(join(tmpdir(), "horarium-web-"));
+    mkdirSync(join(webRoot, "assets"));
+    writeFileSync(join(webRoot, "index.html"), "<title>Horarium</title>");
+    writeFileSync(join(webRoot, "assets/index-abc.js"), "console.log(1)");
+    writeFileSync(join(webRoot, "assets/index-abc.js.gz"), gzipSync("console.log(1)"));
+    const withUi = buildApp(db, { webRoot });
+    const get = (url: string, headers = {}) => withUi.inject({ method: "GET", url, headers });
+    const forever = "public, max-age=31536000, immutable";
+
+    const plain = await get("/assets/index-abc.js");
+    assert.equal(plain.headers["cache-control"], forever);
+    assert.equal(plain.headers["content-encoding"], undefined);
+    assert.equal(plain.body, "console.log(1)");
+    const gzip = await get("/assets/index-abc.js", { "accept-encoding": "gzip" });
+    assert.equal(gzip.headers["cache-control"], forever);
+    assert.equal(gzip.headers["content-encoding"], "gzip");
+    assert.match(String(gzip.headers["content-type"]), /javascript/);
+    assert.match(String(gzip.headers.vary), /accept-encoding/i);
+    assert.deepEqual(gzip.rawPayload, gzipSync("console.log(1)"));
+
+    for (const url of ["/", "/index.html", "/terminarz"]) {
+      const page = await get(url, { "accept-encoding": "gzip" });
+      assert.equal(page.statusCode, 200);
+      assert.equal(page.headers["cache-control"], "no-cache");
+      const again = await get(url, { "if-none-match": String(page.headers.etag) });
+      assert.equal(again.statusCode, 304);
+    }
+
+    // A tab opened before a deploy may ask for a file of the previous build.
+    const gone = await get("/assets/index-old.js", { "accept-encoding": "gzip" });
+    assert.equal(gone.statusCode, 404);
+    assert.equal(gone.headers["cache-control"], "no-store");
+    assert.doesNotMatch(gone.body, /<title>/);
     await withUi.close();
   });
 
