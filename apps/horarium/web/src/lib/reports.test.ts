@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { currentPeriod, describePeriod, formatDate, formatDuration, parseDate, percent, periodRange, stepPeriod, switchUnit, toCsv } from "./reports.ts";
+import { currentPeriod, describePeriod, formatCashTime, formatDate, formatDuration, parseDate, percent, periodRange, stepPeriod, switchUnit, toCsv } from "./reports.ts";
 
 test("periodRange: full weeks from Monday, months and years; the running one ends today", () => {
   const today = "2026-12-13";
@@ -71,6 +71,17 @@ test("formatDuration and percent read like Versum", () => {
   assert.equal(formatDuration(45), "45 min");
   assert.equal(percent(1, 8), "12,5%");
   assert.equal(percent(1, 0), "—");
+});
+
+test("formatCashTime: the same text as toLocaleString, on days when the clocks change too", () => {
+  assert.equal(formatCashTime("2026-12-01T07:30:00.000Z"), "1.12.2026, 08:30");
+  for (const day of ["2026-01-01", "2026-03-29", "2026-07-09", "2026-10-25", "2026-12-31"]) {
+    for (let min = 0; min < 24 * 60; min += 15) {
+      const at = new Date(Date.parse(`${day}T00:00:00Z`) + min * 60_000);
+      const expected = at.toLocaleString("pl-PL", { timeZone: "Europe/Warsaw", dateStyle: "short", timeStyle: "short" });
+      assert.equal(formatCashTime(at.toISOString()), expected);
+    }
+  }
 });
 
 test("toCsv: semicolons, decimal commas, quoted text, BOM", () => {

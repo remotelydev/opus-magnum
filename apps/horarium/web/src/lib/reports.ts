@@ -165,6 +165,11 @@ export function formatDuration(minutes: number): string {
   return m ? `${h} h ${m} min` : `${h} h`;
 }
 
+const cashTimeFmt = new Intl.DateTimeFormat("pl-PL", { timeZone: "Europe/Warsaw", dateStyle: "short", timeStyle: "short" });
+
+/** "1.12.2026, 08:30". One formatter for all rows: toLocaleString with options builds a new one per call. */
+export const formatCashTime = (iso: string) => cashTimeFmt.format(new Date(iso));
+
 /** "12,5%"; a dash when there is nothing to divide by. */
 export function percent(part: number, whole: number): string {
   if (!whole) return "—";
