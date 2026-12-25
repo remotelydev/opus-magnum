@@ -130,6 +130,14 @@ describe("live calls (routes)", { skip: TEST_DATABASE_URL ? false : "TEST_DATABA
     );
   });
 
+  test("a stream opened later starts with the calls as they are now, also one that ended meanwhile", async () => {
+    const first = async () => (await stream(app, "reception", 1)).events[0].calls.map((c) => [c.id, c.state]);
+    await post({ id: "late", site: "turek", caller: "+48600111333", state: "ringing" });
+    assert.deepEqual((await first()).at(-1), ["late", "ringing"]);
+    await post({ id: "late", site: "turek", caller: "+48600111333", state: "ended" });
+    assert.deepEqual((await first()).at(-1), ["late", "ended"]);
+  });
+
   test("only reception sees it; admins and doctors do not", async () => {
     assert.equal((await stream(app, "admin", 1)).status, 403);
     assert.equal((await stream(app, "doctor", 1)).status, 403);

@@ -15,10 +15,10 @@ const visitFmt = new Intl.DateTimeFormat("pl-PL", {
 });
 const dayFmt = new Intl.DateTimeFormat("pl-PL", { timeZone: "Europe/Warsaw", day: "numeric", month: "short", year: "numeric" });
 
-/** Wait before opening a refused stream again; random, so the desks do not all come back at the same moment. */
-const RETRY_MIN_MS = 2_000;
-const RETRY_MAX_MS = 5_000;
-/** A tab hidden this long forgets its calls, so an old one does not flash when the tab is shown again. */
+/** Longest wait before opening a refused stream again: doubles from the first to the last while refused. */
+const RETRY_FIRST_MS = 5_000;
+const RETRY_LAST_MS = 30_000;
+/** Calls the server has not confirmed for this long since the tab was hidden go away: they may be long over. */
 export const FORGET_MS = 60_000;
 
 /**
@@ -29,20 +29,20 @@ export const FORGET_MS = 60_000;
  */
 export function watchCalls(onCalls: (calls: LiveCall[], demo?: boolean) => void): () => void {
   let source: EventSource | undefined;
-  let timer: ReturnType<typeof setTimeout> | undefined;
+  let retry: ReturnType<typeof setTimeout> | undefined;
+  let forget: ReturnType<typeof setTimeout> | undefined;
+  let refused = 0;
   const close = () => {
-    clearTimeout(timer);
+    clearTimeout(retry);
     source?.close();
   };
   const open = () => {
     close();
-    if (document.visibilityState === "hidden") {
-      timer = setTimeout(() => onCalls([]), FORGET_MS);
-      return;
-    }
     const stream = new EventSource("/api/calls/stream");
     source = stream;
     stream.onmessage = (e) => {
+      refused = 0;
+      clearTimeout(forget);
       try {
         const data = JSON.parse(e.data) as { calls: LiveCall[]; demo: boolean };
         onCalls(data.calls, data.demo);
@@ -52,15 +52,25 @@ export function watchCalls(onCalls: (calls: LiveCall[], demo?: boolean) => void)
     };
     stream.onerror = () => {
       if (stream.readyState !== EventSource.CLOSED) return;
-      timer = setTimeout(open, RETRY_MIN_MS + Math.random() * (RETRY_MAX_MS - RETRY_MIN_MS));
+      // Random, so the desks do not all come back at the same moment.
+      const longest = Math.min(RETRY_LAST_MS, RETRY_FIRST_MS * 2 ** refused++);
+      retry = setTimeout(open, longest * (0.4 + 0.6 * Math.random()));
     };
   };
-  open();
-  document.addEventListener("visibilitychange", open);
-  window.addEventListener("online", open);
+  const follow = () => {
+    refused = 0;
+    if (document.visibilityState !== "hidden") return open();
+    close();
+    clearTimeout(forget);
+    forget = setTimeout(() => onCalls([]), FORGET_MS);
+  };
+  follow();
+  document.addEventListener("visibilitychange", follow);
+  window.addEventListener("online", follow);
   return () => {
-    document.removeEventListener("visibilitychange", open);
-    window.removeEventListener("online", open);
+    document.removeEventListener("visibilitychange", follow);
+    window.removeEventListener("online", follow);
+    clearTimeout(forget);
     close();
   };
 }

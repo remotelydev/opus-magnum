@@ -32,6 +32,7 @@ const show = (visibilityState: "visible" | "hidden") => {
   doc.visibilityState = visibilityState;
   doc.dispatchEvent(new Event("visibilitychange"));
 };
+const send = (calls: object[]) => FakeSource.all.at(-1)?.onmessage?.({ data: JSON.stringify({ calls, demo: false }) });
 const start = () => {
   stop = watchCalls((calls) => seen.push(calls.length));
 };
@@ -65,17 +66,26 @@ test("only a visible tab holds a stream, and it opens at once when the tab is sh
   assert.equal(openStreams(), 1);
 });
 
-test("a short look at another tab keeps the calls on screen, a long one forgets them", () => {
+test("a call stays on screen over a short look at another tab, and goes when the server does not confirm it", () => {
   start();
-  FakeSource.all[0].onmessage?.({ data: JSON.stringify({ calls: [{}], demo: false }) });
+  send([{}]);
   show("hidden");
   mock.timers.tick(FORGET_MS - 1);
-  show("visible");
-  mock.timers.tick(FORGET_MS);
   assert.deepEqual(seen, [1]);
+  show("visible");
+  send([{}]);
+  mock.timers.tick(FORGET_MS);
+  assert.deepEqual(seen, [1, 1], "confirmed on return");
   show("hidden");
   mock.timers.tick(FORGET_MS);
-  assert.deepEqual(seen, [1, 0]);
+  assert.deepEqual(seen, [1, 1, 0], "hidden for long");
+  show("visible");
+  send([{}]);
+  show("hidden");
+  show("visible");
+  FakeSource.all.at(-1)?.fail(2);
+  mock.timers.tick(FORGET_MS);
+  assert.deepEqual(seen, [1, 1, 0, 1, 0], "back, but the server does not answer");
 });
 
 test("a refused stream is tried again after 2 to 5 s, a dropped one is left to the browser", () => {
@@ -92,6 +102,29 @@ test("a refused stream is tried again after 2 to 5 s, a dropped one is left to t
   show("hidden");
   mock.timers.tick(30_000);
   assert.equal(FakeSource.all.length, 2, "a hidden tab does not retry");
+});
+
+test("a long refusal is asked about less and less, at most about every half minute", () => {
+  start();
+  let at = 0;
+  const gaps: number[] = [];
+  for (let ms = 0; ms < 3_600_000; ms += 1000) {
+    const last = FakeSource.all.at(-1);
+    if (last?.readyState !== 2) {
+      gaps.push(ms - at);
+      at = ms;
+      last?.fail(2);
+    }
+    mock.timers.tick(1000);
+  }
+  assert.ok(gaps.slice(5).every((g) => g >= 12_000 && g <= 31_000), gaps.join());
+  FakeSource.all.at(-1)?.fail(2);
+  show("visible");
+  const n = FakeSource.all.length;
+  send([]);
+  FakeSource.all.at(-1)?.fail(2);
+  mock.timers.tick(5_000);
+  assert.equal(FakeSource.all.length, n + 1, "once it worked, the first wait is short again");
 });
 
 test("back online the stream opens anew, and nothing is left after the page lets go", () => {
