@@ -7,7 +7,7 @@
 // Cloudflare Tunnel (deploy/caddy/Caddyfile.tunnel): the bot runs next to Horarium on the clinic server.
 import { timingSafeEqual } from "node:crypto";
 import type { FastifyInstance, FastifyReply, FastifyRequest, preHandlerAsyncHookHandler } from "fastify";
-import { audit, type Db } from "./db.js";
+import { audit, visitOverlaps, type Db } from "./db.js";
 import { normalizePhone } from "./phone.js";
 import { cancelledText, loadSmsTexts, sendLogged } from "./reminders.js";
 import { startCallCheck, type CallAsk } from "./call-checks.js";
@@ -268,7 +268,7 @@ async function busyPeriods(db: Db, site: string, ids: number[], from: number, to
   const { rows } = await db.query<{ staff_id: number; starts_at: Date; ends_at: Date }>(
     `SELECT a.staff_id, a.starts_at, a.ends_at FROM appointments a JOIN staff st ON st.id = a.staff_id
       WHERE a.staff_id = ANY($1) AND a.kind = 'visit' AND a.status NOT IN ('cancelled', 'no_show', 'deleted')
-        AND a.starts_at < $3 AND a.ends_at > $2 AND (st.kind <> 'calendar' OR a.site_id = $4)
+        AND ${visitOverlaps("$2", "$3")} AND (st.kind <> 'calendar' OR a.site_id = $4)
      UNION ALL
      SELECT staff_id, starts_at, ends_at FROM schedules
       WHERE staff_id = ANY($1) AND kind = 'absence' AND starts_at < $3 AND ends_at > $2`,

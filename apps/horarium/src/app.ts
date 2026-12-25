@@ -16,7 +16,7 @@ import {
   type Role,
   type User,
 } from "./auth.js";
-import { audit, type Db } from "./db.js";
+import { audit, visitOverlaps, type Db } from "./db.js";
 import { visitHistory } from "./visit-history.js";
 import { registerHiddenReports } from "./hidden-reports.js";
 import { registerIntake } from "./intake.js";
@@ -1229,9 +1229,9 @@ export function buildApp(db: Db, opts: AppOptions = {}): FastifyInstance {
       }
       const { rows } = await db.query(
         `${APPOINTMENT_SELECT}
-          WHERE ($1 = '${ALL_SITES}' OR a.site_id = $1) AND a.starts_at < $3 AND a.ends_at > $2 AND ($4::int IS NULL OR a.staff_id = $4)
+          WHERE ($1 = '${ALL_SITES}' OR a.site_id = $1) AND ${visitOverlaps("$2", "$3")} AND ($4::int IS NULL OR a.staff_id = $4)
             AND a.status <> 'deleted'
-          ORDER BY a.starts_at`,
+          ORDER BY a.starts_at, a.id`,
         [site, from, to, staffId ?? null],
       );
       const appointments: Record<string, unknown>[] = rows.map(appointmentRow);
@@ -1327,7 +1327,7 @@ export function buildApp(db: Db, opts: AppOptions = {}): FastifyInstance {
     // clash only with visits in the same clinic.
     const { rowCount } = await db.query(
       `SELECT 1 FROM appointments a
-        WHERE a.staff_id = $1 AND a.starts_at < $3 AND a.ends_at > $2 AND ($4::int IS NULL OR a.id <> $4) AND a.kind = 'visit'
+        WHERE a.staff_id = $1 AND ${visitOverlaps("$2", "$3")} AND ($4::int IS NULL OR a.id <> $4) AND a.kind = 'visit'
           AND a.status NOT IN ('cancelled', 'no_show', 'deleted')
           AND (a.site_id = $5 OR NOT EXISTS (SELECT 1 FROM staff st WHERE st.id = $1 AND st.kind = 'calendar'))
         LIMIT 1`,
