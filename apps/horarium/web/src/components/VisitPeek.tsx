@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, type PointerEvent } from "react";
+import { useCallback, useEffect, useImperativeHandle, useLayoutEffect, useRef, useState, type PointerEvent, type Ref } from "react";
 import { createPortal } from "react-dom";
 import { PAYMENT_METHOD_LABEL, SMS_REMINDER_LABEL, STATUS_LABEL, type Appointment, type Payment, type PaymentMethod } from "../lib/api.ts";
 import { formatMoney } from "../lib/money.ts";
@@ -11,32 +11,24 @@ const CARD_WIDTH = 288;
 const GAP = 8;
 
 type Peek = { a: Appointment; rect: DOMRect };
+type PeekHandle = { show: (peek: Peek | null) => void };
 
 /**
  * "Dymek" over a calendar visit, as doctors asked: resting the mouse on a visit shows its whole
  * description (short visits have no room for it on the tile); moving off hides it. Mouse only: a tap
  * on a touch screen opens the visit as before. Hidden while dragging, scrolling or after a click.
+ *
+ * Give `card` to VisitPeekCard as its ref. The card holds what it shows, so the calendar under it is not drawn again.
  */
 export function useVisitPeek() {
-  const [peek, setPeek] = useState<Peek | null>(null);
+  const card = useRef<PeekHandle>(null);
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const hide = useCallback(() => {
     if (timer.current) clearTimeout(timer.current);
     timer.current = null;
-    setPeek(null);
+    card.current?.show(null);
   }, []);
-
-  useEffect(() => {
-    if (!peek) return;
-    // The card is placed against the tile once; a scroll would leave it behind, so it goes.
-    window.addEventListener("scroll", hide, true);
-    window.addEventListener("blur", hide);
-    return () => {
-      window.removeEventListener("scroll", hide, true);
-      window.removeEventListener("blur", hide);
-    };
-  }, [peek, hide]);
 
   useEffect(() => () => {
     if (timer.current) clearTimeout(timer.current);
@@ -47,26 +39,40 @@ export function useVisitPeek() {
       if (e.pointerType !== "mouse" || e.buttons) return;
       const el = e.currentTarget;
       if (timer.current) clearTimeout(timer.current);
-      timer.current = setTimeout(() => setPeek({ a, rect: el.getBoundingClientRect() }), PEEK_DELAY_MS);
+      timer.current = setTimeout(() => card.current?.show({ a, rect: el.getBoundingClientRect() }), PEEK_DELAY_MS);
     },
     onPointerLeave: hide,
     onPointerDown: hide,
   });
 
-  return { peek, bind, hide };
+  return { card, bind, hide };
 }
 
 interface CardProps {
-  peek: Peek | null;
+  ref: Ref<PeekHandle>;
   /** Shown when the calendar holds more than one person (the day view). */
   staffName?: (staffId: number) => string;
   /** Shown when the calendar holds more than one clinic. */
   siteName?: (siteId: string) => string;
 }
 
-export function VisitPeekCard({ peek, staffName, siteName }: CardProps) {
+export function VisitPeekCard({ ref, staffName, siteName }: CardProps) {
+  const [peek, setPeek] = useState<Peek | null>(null);
+  useImperativeHandle(ref, () => ({ show: setPeek }), []);
   const card = useRef<HTMLDivElement>(null);
   const [pos, setPos] = useState<{ left: number; top: number } | null>(null);
+
+  useEffect(() => {
+    if (!peek) return;
+    // The card is placed against the tile once; a scroll would leave it behind, so it goes.
+    const hide = () => setPeek(null);
+    window.addEventListener("scroll", hide, true);
+    window.addEventListener("blur", hide);
+    return () => {
+      window.removeEventListener("scroll", hide, true);
+      window.removeEventListener("blur", hide);
+    };
+  }, [peek]);
 
   // Right of the tile when there is room, otherwise left of it; never past the window's edges.
   useLayoutEffect(() => {
