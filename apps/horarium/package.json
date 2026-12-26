@@ -16,7 +16,7 @@
     "import:versum-extras": "tsx scripts/import-versum-extras.ts",
     "import:pricelist": "tsx scripts/import-pricelist.ts",
     "test": "TZ=Europe/Warsaw tsx --test --test-concurrency=4 src/**/*.test.ts web/src/**/*.test.ts",
-    "lint": "tsc --noEmit && tsc --noEmit -p web",
+    "lint": "tsc --noEmit & server=$!; tsc --noEmit -p web; web=$?; wait $server && exit $web",
     "import:versum-visits": "tsx scripts/import-versum-visits.ts",
     "user:reset-2fa": "tsx scripts/reset-2fa.ts",
     "schedule:hygiene": "tsx scripts/set-hygiene-schedule.ts"

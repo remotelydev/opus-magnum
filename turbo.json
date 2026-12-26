@@ -9,9 +9,7 @@
       "cache": false,
       "persistent": true
     },
-    "lint": {
-      "dependsOn": ["^lint"]
-    },
+    "lint": {},
     "test": {
       "env": ["TEST_DATABASE_URL"]
     },
