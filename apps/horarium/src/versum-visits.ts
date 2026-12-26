@@ -233,13 +233,15 @@ async function staffFor(
   return id!;
 }
 
-/** Which of these records are the same as at their last import, by position. */
+/**
+ * Which of these records are the same as at their last import, by position. Subqueries, not joins: each visit is
+ * found by its key, where a join may be planned as a read of every stored record, for every batch.
+ */
 async function unchangedVisits(db: pg.PoolClient, records: ExportedVisit[]): Promise<Set<number>> {
   const { rows } = await db.query<{ i: number }>(
     `SELECT v.i FROM json_to_recordset($2::json) v (i int, source_id text, data jsonb)
-       JOIN import_raw r ON r.source = $1 AND r.entity = 'appointment' AND r.source_id = v.source_id
-       JOIN import_refs f ON f.source = r.source AND f.entity = r.entity AND f.source_id = r.source_id
-      WHERE r.data = v.data`,
+      WHERE (SELECT true FROM import_refs WHERE source = $1 AND entity = 'appointment' AND source_id = v.source_id)
+        AND (SELECT data = v.data FROM import_raw WHERE source = $1 AND entity = 'appointment' AND source_id = v.source_id)`,
     [SOURCE, JSON.stringify(records.map((data, i) => ({ i, source_id: String(data.id), data })))],
   );
   return new Set(rows.map((r) => r.i));
@@ -259,7 +261,7 @@ export async function importVisits(
     historyOnly?: boolean;
     /**
      * Rewrite every visit. Without it, a visit whose Versum record is the same as at its last import is left
-     * alone, so a repeated run costs one query per 500 visits. Needed after the mapping itself has changed (this
+     * alone, so a repeated run costs one query per 100 visits. Needed after the mapping itself has changed (this
      * file, the price list's names, the staff names in the export).
      */
     force?: boolean;

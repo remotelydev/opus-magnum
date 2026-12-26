@@ -195,8 +195,12 @@ async function unchangedCards(db: Queryable, cards: ReadCard[]): Promise<Map<num
   const { rows: same } = await db.query<{ i: number; patient_id: number }>(
     `SELECT v.id - 1 AS i, p.id AS patient_id
        FROM json_populate_recordset(NULL::patients, $1::json) v
-       JOIN import_refs r ON r.source = 'versum' AND r.entity = 'patient' AND r.source_id = ($2::text[])[v.id]
-       JOIN patients p ON p.id = r.entity_id
+       -- OFFSET 0: always look the card up by its key, never plan a read of all of them for every batch.
+       CROSS JOIN LATERAL (
+         SELECT * FROM patients
+          WHERE id = (SELECT entity_id FROM import_refs WHERE source = 'versum' AND entity = 'patient' AND source_id = ($2::text[])[v.id])
+         OFFSET 0
+       ) p
       WHERE (${compared.map((c) => `p.${c}`).join(", ")}) IS NOT DISTINCT FROM (${compared.map((c) => `v.${c}`).join(", ")})
         AND p.updated_at = coalesce(v.updated_at, p.updated_at)
         AND (p.no_reminders OR NOT v.no_reminders)`,

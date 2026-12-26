@@ -1,8 +1,8 @@
 // Shared by the Versum imports: reading a file in batches, and refreshing Postgres's statistics afterwards.
 import type { Queryable } from "./db.js";
 
-/** Records checked with one query. */
-const BATCH = 500;
+/** Records checked with one query. More would hold more of the file in memory and is not faster. */
+const BATCH = 100;
 
 /** The records in groups. When reading fails, the records read before the failure still come first. */
 export async function* inBatches<T>(records: Iterable<T> | AsyncIterable<T>): AsyncGenerator<T[]> {
