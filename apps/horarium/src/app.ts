@@ -1,3 +1,4 @@
+import { join, sep } from "node:path";
 import { policedFastify, tagGuard } from "./route-policy.js";
 import fastifyStatic from "@fastify/static";
 import { type FastifyInstance, type FastifyReply, type FastifyRequest } from "fastify";
@@ -358,15 +359,28 @@ export function buildApp(db: Db, opts: AppOptions = {}): FastifyInstance {
 
   // The reception UI is a static build served by this same process: one service to run and watch.
   if (opts.webRoot) {
-    app.register(fastifyStatic, { root: opts.webRoot, serve: false });
+    // Vite puts a hash of the content in every name under assets/, so those never change and a browser may keep
+    // them. index.html names the current ones and is asked for every time.
+    const assets = join(opts.webRoot, "assets") + sep;
+    app.register(fastifyStatic, {
+      root: opts.webRoot,
+      serve: false,
+      preCompressed: true,
+      cacheControl: false,
+      setHeaders: (reply, path) => {
+        reply.header("cache-control", path.startsWith(assets) ? "public, max-age=31536000, immutable" : "no-cache");
+      },
+    });
     app.get<{ Params: { "*": string } }>("/*", { config: { access: "public" } }, (req, reply) =>
       reply.sendFile(req.params["*"] || "index.html"),
     );
-    app.setNotFoundHandler((req, reply) =>
-      req.method === "GET" && !req.url.startsWith("/api/")
-        ? reply.sendFile("index.html")
-        : reply.code(404).send({ error: "Nie znaleziono." }),
-    );
+    app.setNotFoundHandler((req, reply) => {
+      const asset = req.url.startsWith("/assets/");
+      if (req.method === "GET" && !asset && !req.url.startsWith("/api/")) return reply.sendFile("index.html");
+      // A file from another build: never the page in its place, and never remembered as missing.
+      if (asset) reply.header("cache-control", "no-store");
+      return reply.code(404).send({ error: "Nie znaleziono." });
+    });
   }
 
   app.decorateRequest("user", null);
