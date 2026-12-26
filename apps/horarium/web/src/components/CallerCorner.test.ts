@@ -161,18 +161,18 @@ test("the calendars hear on the same stream that visits changed, reception's lis
   for (const stop of off) stop();
 });
 
-test("a stream that was lost and is back makes the calendars load once; a first one does not", () => {
+test("a stream that was lost and is back makes the calendars and reception's lists load once; a first one does not", () => {
   start();
-  let loads = 0;
-  const off = onVisitsChanged(async () => void loads++);
+  const loads = { visits: 0, requests: 0 };
+  const off = [onVisitsChanged(async () => void loads.visits++), onRequestsChanged(async () => void loads.requests++)];
   const stream = FakeSource.all[0];
   stream.onopen?.();
   mock.timers.tick(SPREAD_MS);
-  assert.equal(loads, 0);
+  assert.deepEqual(loads, { visits: 0, requests: 0 });
   stream.fail(0);
   stream.fail(0);
   stream.onopen?.();
   mock.timers.tick(SPREAD_MS);
-  assert.equal(loads, 1);
-  off();
+  assert.deepEqual(loads, { visits: 1, requests: 1 });
+  for (const stop of off) stop();
 });

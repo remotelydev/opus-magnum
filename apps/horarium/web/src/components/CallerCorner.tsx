@@ -47,8 +47,11 @@ export function watchCalls(onCalls: (calls: LiveCall[], demo?: boolean) => void)
     source = stream;
     stream.onopen = () => {
       refused = 0;
-      // Visits may have changed while nobody could tell this tab (the server restarted, or ended the stream).
-      if (lost) visitsChanged();
+      // Something may have changed while nobody could tell this tab (the server restarted, or ended the stream).
+      if (lost) {
+        visitsChanged();
+        requestsChanged();
+      }
       lost = false;
     };
     stream.addEventListener("visits", visitsChanged);
