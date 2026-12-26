@@ -278,27 +278,28 @@ export async function importVersumPatients(
   }
 
   // "Osoba polecająca" points at another Versum patient, so link it once everyone is in.
-  const { rows: links } = await db.query<{ i: number; patient_id: number; referrer_id: number; stored: number | null }>(
-    `SELECT v.i::int - 1 AS i, p.entity_id AS patient_id, r.entity_id AS referrer_id, c.referred_by_patient_id AS stored
-       FROM unnest($1::text[], $2::text[]) WITH ORDINALITY v (patient, referrer, i)
-       JOIN import_refs p ON p.source = 'versum' AND p.entity = 'patient' AND p.source_id = v.patient
-       JOIN import_refs r ON r.source = 'versum' AND r.entity = 'patient' AND r.source_id = v.referrer
-       JOIN patients c ON c.id = p.entity_id
-      WHERE r.entity_id <> p.entity_id`,
-    [referrals.map(([patient]) => patient), referrals.map(([, referrer]) => referrer)],
+  // Two plain lookups, not a join: right after the first import there are no statistics to plan a join with.
+  const { rows: refs } = await db.query<{ source_id: string; entity_id: number }>(
+    "SELECT source_id, entity_id FROM import_refs WHERE source = 'versum' AND entity = 'patient' AND source_id = ANY($1)",
+    [referrals.flat()],
   );
-  const found = new Map(links.map((l) => [l.i, l]));
-  const linked = new Map(links.map((l) => [l.patient_id, l.stored]));
-  for (const [i, [patient, referrer]] of referrals.entries()) {
-    const link = found.get(i);
-    if (!link) {
+  const patientIds = new Map(refs.map((r) => [r.source_id, r.entity_id]));
+  const { rows: stored } = await db.query<{ id: number; referrer: number | null }>(
+    "SELECT id, referred_by_patient_id AS referrer FROM patients WHERE id = ANY($1)",
+    [referrals.map(([patient]) => patientIds.get(patient) ?? null)],
+  );
+  const linked = new Map(stored.map((r) => [r.id, r.referrer]));
+  for (const [patient, referrer] of referrals) {
+    const patientId = patientIds.get(patient);
+    const referrerId = patientIds.get(referrer);
+    if (!patientId || !referrerId || patientId === referrerId || !linked.has(patientId)) {
       result.problems.push({ id: patient, problem: `osoba polecająca ${referrer} nie znaleziona` });
       continue;
     }
     result.referrals++;
-    if (linked.get(link.patient_id) === link.referrer_id) continue;
-    await db.query("UPDATE patients SET referred_by_patient_id = $2 WHERE id = $1", [link.patient_id, link.referrer_id]);
-    linked.set(link.patient_id, link.referrer_id);
+    if (linked.get(patientId) === referrerId) continue;
+    await db.query("UPDATE patients SET referred_by_patient_id = $2 WHERE id = $1", [patientId, referrerId]);
+    linked.set(patientId, referrerId);
   }
   return result;
 }
