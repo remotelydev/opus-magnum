@@ -157,7 +157,9 @@ describe("texts sent in the background", { skip: TEST_DATABASE_URL ? false : "TE
     await age(60);
     assert.match((await move(9)).body.sms, /^Taki sam SMS wysłano przed chwilą/, "the same time of the same visit: nothing new to say");
     assert.equal(gateway.texts.length, 1);
+  });
 
+  test("own wording: a double click makes one text, saying it again later makes another", async () => {
     const own = () => call("POST", `/api/patients/${patient}/sms`, { text: "Prosimy o kontakt." });
     const twice = await Promise.all([own(), own()]);
     assert.deepEqual(twice.map((sent) => sent.status).sort(), [200, 409]);
@@ -166,25 +168,24 @@ describe("texts sent in the background", { skip: TEST_DATABASE_URL ? false : "TE
     await settled();
     const again = await own();
     assert.deepEqual([again.status, /wysłano przed chwilą .* więc drugi nie wyszedł/.test(again.body.error)], [409, true]);
-    assert.equal(gateway.texts.length, 2);
+    assert.equal(gateway.texts.length, 1);
     // Another wording is another text, and so is the first one said again after it.
     gateway.instant = true;
     await call("POST", `/api/patients/${patient}/sms`, { text: "Prosimy nie dzwonić." });
     assert.equal((await own()).status, 200);
-    assert.equal(gateway.texts.length, 4);
+    assert.equal(gateway.texts.length, 3);
     // The same wording a little later is said again on purpose.
     await age(15);
     assert.equal((await own()).status, 200);
-    assert.equal(gateway.texts.length, 5);
+    assert.equal(gateway.texts.length, 4);
   });
 
   test("a failed text can be sent again by hand", async () => {
-    const own = () => call("POST", `/api/patients/${patient}/sms`, { text: "Prosimy o kontakt." });
-    const first = own();
+    const first = move(9);
     await gateway.confirm("0");
-    assert.equal((await first).status, 502);
+    assert.match((await first).body.sms, /nie został wysłany/);
     gateway.instant = true;
-    assert.equal((await own()).status, 200);
+    assert.match((await move(9)).body.sms, /^Wysłano SMS/);
     assert.equal(gateway.texts.length, 2);
   });
 
@@ -197,7 +198,7 @@ describe("texts sent in the background", { skip: TEST_DATABASE_URL ? false : "TE
     await settled();
     assert.equal(gateway.texts.length, 2);
     assert.match(gateway.texts[1], new RegExp(`godz\\. ${new Date(at(10)).toLocaleTimeString("pl-PL", { hour: "2-digit", minute: "2-digit" })}`));
-    assert.match((await outbox())[1].reason, /nowszy SMS/);
+    assert.match((await outbox())[0].reason, /nowszy SMS/);
     assert.equal(await badge(), 0, "the newer text covers it");
   });
 
@@ -358,7 +359,7 @@ describe("texts sent in the background", { skip: TEST_DATABASE_URL ? false : "TE
 
   test("shutdown lets the text at the gateway finish and does not start the next one", async () => {
     await move(9);
-    await call("POST", `/api/patients/${patient}/sms`, { text: "Czeka w kolejce." });
+    await move(10);
     const closing = app.close();
     await gateway.confirm();
     await closing;
