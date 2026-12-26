@@ -49,6 +49,14 @@ describe("live calls (memory)", () => {
     const [c] = calls.list();
     assert.deepEqual([c.state, c.ringingAt, c.endedAt], ["ringing", new Date(90_000).toISOString(), null]);
   });
+
+  test("a caller who hangs up during the notice stops ringing", () => {
+    const calls = new LiveCalls(() => 0);
+    calls.update({ id: "c", site: "turek", caller: "+48600111222", state: "ringing" });
+    assert.equal(calls.update({ id: "c", site: "turek", caller: "+48600111222", state: "ended" }), true);
+    const [c] = calls.list();
+    assert.deepEqual([c.state, c.answeredAt, c.endedAt], ["ended", null, new Date(0).toISOString()]);
+  });
 });
 
 describe("live calls (routes)", { skip: TEST_DATABASE_URL ? false : "TEST_DATABASE_URL not set" }, () => {

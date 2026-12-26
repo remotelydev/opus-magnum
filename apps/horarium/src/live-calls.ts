@@ -1,7 +1,8 @@
-// "Kto dzwoni": the clinic's Asterisk tells Horarium (through reception-api) when a patient's call starts ringing
-// at reception, is answered there and ends. Reception's browsers get it at once over one long-lived request
-// (server-sent events) and show the caller's number and card in the bottom right corner. Poddębice needs it
-// most: their calls ring on a mobile that shows Turek's number.
+// "Kto dzwoni": the clinic's Asterisk tells Horarium (through reception-api) when a patient's call goes to
+// reception (before the recording notice, so some 9 s before the phone rings), is answered there and ends.
+// Reception's browsers get it at once over one long-lived request (server-sent events) and show the caller's
+// number and card in the bottom right corner. Poddębice needs it most: their calls ring on a mobile that shows
+// Turek's number.
 //
 // Nothing is stored: the calls live in memory for a few minutes. Only the number, the clinic and the times;
 // the card is looked up by the browser with the user's own session.
@@ -19,7 +20,7 @@ export interface LiveCall {
   /** The caller's number as the GSM network gave it; null when withheld. */
   caller: string | null;
   state: CallState;
-  /** When reception's phone started ringing (ISO). */
+  /** When the call went to reception (ISO); with the recording notice the phone itself rings some 9 s later. */
   ringingAt: string;
   answeredAt: string | null;
   endedAt: string | null;
