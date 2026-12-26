@@ -100,7 +100,7 @@ First the name points at the server's clinic address (clinic and VPN only); the 
 
 Both clinics and the doctors' phones open https://horarium.dentaplus.pl, which goes through a Cloudflare Tunnel: the server connects out to Cloudflare, so nothing is opened on the router and the server is not reachable directly from the internet. Cloudflare serves the certificate.
 
-Everyone logs in the same way everywhere: password and the 6-digit code from the app, a session lasts 12 hours, no computer is remembered. Staff ask for their own account from anywhere ("Nie masz konta? Załóż je"); it stays off until an admin approves it on "Konta". While 20 requests wait, new ones are refused. Through the tunnel, pairing a registration iPad (`/rejestracja`, password only) and the reception bot's `/api/public/staff` and `/api/public/opening-hours` are refused: those use the server's clinic address, e.g. `http://192.168.1.185:8790/rejestracja` (keep port 8790 open, i.e. no `HORARIUM_BIND=127.0.0.1`).
+Everyone logs in the same way everywhere: password and the 6-digit code from the app, a session lasts 12 hours, no computer is remembered. Staff ask for their own account from anywhere ("Nie masz konta? Załóż je"); it stays off until an admin approves it on "Konta". While 20 requests wait, new ones are refused. Through the tunnel, pairing a registration iPad (`/rejestracja`, password only) and the reception bot's `/api/public/opening-hours` is refused: those use the server's clinic address, e.g. `http://192.168.1.185:8790/rejestracja` (keep port 8790 open, i.e. no `HORARIUM_BIND=127.0.0.1`).
 
 The clinic now reaches Horarium through its internet line. If the line is down, open `http://192.168.1.185:8790` in the clinic.
 

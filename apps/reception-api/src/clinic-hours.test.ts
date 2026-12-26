@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { hoursAnswer } from "./agent.js";
+import { agentPrompt, hoursAnswer } from "./agent.js";
 import { withClinicHours } from "./clinic-hours.js";
 import { findLocation, loadConfig } from "./config.js";
 import type { HorariumSiteHours } from "./horarium.js";
@@ -39,6 +39,10 @@ describe("opening hours from Horarium", () => {
     assert.equal(answer.nextOpen, "jutro o 09:00");
     assert.match(answer.hours, /09:00–17:00/);
     assert.equal(siteState(inClinic, "turek", new Date("2026-12-25T10:00:00Z")), "closed");
+  });
+
+  it("leaves no hours in the agent's prompt to go stale", () => {
+    assert.doesNotMatch(agentPrompt(config, toVoiceLocation(turek)), /\d{2}:\d{2}–\d{2}:\d{2}|poniedziałek–/);
   });
 
   it("keeps the file's hours when Horarium has none", () => {

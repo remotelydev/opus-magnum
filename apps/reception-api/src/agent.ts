@@ -178,7 +178,7 @@ export function agentPrompt(config: AppConfig, location: VoiceLocation, options:
 
 # Gabinet
 - ${location.name}: ${location.address}, telefon ${location.phone}.
-- Godziny: ${hoursSummary(location.hours)}. W święta państwowe gabinet jest nieczynny.
+- Godzin otwarcia nie znasz z pamięci: zawsze sprawdź je narzędziem ${HOURS_TOOL} (ma aktualne godziny, święta i dni zmienione).
 ${others ? `\nInne gabinety:\n${others}\n` : ""}
 # Zasady
 - Nie umawiasz wizyt na pewno. Możesz zaproponować wolny termin z narzędzia ${AVAILABILITY_TOOL}. Wybrany termin zostaje wstępnie zarezerwowany, ale zawsze mów, że to rezerwacja wizyty, a termin potwierdzi rejestracja telefonicznie lub SMS-em.

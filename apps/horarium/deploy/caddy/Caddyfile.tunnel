@@ -16,9 +16,9 @@
 	# Pairing a registration iPad needs only a password (no second factor): clinic only.
 	@kiosk path /rejestracja /rejestracja/ /api/kiosk/*
 	respond @kiosk "Rejestracja na tablecie działa tylko w klinice." 403
-	# Staff working hours and opening hours are for the reception bot inside the clinic network.
+	# Opening hours are for the reception bot inside the clinic network.
 	# The reception bot's own routes too: it runs next to Horarium on this server.
-	@clinicBot path /api/public/staff /api/public/opening-hours /api/bot/*
+	@clinicBot path /api/public/opening-hours /api/bot/*
 	respond @clinicBot 404
 
 	# "Kto dzwoni" (/api/calls/stream) goes out event by event: never held back to be compressed.

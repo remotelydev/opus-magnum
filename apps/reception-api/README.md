@@ -20,7 +20,7 @@ pnpm --filter reception-api dev
 
 - Health: http://127.0.0.1:8788/health
 
-Opening hours come from Horarium ("Godziny otwarcia": the week, holidays, changed days), read every 5 minutes from `/api/public/opening-hours`. Until Horarium answers, and without `HORARIUM_URL`, the `hours` in `config/default.json` apply. The hours written into the ElevenLabs agent's prompt still come from that file (`agent:sync`); the agent asks `sprawdz_godziny` for whether the clinic is open.
+Opening hours come from Horarium ("Godziny otwarcia": the week, holidays, changed days), read every 5 minutes from `/api/public/opening-hours`. Until Horarium answers, and without `HORARIUM_URL`, the `hours` in `config/default.json` apply. The ElevenLabs agent's prompt holds no hours: the agent asks `sprawdz_godziny`, so a change in Horarium needs no `agent:sync`.
 
 Polish public holidays (Easter-based ones included, and 24 December from 2025) count as closed. For a one-off closure, add `"closedDates": ["2026-12-31"]` to that location in `config/default.json`.
 
