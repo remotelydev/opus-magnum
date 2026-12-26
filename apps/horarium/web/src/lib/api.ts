@@ -992,7 +992,7 @@ export const api = {
   smsReminderCount: () => request<{ open: number; attention: number; inbox: number }>("GET", "/api/sms-reminders/count"),
   saveSmsReminderSettings: (body: SmsReminderSettings) => request<SmsReminderSettings>("PUT", "/api/sms-reminders/settings", body),
   sendPatientSms: (patientId: number, text: string, siteId?: string) =>
-    request<{ ok: true; phone: string }>("POST", `/api/patients/${patientId}/sms`, siteId ? { text, siteId } : { text }),
+    request<{ ok: true; phone: string; sending?: true }>("POST", `/api/patients/${patientId}/sms`, siteId ? { text, siteId } : { text }),
   smsLog: (patientId?: number) => request<SmsLogEntry[]>("GET", patientId ? `/api/sms-log?patient=${patientId}` : "/api/sms-log"),
   saveSmsTexts: (texts: Partial<Record<SmsTextKey, string | null>>) => request<{ ok: true }>("PUT", "/api/sms-texts", { texts }),
   smsReminderDone: (id: number) => request<{ ok: true }>("POST", `/api/sms-reminders/${id}/done`),
@@ -1031,7 +1031,7 @@ export const api = {
   planReminder: (planId: number) =>
     request<{ text: string; phone: string | null; smsConsent: boolean; canSend: boolean }>("GET", `/api/treatment-plans/${planId}/reminder`),
   sendPlanReminder: (planId: number, text: string, nextContactOn?: string | null) =>
-    request<{ ok: true; phone: string }>("POST", `/api/treatment-plans/${planId}/reminder`, { text, nextContactOn }),
+    request<{ ok: true; phone: string; sending?: true }>("POST", `/api/treatment-plans/${planId}/reminder`, { text, nextContactOn }),
 };
 
 export { STATUS_LABEL } from "@opus-magnum/dentaplus-ui/components/status";

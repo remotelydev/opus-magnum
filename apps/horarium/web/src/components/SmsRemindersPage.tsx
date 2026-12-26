@@ -27,6 +27,9 @@ const OUTCOME_LABEL: Record<SmsRemindersOverview["inbox"][number]["outcome"], st
 
 const TEXT_LABEL: Partial<Record<SmsRemindersOverview["failedTexts"][number]["kind"], string>> = {
   moved: "SMS o przeniesieniu wizyty",
+  cancelled: "SMS o odwołaniu wizyty",
+  planReminder: "SMS o kontynuacji leczenia",
+  custom: "SMS o własnej treści",
 };
 
 /**
