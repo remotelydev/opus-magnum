@@ -28,7 +28,7 @@ export const FORGET_MS = 60_000;
  * a call anyway, and the server sends the current calls as soon as the stream opens. The browser reconnects a
  * dropped stream by itself, but not a refused one (session ended, server restarting).
  *
- * The same stream says when visits changed, to every role; the server sends calls to reception only.
+ * The same stream says when visits changed. Only reception opens it (the server refuses the other roles).
  */
 export function watchCalls(onCalls: (calls: LiveCall[], demo?: boolean) => void): () => void {
   let source: EventSource | undefined;
@@ -87,13 +87,13 @@ export function watchCalls(onCalls: (calls: LiveCall[], demo?: boolean) => void)
   };
 }
 
-/** The calls ringing at reception, as the phone system reports them; none for the other roles. */
-export function useLiveCalls(): { calls: LiveCall[]; demo: boolean } {
+/** The calls ringing at reception, as the phone system reports them; other roles open no stream. */
+export function useLiveCalls(enabled: boolean): { calls: LiveCall[]; demo: boolean } {
   const [state, setState] = useState<{ calls: LiveCall[]; demo: boolean }>({ calls: [], demo: false });
   useEffect(() => {
-    if (typeof EventSource === "undefined") return;
+    if (!enabled || typeof EventSource === "undefined") return;
     return watchCalls((calls, demo) => setState((was) => ({ calls, demo: demo ?? was.demo })));
-  }, []);
+  }, [enabled]);
   return state;
 }
 
