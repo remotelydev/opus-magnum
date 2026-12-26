@@ -27,10 +27,12 @@ jobs:
       - uses: actions/checkout@v4
       # Not a service container: those hold up the job until the database is ready. This way the image
       # downloads while the dependencies install.
+      # The data is thrown away with the runner, so it is kept in memory and never flushed to disk.
       - name: Start Postgres in the background
         run: |
           nohup docker run --name postgres -p 5432:5432 -e POSTGRES_USER=horarium -e POSTGRES_PASSWORD=horarium \
-            -e POSTGRES_DB=horarium_test postgres:16 > "$RUNNER_TEMP/postgres.log" 2>&1 &
+            -e POSTGRES_DB=horarium_test --tmpfs /var/lib/postgresql/data postgres:16 \
+            -c fsync=off -c synchronous_commit=off -c full_page_writes=off > "$RUNNER_TEMP/postgres.log" 2>&1 &
       - uses: pnpm/action-setup@v4
       - uses: actions/setup-node@v4
         with:
