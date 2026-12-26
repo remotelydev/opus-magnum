@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { addMonths, AUTO, formatMonth, monthGrid, only, parseChoice, selectedIds, showAll, staffColor, toggle, workHours, workingIds } from "./columns.ts";
+import { addMonths, AUTO, formatGridDay, formatMonth, monthGrid, only, parseChoice, selectedIds, showAll, staffColor, toggle, workHours, workingIds } from "./columns.ts";
 import { fromClinicTime } from "./time.ts";
 
 const at = (date: string, hhmm: string) => {
@@ -92,6 +92,14 @@ test("'Pokaż wszystkich' has nowhere to go from the schedule itself", () => {
   assert.deepEqual(showAll({ mode: "manual", ids: [4] }), AUTO);
   // Only that person was shown already: no way back to remember.
   assert.deepEqual(only({ mode: "manual", ids: [4] }, new Set([4]), 4), { mode: "manual", ids: [4] });
+});
+
+test("formatGridDay: the same text as toLocaleDateString", () => {
+  assert.equal(formatGridDay("2026-11-11"), "11 listopada 2026");
+  for (const d of monthGrid("2026-10")) {
+    const expected = new Date(`${d}T12:00:00Z`).toLocaleDateString("pl-PL", { timeZone: "UTC", day: "numeric", month: "long", year: "numeric" });
+    assert.equal(formatGridDay(d), expected);
+  }
 });
 
 test("the way back survives a reload", () => {
