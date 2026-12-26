@@ -24,7 +24,7 @@ import { markBooked, registerBot } from "./bot.js";
 import { LiveCalls, registerLiveCalls } from "./live-calls.js";
 import { createLoginLimiter, type LoginLimiter } from "./login-limit.js";
 import { normalizePhone } from "./phone.js";
-import { createPatientTexts, mayHaveGone, repeatedText } from "./patient-texts.js";
+import { createPatientTexts, repeatedText } from "./patient-texts.js";
 import { loadSmsTexts, registerReminders, SMS_HOLD_MINUTES, waitingTexts, type SmsGatewayStatus } from "./reminders.js";
 import { movedVisitText, type SendSms } from "./sms.js";
 import { SMS_TEXT_MAX } from "./sms-texts.js";
@@ -303,7 +303,7 @@ export interface AppOptions {
   loginLimiter?: LoginLimiter;
   /** Texts patients (the clinic's TG200 gateway); without it "Powiadom pacjenta" says SMS is off. */
   sendSms?: SendSms;
-  /** false (SMS_BACKGROUND=off): requests that text a patient wait until the gateway confirms, however long. */
+  /** SMS_BACKGROUND=on: requests that text a patient wait for the gateway about a second. Otherwise until it confirms, however long. */
   smsBackground?: boolean;
   /** Whether the SMS gateway can send and is listening for answers, for the reminders page. */
   smsGateway?: () => SmsGatewayStatus;
@@ -484,10 +484,10 @@ export function buildApp(db: Db, opts: AppOptions = {}): FastifyInstance {
   registerReminders(app, db, { desk: guard(WRITE_ROLES), admin: guard(ADMIN), all: guard(ALL) }, opts.smsGateway ?? (() => ({ sending: Boolean(opts.sendSms), receiving: false })));
   if (twoFactor) registerTwoFactor(app, db, { limiter, config: twoFactor, admin: guard(ADMIN) });
   registerAccounts(app, db, { admin: guard(ADMIN), limiter: signupLimiter, twoFactor });
-  // Texts someone asked for just now: the request does not wait for the gateway to the end.
-  const patientTexts = opts.sendSms && (opts.smsBackground === false
-    ? waitingTexts(db, opts.sendSms)
-    : createPatientTexts(db, opts.sendSms, (err) => app.log.error({ err }, "sms in the background failed")));
+  // Texts someone asked for just now: with SMS_BACKGROUND=on the request does not wait for the gateway to the end.
+  const patientTexts = opts.sendSms && (opts.smsBackground
+    ? createPatientTexts(db, opts.sendSms, (err) => app.log.error({ err }, "sms in the background failed"))
+    : waitingTexts(db, opts.sendSms));
   app.addHook("onClose", async () => patientTexts?.close());
   registerBot(app, db, { key: opts.botKey ?? null, desk: guard(WRITE_ROLES), sendSms: opts.sendSms, patientTexts });
   // Plans are written and ticked off by doctors and hygienists; everyone reads them and records contacts.
@@ -1304,17 +1304,11 @@ export function buildApp(db: Db, opts: AppOptions = {}): FastifyInstance {
     patientId: number | null,
     next: { startsAt: string; siteId: string },
   ): Promise<string> {
-    const log = (sent: boolean, reason?: string) => audit(db, userId, "appointment.notify", "appointment", appointmentId, {
-        channel: "sms",
-        sent,
-        ...(!sent && mayHaveGone(false, reason ?? null) ? { unknown: true } : {}),
-        reason,
-      });
-    const notSent = (reason = "nieznany błąd bramki") =>
-      `${mayHaveGone(false, reason) ? "Nie wiadomo, czy SMS wyszedł" : "SMS nie został wysłany"}: ${reason}.`;
+    const log = (sent: boolean, reason?: string, unknown?: true) =>
+      audit(db, userId, "appointment.notify", "appointment", appointmentId, { channel: "sms", sent, unknown, reason });
     const fail = async (reason: string) => {
       await log(false, reason);
-      return notSent(reason);
+      return `SMS nie został wysłany: ${reason}.`;
     };
     if (!patientTexts) return fail("wysyłka SMS nie jest skonfigurowana");
     if (!patientId) return fail("to nie jest wizyta pacjenta");
@@ -1343,9 +1337,9 @@ export function buildApp(db: Db, opts: AppOptions = {}): FastifyInstance {
           ? { reason: "zastąpił go nowszy SMS o tej wizycie", handled: true }
           : { reason: "wizytę zmieniono lub odwołano przed wysłaniem SMS-a" };
       },
-      onResult: (result) => log(result.sent, result.sent ? undefined : (result.reason ?? "nieznany błąd bramki")),
+      onResult: (result) => log(result.sent, result.sent ? undefined : (result.reason ?? "nieznany błąd bramki"), result.unknown),
     });
-    if (sms.state === "failed") return notSent(sms.reason);
+    if (sms.state === "failed") return `${sms.unknown ? "Nie wiadomo, czy SMS wyszedł" : "SMS nie został wysłany"}: ${sms.reason ?? "nieznany błąd bramki"}.`;
     if (sms.repeated) return repeatedText(sms.state, rows[0].phone);
     if (sms.state === "sending") return `SMS do pacjenta (${rows[0].phone}) jest wysyłany. Jeśli nie wyjdzie, pojawi się w „Przypomnienia SMS”.`;
     return `Wysłano SMS do pacjenta (${rows[0].phone}).`;

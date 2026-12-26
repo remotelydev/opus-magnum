@@ -24,6 +24,40 @@ From another computer with ssh access, one command does the update and returns w
 apps/horarium/deploy/remote.sh user@server
 ```
 
+## Texts in the background (off by default)
+
+Moving a visit with "Powiadom pacjenta SMS-em", a text of reception's own wording, a plan reminder and a cancellation through the bot wait until the SMS gateway confirms the text. With `SMS_BACKGROUND=on` they wait about a second and the text goes on in the background. It was tested with a fake gateway only, so try it with one text first, at a quiet moment.
+
+1. Prepare a patient card that has a staff member's phone number, with a visit in the future.
+2. Before switching on, move that visit with a text and note how long the answer takes, to compare.
+3. Add this line to `deploy/.env` on the server:
+
+```
+SMS_BACKGROUND=on
+```
+
+4. Restart with it. `--no-pull` keeps the installed version; without it the newest `main` is installed too. The app is away for a few seconds.
+
+```bash
+opus-magnum/apps/horarium/deploy/install.sh --no-pull
+```
+
+5. Check that it is on: this prints `"background":true`.
+
+```bash
+cd opus-magnum/apps/horarium/deploy && docker compose logs app | grep "sms gateway" | tail -1 | grep -o '"background":[a-z]*'
+```
+
+6. Move the visit to another time, with the text. Look at:
+   - the answer: within about a second, "Wysłano SMS do pacjenta" or "SMS do pacjenta ... jest wysyłany";
+   - the phone: exactly one text, with the new time;
+   - after the text arrives, reload: the visit's history says "Wysłano pacjentowi SMS z nowym terminem", and "Łączność" on the card shows it as sent;
+   - "Przypomnienia SMS": nothing about this text under "Do obsłużenia".
+
+If two texts arrive, or a text that arrived is listed as not sent, or one that did not arrive is shown as sent, go back.
+
+To go back, remove the line (or write `SMS_BACKGROUND=off`) and run `install.sh --no-pull` again. A text that has no result at that moment is not sent again: it is under "Do obsłużenia" as "Nie wiadomo, czy SMS wyszedł". Ask the patient, then tick it off.
+
 ## Recepcja AI (the reception bot) on the same server
 
 `install.sh` adds `BOT_API_KEY` (the bot's key to Horarium) and `TRANSCRIPT_KEY` (encrypts call transcripts) to `deploy/.env`. Keep a copy of `TRANSCRIPT_KEY` next to `RESTIC_PASSWORD`. To run the bot next to Horarium, add these lines to `deploy/.env` and run `install.sh` again:
