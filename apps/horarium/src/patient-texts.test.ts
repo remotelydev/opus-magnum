@@ -6,6 +6,7 @@ import { buildApp } from "./app.js";
 import { createUser } from "./auth.js";
 import type { Db } from "./db.js";
 import { INTERRUPTED, recordInterruptedTexts } from "./patient-texts.js";
+import { createServer } from "./server.js";
 import { createTg200Sender } from "./sms.js";
 import { freshDb, TEST_DATABASE_URL } from "./test-db.js";
 
@@ -73,6 +74,7 @@ describe("texts sent in the background", { skip: TEST_DATABASE_URL ? false : "TE
   }
   const move = (hour: number, notifyPatient = true) => call("PATCH", `/api/appointments/${visit}`, { startsAt: at(hour), ...(notifyPatient ? { notifyPatient } : {}) });
   const outbox = async () => (await db.query("SELECT kind, sent, reason, needs_attention FROM sms_outbox ORDER BY id")).rows;
+  const age = (seconds: number) => db.query("UPDATE sms_outbox SET created_at = created_at - make_interval(secs => $1)", [seconds]);
   const settled = () => until(async () => !(await db.query("SELECT 1 FROM sms_outbox WHERE sent IS NULL")).rowCount);
   const list = async () => (await call("GET", "/api/sms-reminders")).body.failedTexts;
   const badge = async () => (await call("GET", "/api/sms-reminders/count")).body.open;
@@ -147,23 +149,33 @@ describe("texts sent in the background", { skip: TEST_DATABASE_URL ? false : "TE
 
   test("the same click twice, a retry and a second receptionist make one text", async () => {
     const both = await Promise.all([move(9), move(9)]);
-    for (const moved of both) assert.match(moved.body.sms, /jest wysyłany/);
-    assert.match((await move(9)).body.sms, /jest wysyłany/);
+    assert.deepEqual(both.map((moved) => /^Taki sam SMS/.test(moved.body.sms)).sort(), [false, true]);
+    assert.match((await move(9)).body.sms, /^Taki sam SMS .* jest już wysyłany, więc drugi nie wyjdzie/);
     await gateway.confirm();
     await settled();
-    assert.match((await move(9)).body.sms, /^Wysłano SMS/);
+    assert.match((await move(9)).body.sms, /^Taki sam SMS wysłano przed chwilą .* więc drugi nie wyszedł/);
+    await age(60);
+    assert.match((await move(9)).body.sms, /^Taki sam SMS wysłano przed chwilą/, "the same time of the same visit: nothing new to say");
     assert.equal(gateway.texts.length, 1);
 
     const own = () => call("POST", `/api/patients/${patient}/sms`, { text: "Prosimy o kontakt." });
-    for (const sent of await Promise.all([own(), own()])) assert.deepEqual([sent.status, sent.body.sending], [200, true]);
+    const twice = await Promise.all([own(), own()]);
+    assert.deepEqual(twice.map((sent) => sent.status).sort(), [200, 409]);
+    assert.match(twice.find((sent) => sent.status === 409)!.body.error, /jest już wysyłany, więc drugi nie wyjdzie/);
     await gateway.confirm();
     await settled();
+    const again = await own();
+    assert.deepEqual([again.status, /wysłano przed chwilą .* więc drugi nie wyszedł/.test(again.body.error)], [409, true]);
     assert.equal(gateway.texts.length, 2);
     // Another wording is another text, and so is the first one said again after it.
     gateway.instant = true;
     await call("POST", `/api/patients/${patient}/sms`, { text: "Prosimy nie dzwonić." });
-    await own();
+    assert.equal((await own()).status, 200);
     assert.equal(gateway.texts.length, 4);
+    // The same wording a little later is said again on purpose.
+    await age(15);
+    assert.equal((await own()).status, 200);
+    assert.equal(gateway.texts.length, 5);
   });
 
   test("a failed text can be sent again by hand", async () => {
@@ -237,6 +249,25 @@ describe("texts sent in the background", { skip: TEST_DATABASE_URL ? false : "TE
     assert.equal(await contacts(), 0);
     await gateway.confirm();
     await until(async () => (await contacts()) === 1);
+    const again = await call("POST", `/api/treatment-plans/${plan}/reminder`, { text: "Zapraszamy." });
+    assert.deepEqual([again.status, /więc drugi nie wyszedł/.test(again.body.error)], [409, true]);
+    assert.equal(await contacts(), 1);
+  });
+
+  test("a second copy of the server leaves the first one's texts alone; a text without a result is listed anyway", async () => {
+    await move(9);
+    const start = async (env: NodeJS.ProcessEnv) => {
+      const copy = createServer(db, env, "/no-such-folder");
+      await copy.ready();
+      await copy.close();
+    };
+    await start({ SMS_REMINDERS: "off" });
+    assert.equal((await outbox())[0].sent, null);
+    assert.equal(await badge(), 0);
+    await age(11 * 60);
+    assert.deepEqual((await list()).map((t: { mayHaveGone: boolean }) => t.mayHaveGone), [true]);
+    await start({});
+    assert.deepEqual([(await outbox())[0].sent, (await outbox())[0].reason], [false, INTERRUPTED]);
   });
 
   test("shutdown lets the text at the gateway finish and does not start the next one", async () => {

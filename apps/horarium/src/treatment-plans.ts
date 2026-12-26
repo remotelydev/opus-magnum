@@ -5,7 +5,7 @@ import type { FastifyInstance, FastifyReply, preHandlerAsyncHookHandler } from "
 import { audit, type Db } from "./db.js";
 import { loadDentalEntries } from "./dental.js";
 import { normalizePhone } from "./phone.js";
-import type { PatientTexts } from "./patient-texts.js";
+import { repeatedText, type PatientTexts } from "./patient-texts.js";
 import { loadSmsTexts } from "./reminders.js";
 import { renderSmsText, SMS_TEXT_MAX } from "./sms-texts.js";
 import { CLINIC_TZ } from "./settings.js";
@@ -908,8 +908,11 @@ export function registerTreatmentPlans(app: FastifyInstance, db: Db, guards: Gua
         },
       });
       if (sms.state === "failed") return reply.code(502).send({ error: `SMS nie został wysłany: ${sms.reason ?? "nieznany błąd bramki"}.` });
-      if (sms.state === "sending" || sms.repeated) await log({ [sms.state]: true, repeated: sms.repeated });
-      if (sms.state === "sending") return { ok: true, phone, sending: true };
+      if (sms.repeated) return reply.code(409).send({ error: repeatedText(sms.state, phone) });
+      if (sms.state === "sending") {
+        await log({ sending: true });
+        return { ok: true, phone, sending: true };
+      }
       return { ok: true, phone };
     },
   );

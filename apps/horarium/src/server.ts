@@ -28,7 +28,10 @@ export function createServer(db: Db, env: NodeJS.ProcessEnv, webDist: string): F
   app.log.info({ trustedNetworks: twoFactor.trustedNetworks, trustedExclude: twoFactor.trustedExclude }, "two-factor");
   app.log.info(tg200 ? { sms: tg200.host, span: tg200.span, siteSpans: tg200.siteSpans, testList: tg200.onlyTo?.length ?? 0 } : { sms: "off" }, "sms gateway");
 
+  // Not in a second copy on the same database (SMS_REMINDERS=off): the first one's texts are still on their way.
+  // Such a copy's own cut-off texts reach reception's list after STUCK_MINUTES.
   app.addHook("onReady", async () => {
+    if (env.SMS_REMINDERS === "off") return;
     try {
       const interrupted = await recordInterruptedTexts(db);
       if (interrupted) app.log.warn({ interrupted }, "sms: texts cut off by a restart");

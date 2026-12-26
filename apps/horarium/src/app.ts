@@ -24,7 +24,7 @@ import { markBooked, registerBot } from "./bot.js";
 import { LiveCalls, registerLiveCalls } from "./live-calls.js";
 import { createLoginLimiter, type LoginLimiter } from "./login-limit.js";
 import { normalizePhone } from "./phone.js";
-import { createPatientTexts } from "./patient-texts.js";
+import { createPatientTexts, repeatedText } from "./patient-texts.js";
 import { loadSmsTexts, registerReminders, SMS_HOLD_MINUTES, type SmsGatewayStatus } from "./reminders.js";
 import { movedVisitText, type SendSms } from "./sms.js";
 import { SMS_TEXT_MAX } from "./sms-texts.js";
@@ -1092,8 +1092,11 @@ export function buildApp(db: Db, opts: AppOptions = {}): FastifyInstance {
         onResult: (result) => log({ sent: result.sent, reason: result.reason }),
       });
       if (sms.state === "failed") return reply.code(502).send({ error: `SMS nie został wysłany: ${sms.reason ?? "nieznany błąd bramki"}.` });
-      if (sms.state === "sending" || sms.repeated) await log({ [sms.state]: true, repeated: sms.repeated });
-      if (sms.state === "sending") return { ok: true, phone, sending: true };
+      if (sms.repeated) return reply.code(409).send({ error: repeatedText(sms.state, phone) });
+      if (sms.state === "sending") {
+        await log({ sending: true });
+        return { ok: true, phone, sending: true };
+      }
       return { ok: true, phone };
     },
   );
@@ -1333,6 +1336,7 @@ export function buildApp(db: Db, opts: AppOptions = {}): FastifyInstance {
       onResult: (result) => log(result.sent, result.sent ? undefined : (result.reason ?? "nieznany błąd bramki")),
     });
     if (sms.state === "failed") return notSent(sms.reason);
+    if (sms.repeated) return repeatedText(sms.state, rows[0].phone);
     if (sms.state === "sending") return `SMS do pacjenta (${rows[0].phone}) jest wysyłany. Jeśli nie wyjdzie, pojawi się w „Przypomnienia SMS”.`;
     return `Wysłano SMS do pacjenta (${rows[0].phone}).`;
   }

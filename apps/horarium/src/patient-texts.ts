@@ -10,10 +10,19 @@ import type { SmsTextKey } from "./sms-texts.js";
 export const ANSWER_WITHIN_MS = 1_000;
 /** On shutdown a text already at the gateway gets this long to be confirmed (Docker kills the server after 10 s). */
 const CLOSE_WITHIN_MS = 5_000;
-/** The same text again this soon after it went out is the same click: a retry, or two people at once. */
-const REPEAT_MINUTES = 2;
+/**
+ * The same text again this soon after the first request is the same action: a retry, or two people at once.
+ * Shorter for a text a person types: saying the same thing again a minute later may be on purpose.
+ */
+const REPEAT_SECONDS = { moved: 120, other: 10 };
 /** A text with no result for this long goes on reception's list even though the server is still running. */
 export const STUCK_MINUTES = 10;
+
+/** What a person is told whose text was not sent because the same one was just sent, or is on its way. */
+export const repeatedText = (state: "sent" | "sending", phone: string) =>
+  state === "sent"
+    ? `Taki sam SMS wysłano przed chwilą do pacjenta (${phone}), więc drugi nie wyszedł.`
+    : `Taki sam SMS do pacjenta (${phone}) jest już wysyłany, więc drugi nie wyjdzie.`;
 
 const NOT_STARTED = "serwer Horarium został wyłączony przed wysłaniem";
 export const INTERRUPTED = "serwer Horarium uruchomił się ponownie w trakcie wysyłania";
@@ -125,12 +134,12 @@ export function createPatientTexts(
       await client.query("SELECT pg_advisory_xact_lock(hashtext('sms_outbox ' || $1))", [r.to]);
       // Only the newest one counts: moved to 10:00, to 11:00 and back to 10:00 is three texts.
       const { rows: last } = await client.query<{ id: number; body: string; sent: boolean | null; recent: boolean }>(
-        `SELECT id, body, sent, created_at > now() - make_interval(mins => CASE WHEN sent IS NULL THEN ${STUCK_MINUTES} ELSE ${REPEAT_MINUTES} END) AS recent
+        `SELECT id, body, sent, created_at > now() - make_interval(secs => CASE WHEN sent IS NULL THEN ${STUCK_MINUTES * 60} ELSE $5::int END) AS recent
            FROM sms_outbox
           WHERE created_at > now() - interval '${STUCK_MINUTES} minutes' AND phone = $1 AND kind = $2
             AND appointment_id IS NOT DISTINCT FROM $3::int AND ($4::int IS NULL OR patient_id = $4)
           ORDER BY id DESC LIMIT 1`,
-        [r.to, r.kind, r.appointmentId ?? null, r.patientId ?? null],
+        [r.to, r.kind, r.appointmentId ?? null, r.patientId ?? null, r.kind === "moved" ? REPEAT_SECONDS.moved : REPEAT_SECONDS.other],
       );
       if (last[0]?.recent && last[0].body === r.text && last[0].sent !== false) {
         await client.query("COMMIT");
