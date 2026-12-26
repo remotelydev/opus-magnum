@@ -2,6 +2,7 @@
 // fetch again at once instead of at their next 30 s refresh, which stays as the fallback. "Requests changed" does the
 // same for reception's lists and menu numbers: the bot's requests, missed calls and patients' texts.
 import { useEffect } from "react";
+import { forgetKept } from "./kept-days.ts";
 
 /** Each tab waits a random moment up to this, so the desks do not all ask the server together. */
 export const SPREAD_MS = 250;
@@ -10,6 +11,7 @@ const visits = new Set<() => void>();
 const requests = new Set<() => void>();
 
 export function visitsChanged() {
+  forgetKept();
   for (const listener of visits) listener();
 }
 

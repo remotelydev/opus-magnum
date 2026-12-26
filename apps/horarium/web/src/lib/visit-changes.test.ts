@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { afterEach, beforeEach, mock, test } from "node:test";
+import { keptData, signalUp, startKeeping } from "./kept-days.ts";
 import { onVisitsChanged, requestsChanged, SPREAD_MS, visitsChanged } from "./visit-changes.ts";
 
 beforeEach(() => mock.timers.enable({ apis: ["setTimeout"] }));
@@ -48,6 +49,18 @@ test("a failed reload does not stop the next one; nothing after stop", async () 
   visitsChanged();
   mock.timers.tick(SPREAD_MS);
   assert.equal(n, 2);
+});
+
+test("a change drops the kept days at once, before the calendar loads again", () => {
+  signalUp(true);
+  startKeeping("day")({ appointments: [], schedules: [] });
+  const late = startKeeping("late");
+  assert.ok(keptData("day"));
+  visitsChanged();
+  assert.equal(keptData("day"), null);
+  late({ appointments: [], schedules: [] });
+  assert.equal(keptData("late"), null, "an answer from before the change");
+  signalUp(false);
 });
 
 test("a request reloads no calendar", () => {

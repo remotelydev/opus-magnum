@@ -1,6 +1,7 @@
 // "Kto dzwoni": when a tab holds the calls' stream open.
 import assert from "node:assert/strict";
 import { afterEach, beforeEach, mock, test } from "node:test";
+import { keptData, startKeeping } from "../lib/kept-days.ts";
 import { onRequestsChanged, onVisitsChanged, SPREAD_MS } from "../lib/visit-changes.ts";
 import { FORGET_MS, VISITS_URL, watchCalls } from "./CallerCorner.tsx";
 
@@ -175,6 +176,34 @@ test("a stream that was lost and is back makes the calendars and reception's lis
   mock.timers.tick(SPREAD_MS);
   assert.deepEqual(loads, { visits: 1, requests: 1 });
   for (const stop of off) stop();
+});
+
+test("days are kept only while the stream is up, and not over a time it was down", () => {
+  const day = { appointments: [], schedules: [] };
+  const keeps = () => {
+    startKeeping("day")(day);
+    return keptData("day") !== null;
+  };
+  start();
+  assert.equal(keeps(), false, "not open yet");
+  FakeSource.all[0].onopen?.();
+  assert.equal(keeps(), true);
+  const early = startKeeping("early");
+  FakeSource.all[0].fail(0);
+  assert.equal(keptData("day"), null, "lost");
+  assert.equal(keeps(), false, "still down");
+  const late = startKeeping("late");
+  FakeSource.all[0].onopen?.();
+  early(day);
+  late(day);
+  assert.deepEqual([keptData("early"), keptData("late")], [null, null], "asked before the stream was back");
+  assert.equal(keeps(), true, "back");
+  show("hidden");
+  show("visible");
+  assert.equal(keptData("day"), null, "a hidden tab hears nothing");
+  FakeSource.all.at(-1)?.onopen?.();
+  assert.equal(keptData("day"), null);
+  assert.equal(keeps(), true);
 });
 
 test("the other roles hold the visits' stream, never the calls'", () => {

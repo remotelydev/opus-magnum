@@ -52,6 +52,9 @@ interface Props {
   schedules: ScheduleBlock[];
   error: string | null;
   reload: () => void;
+  /** False while a kept day waits for the server's answer: a visit's panel, drag and resize wait too (they start from
+   *  the visit's data, which may be out of date). */
+  confirmed: boolean;
   canEdit: boolean;
   canSeeHistory?: boolean;
   canDescribe?: boolean;
@@ -92,6 +95,7 @@ export function WeekView({
   schedules,
   error,
   reload,
+  confirmed,
   canEdit,
   canSeeHistory = false,
   canDescribe = false,
@@ -242,7 +246,7 @@ export function WeekView({
   };
 
   const staffName = (id: number) => staff.find((s) => s.id === id)?.name ?? (id === person.id ? person.name : "?");
-  const selectedAppt = appointments.find((a) => a.id === selected) ?? null;
+  const selectedAppt = (confirmed && appointments.find((a) => a.id === selected)) || null;
   // The visit being moved can sit in another week or with another doctor: its length still drives the preview.
   const ghostLength = moving ? lengthOf(moving) : SLOT_MIN;
 
@@ -419,7 +423,7 @@ export function WeekView({
                   {placed.map(({ item: { a, startMin, endMin, live }, top, height, left, width }) => (
                     <button
                       key={a.id}
-                      draggable={canEdit && live}
+                      draggable={canEdit && live && confirmed}
                       {...peekAt(a)}
                       onDragStart={(e) => {
                         // A press on the bottom edge changes the length; it never starts a move.
@@ -450,7 +454,7 @@ export function WeekView({
                       data-kind={a.kind ?? "visit"}
                     >
                       <VisitTileText a={a} startMin={startMin} endMin={endMin} height={height} />
-                      {canEdit && live && !moving && toClinicTime(a.endsAt).date === d && (
+                      {canEdit && live && confirmed && !moving && toClinicTime(a.endsAt).date === d && (
                         <span
                           aria-hidden="true"
                           className="absolute inset-x-0 bottom-0 h-1.5 cursor-ns-resize touch-none hover:bg-foreground/20"

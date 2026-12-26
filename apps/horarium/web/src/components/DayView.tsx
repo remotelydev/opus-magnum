@@ -60,6 +60,9 @@ interface Props {
   schedules: ScheduleBlock[];
   error: string | null;
   reload: () => void;
+  /** False while a kept day waits for the server's answer: a visit's panel, drag and resize wait too (they start from
+   *  the visit's data, which may be out of date). */
+  confirmed: boolean;
   services: Service[];
   canEdit: boolean;
   /** Admins see each patient's change log in the visit panel. */
@@ -159,6 +162,7 @@ export function DayView({
   schedules,
   error,
   reload: load,
+  confirmed,
   services,
   canEdit,
   canSeeHistory = false,
@@ -317,7 +321,7 @@ export function DayView({
   };
   const staffName = (id: number) => staff.find((s) => s.id === id)?.name ?? "?";
 
-  const selectedAppt = appointments.find((a) => a.id === selected) ?? null;
+  const selectedAppt = (confirmed && appointments.find((a) => a.id === selected)) || null;
 
   if (!staff.length) {
     return (
@@ -538,7 +542,7 @@ export function DayView({
                   {placed.map(({ item: { a, startMin, endMin, live }, top, height, left, width }) => (
                     <button
                       key={a.id}
-                      draggable={canEdit && live}
+                      draggable={canEdit && live && confirmed}
                       {...peekAt(a)}
                       onDragStart={(e) => {
                         // A press on the bottom edge changes the length; it never starts a move.
@@ -590,7 +594,7 @@ export function DayView({
                           siteLabel={all ? siteName(sites, a.siteId) : undefined}
                         />
                       )}
-                      {canEdit && live && toClinicTime(a.endsAt).date === date && (
+                      {canEdit && live && confirmed && toClinicTime(a.endsAt).date === date && (
                         <span
                           aria-hidden="true"
                           className="absolute inset-x-0 bottom-0 h-1.5 cursor-ns-resize touch-none hover:bg-foreground/20"

@@ -856,6 +856,7 @@ export function CalendarPage() {
             schedules={weekData.schedules}
             error={weekData.error}
             reload={weekData.reload}
+            confirmed={weekData.confirmed}
             canEdit={canBook(user.role)}
             canSeeHistory={user.role === "admin"}
             canDescribe
@@ -896,6 +897,7 @@ export function CalendarPage() {
           schedules={day.schedules}
           error={day.error}
           reload={day.reload}
+          confirmed={day.confirmed}
           services={services}
           canEdit={canBook(user.role)}
           canSeeHistory={user.role === "admin"}
