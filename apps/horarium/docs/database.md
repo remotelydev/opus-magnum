@@ -180,6 +180,7 @@ erDiagram
         text content_type
         int size
         bytea data
+        bytea thumbnail "small JPEG for the card; null = none"
         text description
         timestamptz added_at
     }
@@ -198,5 +199,5 @@ Rules the database enforces:
 - `work_patterns` is the template; `schedules` holds the actual blocks the calendar shows. Generating from the pattern rewrites only `work` blocks, never absences.
 - `import_refs` is used only by a one-off data import, so it can run again without duplicates. The app never reads it; it can be dropped after the move. Versum patients are `('versum', 'patient', <Versum customer id>)`, dental entries `('versum', 'dental_entry', <id>)`, photos and files `('versum', 'attachment', <asset id>)`.
 - `patients.import_data` keeps the whole Versum record of an imported card; the app only reports that the card came from Versum.
-- `patient_attachments.data` holds the file itself, so a database backup holds everything. Opening one is logged (`patient.attachment_view`); only images and PDFs open in the browser, anything else downloads.
+- `patient_attachments.data` holds the file itself, so a database backup holds everything. Opening one is logged (`patient.attachment_view`); only images and PDFs open in the browser, anything else downloads. `thumbnail` is a small JPEG made by the browser at upload (null for Versum photos, older ones, GIFs and small ones: the card shows the original); it never replaces `data`.
 - Treatment plans ("Plan leczenia", migration `024_treatment_plans.sql`): `treatment_plans` (one per plan, `status` active/completed/cancelled) → `treatment_plan_stages` (in `position` order; `kind = 'break'` is a planned therapeutic pause with `break_days` and an optional `break_started_on`) → `treatment_plan_items` (procedures, `teeth` as FDI numbers, `done_at`, optional `appointment_id` of the visit where it was done). `treatment_plan_contacts` records reception's calls and reminder texts, with `next_contact_on` to try again. Where a plan stands (stalled, on break, booked…) is worked out on read in `src/treatment-plans.ts`, not stored.

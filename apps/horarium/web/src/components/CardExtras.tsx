@@ -3,6 +3,7 @@ import { Input } from "@opus-magnum/dentaplus-ui/components/field";
 import { useRef, useState } from "react";
 import { api, attachmentUrl, MAX_ATTACHMENT_MB, type Attachment } from "../lib/api.ts";
 import { filesLabel, formatSize, rejectedFiles } from "../lib/attachments.ts";
+import { makeThumbnail, storeThumbnail } from "../lib/thumbnails.ts";
 import { toClinicTime } from "../lib/time.ts";
 
 const dateFmt = new Intl.DateTimeFormat("pl-PL", { day: "numeric", month: "short", year: "numeric", timeZone: "UTC" });
@@ -49,8 +50,10 @@ export function Attachments({
     for (const file of ok) {
       setUploading(file.name);
       try {
-        await api.addAttachment(patientId, file, description);
+        const thumbnail = makeThumbnail(file); // while the photo is being sent
+        const { id } = await api.addAttachment(patientId, file, description);
         added++;
+        await storeThumbnail(patientId, id, thumbnail);
       } catch (e) {
         failed.push(`${file.name}: ${(e as Error).message}`);
       }
@@ -152,7 +155,11 @@ export function Attachments({
                 <li key={a.id} className="space-y-1 text-xs">
                   <a href={attachmentUrl(patientId, a.id)} target="_blank" rel="noreferrer">
                     <img
-                      src={attachmentUrl(patientId, a.id)}
+                      src={`${attachmentUrl(patientId, a.id)}${a.hasThumbnail ? "?thumbnail" : ""}`}
+                      onError={(e) => {
+                        const original = attachmentUrl(patientId, a.id);
+                        if (e.currentTarget.getAttribute("src") !== original) e.currentTarget.src = original;
+                      }}
                       alt={a.description ?? a.name}
                       loading="lazy"
                       className="aspect-square w-full rounded-md border border-border object-cover"

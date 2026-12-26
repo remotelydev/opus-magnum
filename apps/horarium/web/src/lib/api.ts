@@ -314,6 +314,8 @@ export interface Attachment {
   /** Who added it in Horarium; null for files imported from Versum (those cannot be deleted). */
   addedById: number | null;
   addedByName: string | null;
+  /** The tile shows a small picture (`?thumbnail`) instead of the original. */
+  hasThumbnail?: boolean;
 }
 /** Largest file that can be added to a card (the server says the same). */
 export const MAX_ATTACHMENT_MB = 20;
@@ -877,6 +879,9 @@ export const api = {
       `/api/patients/${patientId}/attachments?${qs({ name: file.name, type: file.type || undefined, description: description?.trim() || undefined })}`,
       file,
     ),
+  /** The small picture for the card's tile, kept beside the photo (JPEG). */
+  addThumbnail: (patientId: number, attachmentId: number, thumbnail: Blob) =>
+    request<{ ok: true }>("PUT", `/api/patients/${patientId}/attachments/${attachmentId}/thumbnail`, thumbnail),
   deleteAttachment: (patientId: number, attachmentId: number) =>
     request<{ ok: true }>("DELETE", `/api/patients/${patientId}/attachments/${attachmentId}`),
   addPhoneConsultation: (patientId: number, body: PhoneConsultationBody) =>
