@@ -1,6 +1,7 @@
 import { MagnifyingGlassIcon } from "@heroicons/react/20/solid";
 import { useEffect, useRef, useState } from "react";
-import { api, STATUS_LABEL, type PatientLookup, type Site } from "../lib/api.ts";
+import { STATUS_LABEL, type Site } from "../lib/api.ts";
+import { usePatientLookup } from "../lib/patient-lookup.ts";
 import { siteColor, siteName } from "../lib/sites.ts";
 import { toClinicTime } from "../lib/time.ts";
 
@@ -30,35 +31,11 @@ export function PatientSearch({
   onOpenPatient: (patientId: number) => void;
 }) {
   const [q, setQ] = useState("");
-  const [results, setResults] = useState<PatientLookup[] | null>(null);
+  const { answer, stale } = usePatientLookup(q);
+  const results = answer?.rows;
   const [open, setOpen] = useState(false);
-  const [error, setError] = useState<string | null>(null);
   const box = useRef<HTMLDivElement>(null);
   const input = useRef<HTMLInputElement>(null);
-
-  useEffect(() => {
-    const text = q.trim();
-    if (text.length < 2) {
-      setResults(null);
-      setError(null);
-      return;
-    }
-    let live = true;
-    const timer = setTimeout(() => {
-      api
-        .lookupPatients(text)
-        .then((r) => {
-          if (!live) return;
-          setResults(r);
-          setError(null);
-        })
-        .catch((e: Error) => live && setError(e.message));
-    }, 250);
-    return () => {
-      live = false;
-      clearTimeout(timer);
-    };
-  }, [q]);
 
   // A click anywhere else closes the list (the text stays, so a second look is one click away).
   useEffect(() => {
@@ -91,7 +68,7 @@ export function PatientSearch({
           if (e.key === "Escape") {
             if (q) setQ("");
             else done();
-          } else if (e.key === "Enter" && results?.length === 1) {
+          } else if (e.key === "Enter" && !stale && results?.length === 1) {
             onOpenPatient(results[0]!.id);
             done();
           }
@@ -103,11 +80,11 @@ export function PatientSearch({
       />
       {open && q.trim().length >= 2 && (
         <div className="absolute right-0 z-50 mt-1.5 max-h-[70vh] w-full overflow-auto rounded-lg border border-border bg-surface text-sm shadow-lg sm:w-96" role="listbox" aria-label="Znalezieni pacjenci">
-          {error && <p className="px-3 py-2 text-destructive">{error}</p>}
-          {!error && results === null && <p className="px-3 py-2 text-muted-foreground">Szukam…</p>}
-          {!error && results?.length === 0 && <p className="px-3 py-2 text-muted-foreground">Nie ma takiego pacjenta.</p>}
+          {!stale && answer?.error && <p className="px-3 py-2 text-destructive">{answer.error}</p>}
+          {stale && !results?.length && <p className="px-3 py-2 text-muted-foreground">Szukam…</p>}
+          {!stale && !answer?.error && results?.length === 0 && <p className="px-3 py-2 text-muted-foreground">Nie ma takiego pacjenta.</p>}
           {results && results.length > 0 && (
-            <ul className="divide-y divide-border">
+            <ul className="divide-y divide-border transition-opacity inert:opacity-60 inert:delay-200" inert={stale}>
               {results.map((p) => (
                 <li key={p.id} className="px-3 py-2" data-testid="patient-search-hit">
                   <button
