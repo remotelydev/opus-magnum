@@ -53,6 +53,24 @@ async function call<T>(
   return JSON.parse(text) as T;
 }
 
+export interface HorariumDay {
+  open: boolean;
+  opens: string | null;
+  closes: string | null;
+}
+
+export interface HorariumSiteHours {
+  id: string;
+  /** Monday first. */
+  week: HorariumDay[];
+  days: (HorariumDay & { date: string; note: string | null })[];
+}
+
+/** Each site's week and its next two months day by day, as set on "Godziny otwarcia". */
+export function horariumOpeningHours(env: HorariumEnv, fetchImpl?: typeof fetch): Promise<{ sites: HorariumSiteHours[] }> {
+  return call(env, "GET", "/api/public/opening-hours?days=62", undefined, fetchImpl);
+}
+
 export interface FreeSlot {
   start: string;
   end: string;

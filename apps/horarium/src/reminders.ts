@@ -103,7 +103,7 @@ export async function loadSmsTexts(db: Pick<Db, "query">): Promise<SmsTexts> {
 }
 
 const YES = new Set(["tak", "t", "ok", "okej", "potwierdzam", "bede", "przyjde", "yes"]);
-const NO = new Set(["nie", "n", "odwoluje", "rezygnuje", "no"]);
+const NO = new Set(["nie", "n", "odwoluje", "rezygnuje"]);
 /** Words that may follow the answer without changing it ("Tak, dziękuję", "Nie, pozdrawiam"). */
 const FILLER = new Set([
   "dziekuje", "dziekujemy", "dzieki", "pozdrawiam", "pozdrawiamy", "potwierdzam", "bede", "przyjde", "odwoluje",
@@ -123,10 +123,13 @@ export function parseReply(text: string): "yes" | "no" | null {
     .replace(/[^a-z\s]/g, " ")
     .split(/\s+/)
     .filter(Boolean);
+  // "No" opens a Polish answer like "well" does ("No tak"), so it never cancels: only a yes after it counts.
+  const hedged = words[0] === "no";
+  if (hedged) words.shift();
   if (!words.length) return null;
   const [first, ...rest] = words;
   const answer = YES.has(first) ? "yes" : NO.has(first) ? "no" : null;
-  if (!answer) return null;
+  if (!answer || (hedged && answer === "no")) return null;
   if (!rest.every((w) => FILLER.has(w))) return null;
   if (answer === "no" && rest.some((w) => YES.has(w) && w !== "tak")) return null;
   if (answer === "yes" && rest.some((w) => NO.has(w))) return null;

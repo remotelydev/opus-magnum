@@ -30,7 +30,7 @@ describe("statistics, closing visits and the cash register", { skip: TEST_DATABA
   }
 
   /** Closes a visit paid in one way; `split` gives the cash part of a cash-and-card payment instead. */
-  function close(id: number, who: string, items: { serviceId: number; price: number }[], method: string, split?: number) {
+  function close(id: number, who: string, items: { serviceId: number | null; price: number }[], method: string, split?: number) {
     const total = items.reduce((sum, i) => sum + i.price, 0);
     const payments = split === undefined ? [{ method, amount: total }] : [{ method: "cash", amount: split }, { method: "card", amount: total - split }];
     return call("PUT", `/api/appointments/${id}/checkout`, who, { items, payments });
@@ -198,6 +198,24 @@ describe("statistics, closing visits and the cash register", { skip: TEST_DATABA
     assert.deepEqual(turek.totals, { visits: 2, minutes: 90, revenue: 450 });
   });
 
+  test("correcting a closed visit, imported ones too, replaces its payments and keeps their day", async () => {
+    const id = await visit(drB, jan, "2026-03-05T09:00:00Z");
+    await db.query("UPDATE appointments SET status = 'done', source = 'import' WHERE id = $1", [id]);
+    await db.query("INSERT INTO appointment_payments (appointment_id, method, method_label, amount, source) VALUES ($1, 'transfer', 'przelew', 500, 'import')", [id]);
+    const rows = async () =>
+      (await db.query("SELECT method, amount::float AS amount, source, paid_at FROM appointment_payments WHERE appointment_id = $1", [id])).rows;
+
+    const saved = (await call("GET", `/api/appointments/${id}/checkout`, "recepcja")).body;
+    assert.deepEqual(saved.items, [{ serviceId: null, name: "Usługa spoza cennika", price: 500 }]);
+    // Saved as it was: the imported payment is left alone.
+    assert.equal((await close(id, "recepcja", saved.items, "transfer")).status, 200);
+    assert.deepEqual(await rows(), [{ method: "transfer", amount: 500, source: "import", paid_at: null }]);
+    // Corrected: one payment, not the old and the new one, and it does not move to today's cash.
+    assert.equal((await close(id, "recepcja", [{ serviceId: null, price: 400 }], "cash")).status, 200);
+    assert.deepEqual(await rows(), [{ method: "cash", amount: 400, source: "desk", paid_at: null }]);
+    await db.query("DELETE FROM appointments WHERE id = $1", [id]);
+  });
+
   test("a doctor sees only their own numbers; reception and hygienists see no statistics", async () => {
     const mine = (await call("GET", "/api/stats/financial?site=all&from=2026-11-01&to=2026-11-30", "dr.a")).body;
     assert.deepEqual(mine.staff.map((r: { staffId: number }) => r.staffId).sort(), [drA, drA]);
@@ -302,10 +320,10 @@ describe("statistics, closing visits and the cash register", { skip: TEST_DATABA
   test("cash register: counted balance plus cash at visits and money in, minus money out", async () => {
     assert.equal((await call("POST", "/api/cash", "recepcja", { siteId: "turek", kind: "in", amount: 10 })).status, 403);
     assert.equal((await call("GET", "/api/cash?site=all&from=2026-11-01&to=2026-11-30", "admin")).status, 400);
-    // Before anyone counts it: all cash ever taken in Turek (300 on 2.11, 100 on 1.12, and in 2027 250 and
-    // the cash part 150 of a split payment). The list shows cash by when it was taken: the 2027 visits
-    // were paid today.
-    let cash = (await call("GET", "/api/cash?site=turek&from=2026-11-01&to=2026-12-31", "admin")).body;
+    // Before anyone counts it: all cash ever taken in Turek (300, 100, 250 and the cash part 150 of a split
+    // payment). The list shows cash by when it was taken, and these visits were all closed just now.
+    const today = new Intl.DateTimeFormat("en-CA", { timeZone: "Europe/Warsaw" }).format(new Date());
+    let cash = (await call("GET", `/api/cash?site=turek&from=${today}&to=${today}`, "admin")).body;
     assert.equal(cash.balance, 800);
     assert.equal(cash.open, false);
     assert.equal(cash.visits.length, 4);
@@ -316,7 +334,6 @@ describe("statistics, closing visits and the cash register", { skip: TEST_DATABA
     await call("POST", "/api/cash", "admin", { siteId: "turek", kind: "out", amount: 20, note: "kawa" });
     const id = await visit(drB, anna, new Date().toISOString());
     await close(id, "recepcja", [{ serviceId: checkup, price: 100 }], "cash");
-    const today = new Date().toISOString().slice(0, 10);
     cash = (await call("GET", `/api/cash?site=turek&from=${today}&to=${today}`, "admin")).body;
     assert.equal(cash.balance, 1130);
     assert.equal(cash.open, true);

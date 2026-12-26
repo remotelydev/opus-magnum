@@ -10,7 +10,9 @@ cd "$DIR"
 docker compose version >/dev/null 2>&1 || { echo "Docker with the compose plugin is needed first." >&2; exit 1; }
 
 if [[ "${1:-}" != "--no-pull" ]]; then
-  git -C "$REPO" fetch -q origin main && git -C "$REPO" checkout -q --detach origin/main
+  # Two lines: in a "fetch && checkout" list a failed fetch would not stop the script.
+  git -C "$REPO" fetch -q origin main
+  git -C "$REPO" checkout -q --detach origin/main
 fi
 
 if [[ ! -f .env ]]; then

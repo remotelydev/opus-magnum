@@ -66,7 +66,7 @@ export function siteState(config: AppConfig, siteId: string, now = new Date()): 
   if (!location) {
     return null;
   }
-  return isOpenAt(location.hours, now, config.timezone, location.closedDates ?? []) ? "open" : "closed";
+  return isOpenAt(location.hours, now, config.timezone, location.closedDates ?? [], location.changedDays) ? "open" : "closed";
 }
 
 /** The callback request Horarium gets when a call reached nobody. Throws like buildTicket (e.g. invalid_phone). */

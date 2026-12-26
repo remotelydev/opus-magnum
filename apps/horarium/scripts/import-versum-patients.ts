@@ -8,6 +8,9 @@ import { createReadStream } from "node:fs";
 import { createInterface } from "node:readline";
 import { createPool } from "../src/db.js";
 import { importVersumPatients, type VersumPatientRecord } from "../src/versum-patients.js";
+import { refuseVersumImport } from "./versum/closed.js";
+
+refuseVersumImport();
 
 const file = process.argv[2];
 if (!file) {

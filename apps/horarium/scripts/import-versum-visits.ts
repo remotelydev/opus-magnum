@@ -16,6 +16,9 @@ import { join } from "node:path";
 import { createInterface } from "node:readline";
 import { createPool, migrate } from "../src/db.js";
 import { importVisits, type ExportedVisit } from "../src/versum-visits.js";
+import { refuseVersumImport } from "./versum/closed.js";
+
+refuseVersumImport();
 
 const args = process.argv.slice(2);
 const historyOnly = args.includes("--history-only");

@@ -67,7 +67,7 @@ Patient registration on the clinic iPads (`/rejestracja`, no staff login on the 
 
 ## Clinic server
 
-Install, first admin, Versum import and nightly backups to the QNAP: [deploy/README.md](deploy/README.md).
+Install, first admin and nightly backups to the QNAP: [deploy/README.md](deploy/README.md).
 
 ## Preview (demo data only)
 
@@ -119,6 +119,8 @@ Money comes from closing a visit: anyone (reception, hygienists, doctors, admins
 
 ## Patients from Versum
 
+History: the move ended on 26.12.2026 and the `import-versum-*` scripts now only print a warning and stop.
+
 Two steps, so patient data never passes through the cloud or this repository:
 
 1. **Export** in a browser where someone is logged in to the Versum panel: `scripts/versum/extract-patients.js` runs in that tab, reads every patient card (all fields of the edit form plus "Data dodania" and "Ostatnia modyfikacja"), keeps them in the browser's IndexedDB (an interrupted run continues where it stopped) and saves one `versum-pacjenci-YYYY-MM-DD.ndjson` file to Downloads. Read-only: it only opens pages.
@@ -165,7 +167,7 @@ Without `TEST_DATABASE_URL` the API tests are skipped. CI runs them against a Po
 | GET / PUT | `/api/staff/:id/pattern` (weekly work pattern) | read: any login, write: admin, reception |
 | POST | `/api/staff/:id/schedule/generate` `{from, to}` (lay the pattern over the dates) | admin, reception |
 | GET | `/api/staff/:id/schedules?from=&to=` (one person's working hours and absences) | any login |
-| GET | `/api/public/services`, `/api/public/opening-hours`, `/api/public/staff` (`?from=YYYY-MM-DD&days=N`, up to 62) | anyone, read-only |
+| GET | `/api/public/services`, `/api/public/opening-hours` (`?from=YYYY-MM-DD&days=N`, up to 62) | anyone, read-only |
 | GET | `/api/patients?q=` (name prefix or phone; no notes or medical flags), `/api/patients/:id` (full card with visits) | any login |
 | GET | `/api/patients/:id/history` (change log of the patient and their visits) | admin |
 | POST / PATCH | `/api/patients`, `/api/patients/:id` | admin, reception |
@@ -202,5 +204,5 @@ Rules built in:
 - Request logs keep only the path, never the query string, so patient searches do not end up in log files.
 - Phone numbers are stored as E.164 (`+48…`), so the bot can match callers.
 - Working hours come from a weekly pattern per person ("Grafik pracy"). Laying it over a date range replaces the work blocks in that range, keeps absences and skips days the site is closed (holidays in "Godziny otwarcia").
-- For the reception bot: `/api/public/opening-hours` gives each site's regular week, whether it is open now, and the effective hours day by day with holidays applied; `/api/public/staff` gives active staff (name, title, sites, no contact data) with their working hours day by day, absence days left out. Publish only `/api/public/services` through a tunnel; the bot reads the other two inside the clinic network.
+- For the reception bot: `/api/public/opening-hours` gives each site's regular week, whether it is open now, and the effective hours day by day with holidays applied. Publish only `/api/public/services` through a tunnel; the bot reads the opening hours inside the clinic network. Browsers on dentaplus.pl may read them (`PUBLIC_ORIGINS`, set in `deploy/docker-compose.yml`).
 - "Od bota" (Recepcja AI, `apps/reception-api`, for reception, hygienists and admins): every call the reception bot took, urgent ones first, with a red number in the menu while some are unhandled. The bot offers free times only of people ticked "Bot proponuje terminy" on "Pracownicy" (nobody until an admin ticks them): their working hours at that clinic minus visits and absences, from 2 h after the call, 30 min for a visit and 60 min for hygiene (a chair column such as "Higienizacja" without hours that day works the clinic's opening hours). A time the caller agreed to goes into the calendar as a dashed visit with a "bot" mark and the status "Do potwierdzenia" (`tentative`): it holds the slot, gets no SMS reminder and counts in no statistics. In its panel reception confirms it ("Potwierdź wizytę", with the patient's card found by the caller's number, picked, or created from what the caller said; "Wyślij pacjentowi SMS z potwierdzeniem" is ticked, text "Potwierdzenie wizyty od bota" under "Treści SMS-ów") or cancels it ("Odwołana"). Confirming clears the request from the list; callbacks and other matters are closed with "Załatwione", and "Odrzuć" also cancels a visit still waiting for confirmation. The bot's routes need `BOT_API_KEY` and are refused through the tunnel.

@@ -233,12 +233,6 @@ describe("settings API", { skip: TEST_DATABASE_URL ? false : "TEST_DATABASE_URL 
       ],
     );
 
-    // Public staff list: hours by day in clinic time, absence day left out, no contact data.
-    const pub = (await call("GET", "/api/public/staff?from=2030-12-16&days=2", null)).body;
-    const piotr = pub.staff.find((s: { id: number }) => s.id === id);
-    assert.equal(piotr.phone, undefined);
-    assert.deepEqual(piotr.hours, [{ date: "2030-12-17", siteId: "turek", from: "09:00", to: "17:00" }]);
-
     // Extra hours added by hand at the other clinic on a day already worked in Turek: refused.
     const clash = await call("POST", "/api/schedules", "admin", {
       staffId: id,

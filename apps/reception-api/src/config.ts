@@ -28,6 +28,8 @@ export interface LocationConfig {
   email: string;
   hours: WeekHours;
   closedDates?: string[];
+  /** Days whose hours differ from the week (Horarium's changed days); null is closed. */
+  changedDays?: Record<string, DayHours | null>;
   /** Who the voice notice names as the data controller, e.g. the company running the clinic. */
   dataController?: string;
   services: string[];
@@ -38,18 +40,11 @@ export interface ServerConfig {
   port: number;
 }
 
-export interface PrismicConfig {
-  api: string;
-  cennikUid: string;
-  lang: string;
-}
-
 export interface AppConfig {
   server: ServerConfig;
   brand: string;
   timezone: string;
   ringCount: number;
-  prismic: PrismicConfig;
   locations: LocationConfig[];
 }
 

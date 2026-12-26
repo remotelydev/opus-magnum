@@ -97,19 +97,25 @@ export interface HoursAnswer {
   phone: string;
 }
 
+/** A holiday or a day Horarium closed; a changed day with hours is not closed. */
+function closedOn(location: VoiceLocation, date: string): boolean {
+  const changed = location.changedDays?.[date];
+  return changed !== undefined ? changed === null : isClosedDate(date, location.closedDates ?? []);
+}
+
 export function hoursAnswer(
   config: AppConfig,
   location: VoiceLocation,
   now = new Date(),
 ): HoursAnswer {
   const closedDates = location.closedDates ?? [];
-  const openNow = isOpenAt(location.hours, now, config.timezone, closedDates);
+  const openNow = isOpenAt(location.hours, now, config.timezone, closedDates, location.changedDays);
   return {
     site: location.name,
     now: warsawTime(now, config.timezone),
     openNow,
-    closedToday: isClosedDate(warsawDate(now, config.timezone), closedDates),
-    nextOpen: openNow ? null : nextOpenLabel(location.hours, now, config.timezone, closedDates),
+    closedToday: closedOn(location, warsawDate(now, config.timezone)),
+    nextOpen: openNow ? null : nextOpenLabel(location.hours, now, config.timezone, closedDates, location.changedDays),
     hours: hoursSummary(location.hours),
     address: location.address,
     phone: location.phone,
@@ -172,7 +178,7 @@ export function agentPrompt(config: AppConfig, location: VoiceLocation, options:
 
 # Gabinet
 - ${location.name}: ${location.address}, telefon ${location.phone}.
-- Godziny: ${hoursSummary(location.hours)}. W święta państwowe gabinet jest nieczynny.
+- Godzin otwarcia nie znasz z pamięci: zawsze sprawdź je narzędziem ${HOURS_TOOL} (ma aktualne godziny, święta i dni zmienione).
 ${others ? `\nInne gabinety:\n${others}\n` : ""}
 # Zasady
 - Nie umawiasz wizyt na pewno. Możesz zaproponować wolny termin z narzędzia ${AVAILABILITY_TOOL}. Wybrany termin zostaje wstępnie zarezerwowany, ale zawsze mów, że to rezerwacja wizyty, a termin potwierdzi rejestracja telefonicznie lub SMS-em.
