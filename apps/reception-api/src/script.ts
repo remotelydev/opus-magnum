@@ -137,15 +137,30 @@ export function hoursSummary(hours: WeekHours): string {
     .join(", ");
 }
 
+/** The hours of one date: a changed day wins; otherwise the week, closed on holidays and closed dates. */
+function hoursOn(
+  hours: WeekHours,
+  weekday: WeekdayKey,
+  date: string,
+  closedDates: readonly string[],
+  changedDays: Record<string, DayHours | null>,
+): DayHours | null {
+  if (date in changedDays) {
+    return changedDays[date];
+  }
+  return isClosedDate(date, closedDates) ? null : hours[weekday];
+}
+
 export function isOpenAt(
   hours: WeekHours,
   now: Date,
   timeZone: string,
   closedDates: readonly string[] = [],
+  changedDays: Record<string, DayHours | null> = {},
 ): boolean {
   const { weekday, minutes, date } = zoned(now, timeZone);
-  const day = hours[weekday];
-  if (!day || isClosedDate(date, closedDates)) {
+  const day = hoursOn(hours, weekday, date, closedDates, changedDays);
+  if (!day) {
     return false;
   }
   const open = parseHm(day.open);
@@ -158,12 +173,13 @@ export function nextOpenLabel(
   now: Date,
   timeZone: string,
   closedDates: readonly string[] = [],
+  changedDays: Record<string, DayHours | null> = {},
 ): string {
   for (let offset = 0; offset < 8; offset += 1) {
     const candidate = new Date(now.getTime() + offset * 24 * 60 * 60 * 1000);
     const { weekday, minutes, date } = zoned(candidate, timeZone);
-    const day = hours[weekday];
-    if (!day || isClosedDate(date, closedDates)) {
+    const day = hoursOn(hours, weekday, date, closedDates, changedDays);
+    if (!day) {
       continue;
     }
     const open = parseHm(day.open);

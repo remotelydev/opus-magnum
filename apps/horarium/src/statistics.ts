@@ -18,6 +18,13 @@ export type PaymentMethod = keyof typeof PAYMENT_METHODS;
 const MAX_RANGE_DAYS = 3 * 366;
 const OFF_LIST = "Usługa spoza cennika";
 
+/** A visit's payments, one per method (Versum can list the same method twice). */
+function byMethod(rows: { method: string; amount: number }[]): { method: string; amount: number }[] {
+  const sums = new Map<string, number>();
+  for (const r of rows) sums.set(r.method, money((sums.get(r.method) ?? 0) + money(r.amount)));
+  return [...sums].map(([method, amount]) => ({ method, amount }));
+}
+
 type Guard = preHandlerAsyncHookHandler;
 interface Range {
   site: string;
@@ -422,10 +429,12 @@ export function registerStatistics(
         ),
         db.query("SELECT method, amount::float AS amount FROM appointment_payments WHERE appointment_id = $1 ORDER BY id", [req.params.id]),
       ]);
-      return {
-        items: items.rows.map((r) => ({ serviceId: r.service_id as number | null, name: r.name as string, price: money(r.price) })),
-        payments: paid.rows.map((r) => ({ method: r.method as string, amount: money(r.amount) })),
-      };
+      const payments = byMethod(paid.rows);
+      const lines = items.rows.map((r) => ({ serviceId: r.service_id as number | null, name: r.name as string, price: money(r.price) }));
+      // A visit from Versum has amounts only: they are shown as one line, so saving it again keeps the money.
+      const total = money(payments.reduce((sum, p) => sum + p.amount, 0));
+      if (!lines.length && total > 0) lines.push({ serviceId: null, name: OFF_LIST, price: total });
+      return { items: lines, payments };
     },
   );
 
@@ -500,7 +509,6 @@ export function registerStatistics(
           return reply.code(400).send({ error: "Nieznana usługa." });
         }
         await client.query("DELETE FROM appointment_services WHERE appointment_id = $1", [req.params.id]);
-        await client.query("DELETE FROM appointment_payments WHERE appointment_id = $1 AND source = 'desk'", [req.params.id]);
         for (const [i, item] of items.entries()) {
           const price = money(item.price);
           await client.query(
@@ -508,12 +516,24 @@ export function registerStatistics(
             [req.params.id, item.serviceId, item.serviceId === null ? OFF_LIST : names.get(item.serviceId), price, i],
           );
         }
-        for (const p of payments.filter((x) => money(x.amount) > 0 || payments.length === 1)) {
-          await client.query(
-            `INSERT INTO appointment_payments (appointment_id, method, method_label, amount, source, paid_at, user_id)
-             VALUES ($1, $2, $3, $4, 'desk', now(), $5)`,
-            [req.params.id, p.method, PAYMENT_METHODS[p.method], money(p.amount), req.user!.id],
-          );
+        // Unchanged payments stay as they are. Changed ones replace everything, the imported ones too, so no
+        // money counts twice; a correction stays on the day the visit was first paid.
+        const old = (
+          await client.query("SELECT method, amount::float AS amount, paid_at FROM appointment_payments WHERE appointment_id = $1 ORDER BY id", [req.params.id])
+        ).rows;
+        const wanted = payments.filter((x) => money(x.amount) > 0 || payments.length === 1);
+        const before = byMethod(old);
+        const same = before.length === wanted.length && wanted.every((p) => before.some((o) => o.method === p.method && o.amount === money(p.amount)));
+        if (!same) {
+          await client.query("DELETE FROM appointment_payments WHERE appointment_id = $1", [req.params.id]);
+          const paidAt: Date | null = old.length ? old[0].paid_at : new Date();
+          for (const p of wanted) {
+            await client.query(
+              `INSERT INTO appointment_payments (appointment_id, method, method_label, amount, source, paid_at, user_id)
+               VALUES ($1, $2, $3, $4, 'desk', $5, $6)`,
+              [req.params.id, p.method, PAYMENT_METHODS[p.method], money(p.amount), paidAt, req.user!.id],
+            );
+          }
         }
         // The first service from the price list becomes the visit's service, so the calendar shows what was done;
         // with none the booked service stays.

@@ -14,3 +14,7 @@
 - Before writing SQL, read `apps/horarium/docs/schema.md` instead of querying `information_schema`.
 - SQL for the clinic server goes to `psql` on stdin, never nested in quotes: `ssh <host> 'cd ~/opus-magnum/apps/horarium/deploy && docker compose exec -T db psql -U horarium -d horarium -X -v ON_ERROR_STOP=1' <<'SQL'`.
 - The Mac's shell is zsh: quote globs (`--include='*.ts'`); a glob that matches nothing fails the whole command.
+
+## Horarium: no more Versum imports
+
+- The clinic works on the real database. Never import anything from Versum again, never run `import-versum-*`, and never remove or get around the guard in `apps/horarium/scripts/versum/closed.ts`. If Bartosz asks for an import, warn him first that it would overwrite data entered in Horarium.

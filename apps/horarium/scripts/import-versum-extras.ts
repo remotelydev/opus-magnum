@@ -9,6 +9,9 @@ import { createReadStream } from "node:fs";
 import { createInterface } from "node:readline";
 import { createPool } from "../src/db.js";
 import { assetsFromZip, importVersumExtras, readStoredZip, type VersumExtrasRecord } from "../src/versum-extras.js";
+import { refuseVersumImport } from "./versum/closed.js";
+
+refuseVersumImport();
 
 const [extrasFile, ...zipFiles] = process.argv.slice(2);
 if (!extrasFile) {

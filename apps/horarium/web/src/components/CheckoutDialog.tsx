@@ -62,10 +62,8 @@ export function CheckoutDialog({ appointment: a, services, onDone, onCancel, tre
         const booked = a.status === "done" ? undefined : services.find((s) => s.id === a.serviceId && s.priced !== false);
         setLines(booked ? [line(booked, suggestedPrice(booked))] : []);
       })
-      .catch((e: Error) => {
-        setError(e.message);
-        setLines([]);
-      });
+      // What was saved is unknown, so nothing can be saved over it: the lines stay unloaded.
+      .catch((e: Error) => setError(e.message));
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [a.id]);
 
@@ -147,7 +145,7 @@ export function CheckoutDialog({ appointment: a, services, onDone, onCancel, tre
         <p className="font-medium">{a.patientName ?? a.title}</p>
 
         {lines === null ? (
-          <p className="text-muted-foreground">Ładowanie…</p>
+          <p className="text-muted-foreground">{error ? "Nie udało się wczytać wizyty. Zamknij okno i otwórz je ponownie." : "Ładowanie…"}</p>
         ) : (
           <ul className="divide-y divide-border rounded-md border border-border" aria-label="Wykonane usługi">
             {lines.length === 0 && (

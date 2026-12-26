@@ -147,7 +147,8 @@ function Registration({ form, siteName, onDeviceLost }: { form: IntakeForm; site
   const back = () => {
     setErrors({});
     if (stage.kind === "review") setStage({ kind: "step", index: form.steps.length - 1 });
-    else if (stage.kind === "step") setStage(stage.index === 0 ? { kind: "welcome" } : { kind: "step", index: stage.index - 1 });
+    // Back to the start screen clears the form: whoever taps "Rozpocznij" next may be someone else.
+    else if (stage.kind === "step") stage.index === 0 ? reset() : setStage({ kind: "step", index: stage.index - 1 });
   };
 
   const submit = async () => {

@@ -119,40 +119,33 @@ bash ~/opus-magnum/apps/horarium/deploy/tunnel.sh
 
 Back to clinic-only: delete the public hostname, add `A horarium 192.168.1.185` (grey cloud) again, then `tunnel.sh stop`.
 
-## Import from Versum
+## Price list
 
-First the price list from dentaplus.pl (99 services with a first-guess length each; adds only what is missing, never overwrites edits made on "Usługi"):
+Once, on a new server: the price list from dentaplus.pl (99 services with a first-guess length each; adds only what is missing, never overwrites edits made on "Usługi"):
 
 ```bash
 docker compose exec app ./node_modules/.bin/tsx scripts/import-pricelist.ts
 ```
 
+## Versum
 
-Copy the export files into `deploy/import/` (it is mounted read-only at `/import`), then in this order:
-
-```bash
-docker compose exec app ./node_modules/.bin/tsx scripts/import-versum-patients.ts /import/versum-pacjenci-YYYY-MM-DD.ndjson
-```
-
-```bash
-docker compose exec app ./node_modules/.bin/tsx scripts/import-versum-visits.ts /import
-```
-
-A repeated visit import rewrites only visits whose Versum record changed. Add `--force` after a change to the import's mapping (its code, the price list's names, the staff names).
-
-```bash
-docker compose exec app sh -c './node_modules/.bin/tsx scripts/import-versum-extras.ts /import/versum-dodatki-*.ndjson /import/versum-zalaczniki-*.zip'
-```
-
-Each import is safe to repeat. Delete the files from `deploy/import/` afterwards: the data is in the database and the backups.
+The move from Versum ended on 26.12.2026. The `import-versum-*` scripts only print a warning and stop: an import now would overwrite what was entered in Horarium since.
 
 ## Backups
 
-Mount a QNAP share on the server, set `BACKUP_REPO` in `deploy/.env` to that folder, then:
+Mount a QNAP share on the server and set `BACKUP_REPO` in `deploy/.env` to that folder. The first time only, create the backup repository there:
+
+```bash
+deploy/backup.sh --init
+```
+
+Every later backup:
 
 ```bash
 deploy/backup.sh
 ```
+
+It refuses to run when the folder holds no repository (the QNAP is not mounted), so backups never land on the server's own disk unnoticed.
 
 ```bash
 deploy/backup.sh --check

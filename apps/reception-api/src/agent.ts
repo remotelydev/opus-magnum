@@ -97,19 +97,25 @@ export interface HoursAnswer {
   phone: string;
 }
 
+/** A holiday or a day Horarium closed; a changed day with hours is not closed. */
+function closedOn(location: VoiceLocation, date: string): boolean {
+  const changed = location.changedDays?.[date];
+  return changed !== undefined ? changed === null : isClosedDate(date, location.closedDates ?? []);
+}
+
 export function hoursAnswer(
   config: AppConfig,
   location: VoiceLocation,
   now = new Date(),
 ): HoursAnswer {
   const closedDates = location.closedDates ?? [];
-  const openNow = isOpenAt(location.hours, now, config.timezone, closedDates);
+  const openNow = isOpenAt(location.hours, now, config.timezone, closedDates, location.changedDays);
   return {
     site: location.name,
     now: warsawTime(now, config.timezone),
     openNow,
-    closedToday: isClosedDate(warsawDate(now, config.timezone), closedDates),
-    nextOpen: openNow ? null : nextOpenLabel(location.hours, now, config.timezone, closedDates),
+    closedToday: closedOn(location, warsawDate(now, config.timezone)),
+    nextOpen: openNow ? null : nextOpenLabel(location.hours, now, config.timezone, closedDates, location.changedDays),
     hours: hoursSummary(location.hours),
     address: location.address,
     phone: location.phone,

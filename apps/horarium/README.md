@@ -67,7 +67,7 @@ Patient registration on the clinic iPads (`/rejestracja`, no staff login on the 
 
 ## Clinic server
 
-Install, first admin, Versum import and nightly backups to the QNAP: [deploy/README.md](deploy/README.md).
+Install, first admin and nightly backups to the QNAP: [deploy/README.md](deploy/README.md).
 
 ## Preview (demo data only)
 
@@ -118,6 +118,8 @@ working (the 12 hours ran out) sends the app to the login page and back to the s
 Money comes from closing a visit: anyone (reception, hygienists, doctors, admins) picks the services done from the price list (the suggested price, the lower end of a range, can be changed by clicking it) and cash, card or bank transfer, or cash and card split. Resting the mouse on a closed visit in the calendar shows the amount and how it was paid. Dental care is VAT-exempt, so there is one amount. The Versum history only has amounts, so it counts as "Usługa spoza cennika".
 
 ## Patients from Versum
+
+History: the move ended on 26.12.2026 and the `import-versum-*` scripts now only print a warning and stop.
 
 Two steps, so patient data never passes through the cloud or this repository:
 

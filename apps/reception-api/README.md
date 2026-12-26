@@ -19,12 +19,8 @@ pnpm --filter reception-api dev
 ```
 
 - Health: http://127.0.0.1:8788/health
-- Both clinics + pricelist: http://127.0.0.1:8788/config
-- Turek: http://127.0.0.1:8788/config/turek
-- Poddębice: http://127.0.0.1:8788/config/poddebice
-- Pricelist only: http://127.0.0.1:8788/pricelist
 
-One shared cennik in Prismic for both sites (not split by city). Hours/phones stay in `config/default.json` (contact page is more accurate than Prismic `godziny`).
+Opening hours come from Horarium ("Godziny otwarcia": the week, holidays, changed days), read every 5 minutes from `/api/public/opening-hours`. Until Horarium answers, and without `HORARIUM_URL`, the `hours` in `config/default.json` apply. The hours written into the ElevenLabs agent's prompt still come from that file (`agent:sync`); the agent asks `sprawdz_godziny` for whether the clinic is open.
 
 Polish public holidays (Easter-based ones included, and 24 December from 2025) count as closed. For a one-off closure, add `"closedDates": ["2026-12-31"]` to that location in `config/default.json`.
 
@@ -101,24 +97,6 @@ Encrypted JSON only (AES-256-GCM). No audio files. Layout under this app:
 `transcripts/YYYY-MM-DD/<call-id>.json.enc`
 
 Folders older than 32 days are deleted automatically: once at startup and then every 6 hours. Opt-out (`consent: "no"` or `transcribe: false`) skips the write.
-
-```bash
-curl -s -X POST http://127.0.0.1:8788/dev/transcripts \
-  -H 'content-type: application/json' \
-  -d '{"callId":"fake-1","consent":"yes"}'
-```
-
-```bash
-curl -s -X POST http://127.0.0.1:8788/dev/transcripts \
-  -H 'content-type: application/json' \
-  -d '{"callId":"nope","consent":"no"}'
-```
-
-```bash
-curl -s -X POST http://127.0.0.1:8788/dev/purge-old \
-  -H 'content-type: application/json' \
-  -d '{"dryRun":true,"seed":true}'
-```
 
 ## Tests
 

@@ -10,13 +10,13 @@ import { renderSmsText, SMS_TEXT_DEFAULTS, smsLength, unknownSmsVars } from "./s
 import { freshDb, TEST_DATABASE_URL } from "./test-db.js";
 
 test("parseReply: a clear TAK or NIE, with polite extras, and nothing it could misread", () => {
-  for (const yes of ["TAK", "tak", "Tak.", " t ", "OK", "Potwierdzam", "Tak, dziękuję!", "tak potwierdzam", "Będę"]) {
+  for (const yes of ["TAK", "tak", "Tak.", " t ", "OK", "Potwierdzam", "Tak, dziękuję!", "tak potwierdzam", "Będę", "No tak", "no ok"]) {
     assert.equal(parseReply(yes), "yes", yes);
   }
   for (const no of ["NIE", "nie", "Nie.", "N", "Odwołuję", "nie, dziękuję", "Rezygnuję"]) {
     assert.equal(parseReply(no), "no", no);
   }
-  for (const unclear of ["", "?", "nie wiem czy zdążę", "Tak, ale spóźnię się 10 minut", "Czy można przełożyć?", "tak nie", "Dzień dobry"]) {
+  for (const unclear of ["", "?", "nie wiem czy zdążę", "Tak, ale spóźnię się 10 minut", "Czy można przełożyć?", "tak nie", "Dzień dobry", "No", "No jasne", "No nie wiem", "No nie"]) {
     assert.equal(parseReply(unclear), null, unclear);
   }
 });
