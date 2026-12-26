@@ -1198,6 +1198,7 @@ export function buildApp(db: Db, opts: AppOptions = {}): FastifyInstance {
   );
 
   // Change log of one patient: edits and views of the card, plus changes to their visits. Admin only.
+  // One list of (entity, entity_id) pairs, not an OR: with an OR Postgres reads the whole audit_log.
   app.get<{ Params: { id: number } }>(
     "/api/patients/:id/history",
     { config: { access: "staff" }, preHandler: guard(ADMIN), schema: { params: { type: "object", properties: { id: { type: "integer" } } } } },
@@ -1205,9 +1206,10 @@ export function buildApp(db: Db, opts: AppOptions = {}): FastifyInstance {
       const { rows } = await db.query(
         `SELECT l.id, l.at, l.action, l.entity, l.entity_id, l.changes, u.name AS user_name
            FROM audit_log l LEFT JOIN users u ON u.id = l.user_id
-          WHERE (l.entity = 'patient' AND l.entity_id = $1)
-             OR (l.entity = 'appointment'
-                 AND l.entity_id IN (SELECT id::text FROM appointments WHERE patient_id = $2))
+          WHERE (l.entity, l.entity_id) IN (
+                SELECT 'patient', $1::text
+                UNION ALL
+                SELECT 'appointment', id::text FROM appointments WHERE patient_id = $2)
           ORDER BY l.at DESC, l.id DESC
           LIMIT 200`,
         [String(req.params.id), req.params.id],
