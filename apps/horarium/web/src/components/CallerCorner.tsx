@@ -1,6 +1,7 @@
 import { CheckIcon, ClipboardDocumentIcon, PhoneArrowDownLeftIcon, XMarkIcon } from "@heroicons/react/20/solid";
 import { useEffect, useMemo, useState } from "react";
 import { api, STATUS_LABEL, type PatientLookup, type Site } from "../lib/api.ts";
+import { signalUp } from "../lib/kept-days.ts";
 import { formatCaller, formatDuration, lookupDigits, ringKey, shownCalls, type LiveCall } from "../lib/live-calls.ts";
 import { ALL_SITES, siteColor, siteName } from "../lib/sites.ts";
 import { toClinicTime } from "../lib/time.ts";
@@ -42,6 +43,7 @@ export function watchCalls(onCalls: (calls: LiveCall[], demo?: boolean) => void,
   const close = () => {
     clearTimeout(retry);
     source?.close();
+    signalUp(false);
   };
   const open = () => {
     close();
@@ -49,6 +51,7 @@ export function watchCalls(onCalls: (calls: LiveCall[], demo?: boolean) => void,
     source = stream;
     stream.onopen = () => {
       refused = 0;
+      signalUp(true);
       // Visits may have changed while nobody could tell this tab (the server restarted, or ended the stream).
       if (lost) visitsChanged();
       lost = false;
@@ -65,6 +68,7 @@ export function watchCalls(onCalls: (calls: LiveCall[], demo?: boolean) => void,
     };
     stream.onerror = () => {
       lost = true;
+      signalUp(false);
       if (stream.readyState !== EventSource.CLOSED) return;
       // Random, so the desks do not all come back at the same moment.
       const longest = Math.min(RETRY_LAST_MS, RETRY_FIRST_MS * 2 ** refused++);

@@ -1,7 +1,8 @@
 // The calendar's recently seen and neighbouring days (or one person's weeks), so moving between them does not wait
 // for the server. They are only a first picture: whoever shows one asks the server at the same moment.
 // In this tab's memory and nowhere else, and dropped by anything this user saves, by login, logout and a session's
-// end (see request() in api.ts).
+// end (see request() in api.ts), and when the server says that visits changed. While it could not say so, nothing is
+// kept (see signalUp).
 import type { Appointment, ScheduleBlock } from "./api.ts";
 
 export interface CalendarData {
@@ -22,6 +23,7 @@ export const KEEP_MAX = 8;
 const kept = new Map<string, { data: CalendarData; at: number }>();
 const asked = new Map<string, number>();
 let changes = 0;
+let up = false;
 
 export function keptData(key: string): CalendarData | null {
   const entry = kept.get(key);
@@ -32,8 +34,9 @@ export function keptData(key: string): CalendarData | null {
 export function startKeeping(key: string): (data: CalendarData) => void {
   const at = Date.now();
   const before = changes;
+  const heard = up;
   return (data) => {
-    if (changes !== before) return;
+    if (!heard || changes !== before) return;
     kept.delete(key);
     kept.set(key, { data, at });
     if (kept.size > KEEP_MAX) kept.delete(kept.keys().next().value!);
@@ -44,6 +47,12 @@ export function startKeeping(key: string): (data: CalendarData) => void {
 export function forgetKept(): void {
   changes++;
   kept.clear();
+}
+
+/** Whether the server's "visits changed" can reach this tab: components/CallerCorner.tsx holds that stream. */
+export function signalUp(now: boolean): void {
+  up = now;
+  if (!up) forgetKept();
 }
 
 /** Not in a hidden tab, not without a network, not where data is counted or the link is very slow (2G). */
@@ -65,6 +74,7 @@ export interface Neighbour {
 /** Fetches the neighbours that are not kept or getting old, one after another. Ends at the first failure or on abort. */
 export async function fetchAhead(neighbours: Neighbour[], signal: AbortSignal): Promise<void> {
   await pause(SETTLE_MS);
+  while (!up && !signal.aborted) await pause(SETTLE_MS);
   for (const [key, at] of asked) if (Date.now() - at >= AHEAD_GAP_MS) asked.delete(key);
   // The one not asked for the longest first, so frequent changes do not keep starting over with the same one.
   const order = [...neighbours].sort((a, b) => (asked.get(a.key) ?? 0) - (asked.get(b.key) ?? 0));
@@ -75,7 +85,7 @@ export async function fetchAhead(neighbours: Neighbour[], signal: AbortSignal): 
     const last = asked.get(key);
     if (last !== undefined) await pause(AHEAD_GAP_MS - (Date.now() - last));
     await idle();
-    if (signal.aborted || !mayFetchAhead()) return;
+    if (signal.aborted || !up || !mayFetchAhead()) return;
     asked.set(key, Date.now());
     const keep = startKeeping(key);
     try {

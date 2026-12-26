@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { afterEach, beforeEach, mock, test } from "node:test";
 import { api, type Appointment } from "./api.ts";
-import { AHEAD_GAP_MS, fetchAhead, forgetKept, KEEP_MAX, KEEP_MS, keptData, RENEW_MS, SETTLE_MS, startKeeping, type CalendarData } from "./kept-days.ts";
+import { AHEAD_GAP_MS, fetchAhead, forgetKept, KEEP_MAX, KEEP_MS, keptData, RENEW_MS, SETTLE_MS, signalUp, startKeeping, type CalendarData } from "./kept-days.ts";
 
 const globals = ["document", "navigator", "requestIdleCallback", "fetch", "window"] as const;
 const saved = new Map(globals.map((name) => [name, Object.getOwnPropertyDescriptor(globalThis, name)]));
@@ -18,9 +18,10 @@ beforeEach(() => {
   set("document", tab);
   set("navigator", browser);
   set("requestIdleCallback", (run: () => void) => void queueMicrotask(run));
+  signalUp(true);
 });
 afterEach(() => {
-  forgetKept();
+  signalUp(false);
   mock.timers.tick(AHEAD_GAP_MS * 10);
   mock.timers.reset();
   for (const [name, was] of saved) {
@@ -173,6 +174,18 @@ test("clicking quickly through the days asks for nothing ahead", async () => {
   }
   await tick(SETTLE_MS);
   assert.equal(calls.length, 0);
+});
+
+test("the neighbours wait until the stream of changes is up", async () => {
+  const { calls, list } = neighbours();
+  signalUp(false);
+  void fetchAhead(list, new AbortController().signal);
+  await tick(SETTLE_MS);
+  await tick(SETTLE_MS);
+  assert.equal(calls.length, 0);
+  signalUp(true);
+  await tick(SETTLE_MS);
+  assert.equal(calls.length, 1);
 });
 
 test("a failure ends it quietly", async () => {
