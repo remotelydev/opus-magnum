@@ -1,6 +1,7 @@
 import { Button } from "@opus-magnum/dentaplus-ui/components/button";
 import { Input, Label, Select } from "@opus-magnum/dentaplus-ui/components/field";
 import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
+import { poll } from "../lib/poll.ts";
 import { useRemembered, useRestoredScroll } from "../lib/view-memory.ts";
 import { renderSmsText, smsLength, type SmsTextKey } from "../../../src/sms-texts.ts";
 import { api, SMS_REMINDER_LABEL, type Site, type SmsReminderSettings, type SmsRemindersOverview, type SmsTextEntry } from "../lib/api.ts";
@@ -56,6 +57,8 @@ export function SmsRemindersPage({
   const scroller = useRef<HTMLDivElement>(null);
   useRestoredScroll(scroller, "sms", data !== null);
   const [error, setError] = useState<string | null>(null);
+  // The lists could not be refreshed, so what is shown may be old. Gone with the next refresh that works.
+  const [stale, setStale] = useState<string | null>(null);
 
   const load = useCallback(() => {
     api
@@ -71,14 +74,14 @@ export function SmsRemindersPage({
     () =>
       api
         .smsReminders()
-        .then((fresh) => setData((prev) => (prev ? { ...fresh, settings: prev.settings, texts: prev.texts, preview: prev.preview } : fresh)))
-        .catch(() => {}),
+        .then((fresh) => {
+          setStale(null);
+          setData((prev) => (prev ? { ...fresh, settings: prev.settings, texts: prev.texts, preview: prev.preview } : fresh));
+        })
+        .catch((e: Error) => setStale(e.message)),
     [],
   );
-  useEffect(() => {
-    const timer = setInterval(refresh, 30_000);
-    return () => clearInterval(timer);
-  }, [refresh]);
+  useEffect(() => poll(refresh, 30_000), [refresh]);
   useRequestsChanged(refresh);
 
   const siteName = (id: string) => sites.find((s) => s.id === id)?.name ?? id;
@@ -103,7 +106,7 @@ export function SmsRemindersPage({
     <div ref={scroller} data-scroll-key="sms" className="min-h-0 flex-1 overflow-auto p-3 sm:p-4 lg:px-6 lg:py-5">
       <div className="mx-auto max-w-5xl space-y-4">
         <h1 className="text-xl font-semibold tracking-tight">Przypomnienia SMS</h1>
-        {error && <p className="text-sm text-destructive">{error}</p>}
+        {(error ?? stale) && <p className="text-sm text-destructive">{error ?? stale}</p>}
         {data && (
           <>
             <Status data={data} />

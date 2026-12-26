@@ -1,15 +1,11 @@
 import { useCallback, useEffect, useState } from "react";
 import { fetchAhead, keptData, startKeeping, type CalendarData, type Neighbour } from "./kept-days.ts";
-import { useRefresh } from "./refresh.ts";
+import { UNCONFIRMED, UNCONFIRMED_MS, useRefresh } from "./refresh.ts";
 import { useVisitsChanged } from "./visit-changes.ts";
 
 const NOTHING: CalendarData = { appointments: [], schedules: [] };
-/** A kept day or week the server has not confirmed for this long says so. */
-const UNCONFIRMED_MS = 3_000;
-const UNCONFIRMED = "czekam na serwer, widać stan sprzed chwili.";
-
 /**
- * One day's or week's visits and schedules, refreshed every 30 s. What was kept from before is shown at once and
+ * One day's or week's visits and schedules, refreshed every 30 s (see createRefresher). What was kept from before is shown at once and
  * always fetched again; once the server answered, the neighbours are fetched ahead. `load` and `neighbours` must
  * change only together with `key`.
  */
