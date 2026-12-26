@@ -160,3 +160,19 @@ test("the calendars hear on the same stream that visits changed, reception's lis
   assert.deepEqual(seen, [], "nothing about calls");
   for (const stop of off) stop();
 });
+
+test("a stream that was lost and is back makes the calendars load once; a first one does not", () => {
+  start();
+  let loads = 0;
+  const off = onVisitsChanged(async () => void loads++);
+  const stream = FakeSource.all[0];
+  stream.onopen?.();
+  mock.timers.tick(SPREAD_MS);
+  assert.equal(loads, 0);
+  stream.fail(0);
+  stream.fail(0);
+  stream.onopen?.();
+  mock.timers.tick(SPREAD_MS);
+  assert.equal(loads, 1);
+  off();
+});
