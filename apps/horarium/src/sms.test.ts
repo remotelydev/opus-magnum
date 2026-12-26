@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import net from "node:net";
-import { test } from "node:test";
-import { createSmsAssembler, createTg200Listener, createTg200Sender, decodeContent, movedVisitText, parseBlocks, parseSiteSpans, smsCommand, spanFor, tg200FromEnv, type Tg200Config } from "./sms.js";
+import { mock, test } from "node:test";
+import { createSmsAssembler, createTg200Listener, createTg200Sender, decodeContent, LISTENER_TIMES, movedVisitText, parseBlocks, parseSiteSpans, smsCommand, spanFor, tg200FromEnv, type Tg200Config } from "./sms.js";
 
 test("the moved-visit text names the new day, time and clinic in clinic time", () => {
   assert.equal(
@@ -157,7 +157,7 @@ test("listener logs in, hands over incoming texts, and reconnects after a drop",
   const got: string[] = [];
   const quiet = { info() {}, warn() {} };
   const config: Tg200Config = { host: "127.0.0.1", port, username: "api", secret: "pw", span: 2, siteSpans: {}, onlyTo: null, requireAllowlist: false, timeoutMs: 2000 };
-  const listener = createTg200Listener(config, (sms) => got.push(`${sms.from} ${sms.text}`), quiet, 50);
+  const listener = createTg200Listener(config, (sms) => got.push(`${sms.from} ${sms.text}`), quiet, { ...LISTENER_TIMES, firstRetry: 50 });
   try {
     const until = async (ok: () => boolean) => {
       for (let i = 0; i < 100 && !ok(); i++) await new Promise((r) => setTimeout(r, 20));
@@ -172,6 +172,165 @@ test("listener logs in, hands over incoming texts, and reconnects after a drop",
   } finally {
     listener.stop();
     server.close();
+  }
+});
+
+/** A listener with short waits against a gateway whose behaviour per connection the test decides. */
+async function listenTo(onLogin: (socket: net.Socket, n: number) => void, times: Partial<typeof LISTENER_TIMES> = {}) {
+  const at: number[] = [];
+  const open = new Set<net.Socket>();
+  const server = net.createServer((socket) => {
+    const n = at.push(Date.now());
+    open.add(socket);
+    socket.on("close", () => open.delete(socket));
+    socket.on("error", () => {});
+    socket.setEncoding("utf8");
+    socket.on("data", (chunk: string) => {
+      if (chunk.startsWith("Action: Login")) onLogin(socket, n);
+    });
+  });
+  await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
+  const config = { host: "127.0.0.1", port: (server.address() as net.AddressInfo).port, username: "api", secret: "pw" } as Tg200Config;
+  const got: string[] = [];
+  const logged: string[] = [];
+  const log = { info: (_: object, m: string) => logged.push(m), warn: (_: object, m: string) => logged.push(m) };
+  const listener = createTg200Listener(config, (sms) => got.push(sms.text), log, {
+    firstRetry: 20,
+    maxRetry: 40,
+    maxRefusedRetry: 5_000,
+    connect: 100,
+    login: 100,
+    ...times,
+  });
+  const close = () => {
+    listener.stop();
+    for (const s of open) s.destroy();
+    server.close();
+  };
+  return { at, open, got, logged, listener, close };
+}
+
+const ACCEPTED = "Response: Success\r\nMessage: Authentication accepted\r\n\r\n";
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+async function until(ok: () => boolean) {
+  for (let i = 0; i < 300 && !ok(); i++) await sleep(10);
+  assert.ok(ok());
+}
+
+test("listener waits at most 10 s for a gateway that is gone, 5 min only after a refused login", () => {
+  assert.equal(LISTENER_TIMES.maxRetry, 10_000);
+  assert.equal(LISTENER_TIMES.maxRefusedRetry, 300_000);
+});
+
+test("listener keeps trying at the short wait while the connection breaks during login, then hears texts", async () => {
+  const g = await listenTo((socket, n) => {
+    if (n < 10) return void socket.end("Response: Suc");
+    socket.write(ACCEPTED + "Event: ReceivedSMS\r\nSender: +48600100200\r\nContent: TAK\r\n\r\n");
+  });
+  try {
+    // Doubling without the short limit would take over 10 s to get here.
+    await until(() => g.got.length === 1);
+    assert.equal(g.at.length, 10);
+    assert.deepEqual(g.logged, ["sms gateway: listening for incoming texts"]);
+  } finally {
+    g.close();
+  }
+});
+
+test("listener doubles its wait while the gateway refuses the login", async () => {
+  const g = await listenTo((socket) => socket.write("Response: Error\r\nMessage: Authentication failed\r\n\r\n"));
+  try {
+    // 20, 40, 80, 160, 320 ms... : 6 logins in the first 620 ms, the 7th only at 1260 ms. At the short wait there would be over 20.
+    await sleep(1_000);
+    assert.ok(g.at.length >= 3 && g.at.length <= 6, `${g.at.length} logins`);
+    assert.equal(g.logged.length, g.at.length);
+  } finally {
+    g.close();
+  }
+});
+
+test("listener gives up on a gateway that accepts the connection but never answers, logs it once, and recovers", async () => {
+  const g = await listenTo((socket, n) => {
+    if (n >= 4) socket.write(ACCEPTED);
+  });
+  try {
+    await until(() => g.listener.connected());
+    assert.equal(g.at.length, 4);
+    await until(() => g.open.size === 1);
+    assert.deepEqual(g.logged, [
+      "sms gateway does not answer, incoming texts are not heard; still trying",
+      "sms gateway: listening for incoming texts",
+    ]);
+    // The login deadline must not close a connection that is up and quiet.
+    await sleep(250);
+    assert.equal(g.listener.connected(), true);
+    assert.equal(g.at.length, 4);
+  } finally {
+    g.close();
+  }
+});
+
+test("listener does not cut off a slow login", async () => {
+  const g = await listenTo((socket) => setTimeout(() => socket.write(ACCEPTED), 300), { login: 2_000 });
+  try {
+    await until(() => g.listener.connected());
+    assert.equal(g.at.length, 1);
+  } finally {
+    g.close();
+  }
+});
+
+test("listener gives up on a host that never completes the connection, and tries again", async () => {
+  const sockets: net.Socket[] = [];
+  const connect = mock.method(net, "connect", () => {
+    const socket = new net.Socket();
+    sockets.push(socket);
+    return socket;
+  });
+  const g = await listenTo(() => {}, { connect: 30 });
+  try {
+    await until(() => sockets.length >= 4);
+    assert.ok(sockets.slice(0, -1).every((s) => s.destroyed));
+    assert.equal(g.logged.length, 1);
+  } finally {
+    g.close();
+    connect.mock.restore();
+  }
+});
+
+test("a long text whose parts arrive on either side of a dropped connection still comes out whole", async () => {
+  const part = (i: number, content: string) => `Event: ReceivedSMS\r\nSender: +48600100200\r\nIndex: ${i}\r\nTotal: 2\r\nContent: ${content}\r\n\r\n`;
+  const g = await listenTo((socket, n) => {
+    // The first connection breaks in the middle of the second part; that piece must not leak into the next one.
+    if (n === 1) socket.end(ACCEPTED + part(1, "TAK%2C+") + "Event: ReceivedSMS\r\nSender: +486");
+    else socket.write(ACCEPTED + part(2, "dzi%C4%99kuj%C4%99"));
+  });
+  try {
+    await until(() => g.got.length === 1);
+    assert.deepEqual(g.got, ["TAK, dziękuję"]);
+  } finally {
+    g.close();
+  }
+});
+
+test("a stopped listener does not connect again, whether it was waiting, logging in or listening", async () => {
+  for (const mode of ["waiting", "logging in", "listening"]) {
+    const g = await listenTo((socket) => {
+      if (mode === "waiting") socket.destroy();
+      if (mode === "listening") socket.write(ACCEPTED);
+    });
+    try {
+      await until(() => (mode === "listening" ? g.listener.connected() : g.at.length === 1));
+      if (mode === "waiting") await until(() => g.open.size === 0);
+      g.listener.stop();
+      const before = g.at.length;
+      await sleep(250);
+      assert.equal(g.at.length, before, mode);
+      assert.equal(g.open.size, 0, mode);
+      assert.equal(g.listener.connected(), false, mode);
+    } finally {
+      g.close();
+    }
   }
 });
 
