@@ -4,6 +4,7 @@ import { api, STATUS_LABEL, type PatientLookup, type Site } from "../lib/api.ts"
 import { formatCaller, formatDuration, lookupDigits, ringKey, shownCalls, type LiveCall } from "../lib/live-calls.ts";
 import { ALL_SITES, siteColor, siteName } from "../lib/sites.ts";
 import { toClinicTime } from "../lib/time.ts";
+import { visitsChanged } from "../lib/visit-changes.ts";
 
 const visitFmt = new Intl.DateTimeFormat("pl-PL", {
   timeZone: "Europe/Warsaw",
@@ -15,38 +16,87 @@ const visitFmt = new Intl.DateTimeFormat("pl-PL", {
 });
 const dayFmt = new Intl.DateTimeFormat("pl-PL", { timeZone: "Europe/Warsaw", day: "numeric", month: "short", year: "numeric" });
 
+const CALLS_URL = "/api/calls/stream";
+export const VISITS_URL = "/api/visits/stream";
+/** Longest wait before opening a refused stream again: doubles from the first to the last while refused. */
+const RETRY_FIRST_MS = 5_000;
+const RETRY_LAST_MS = 30_000;
+/** Calls the server has not confirmed for this long since the tab was hidden go away: they may be long over. */
+export const FORGET_MS = 60_000;
+
 /**
- * The calls ringing at reception, as the phone system reports them (src/live-calls.ts). One stream per tab;
- * the browser reconnects by itself, and after a refused or failed stream (session ended, server restarting)
- * it tries again every half minute.
+ * The stream of calls (src/live-calls.ts), open only while the tab is visible: over plain HTTP a browser allows
+ * six connections to a server for all its tabs together, and a stream holds one. A hidden tab gives no sign of
+ * a call anyway, and the server sends the current calls as soon as the stream opens. The browser reconnects a
+ * dropped stream by itself, but not a refused one (session ended, server restarting).
+ *
+ * The same stream says when visits changed. Only reception opens it (the server refuses the other roles);
+ * they pass VISITS_URL, a stream that says only that visits changed.
  */
-export function useLiveCalls(enabled: boolean): { calls: LiveCall[]; demo: boolean } {
+export function watchCalls(onCalls: (calls: LiveCall[], demo?: boolean) => void, url = CALLS_URL): () => void {
+  let source: EventSource | undefined;
+  let retry: ReturnType<typeof setTimeout> | undefined;
+  let forget: ReturnType<typeof setTimeout> | undefined;
+  let refused = 0;
+  let lost = false;
+  const close = () => {
+    clearTimeout(retry);
+    source?.close();
+  };
+  const open = () => {
+    close();
+    const stream = new EventSource(url);
+    source = stream;
+    stream.onopen = () => {
+      refused = 0;
+      // Visits may have changed while nobody could tell this tab (the server restarted, or ended the stream).
+      if (lost) visitsChanged();
+      lost = false;
+    };
+    stream.addEventListener("visits", visitsChanged);
+    stream.onmessage = (e) => {
+      clearTimeout(forget);
+      try {
+        const data = JSON.parse(e.data) as { calls: LiveCall[]; demo: boolean };
+        onCalls(data.calls, data.demo);
+      } catch {
+        // A broken message: the next one carries the whole list again.
+      }
+    };
+    stream.onerror = () => {
+      lost = true;
+      if (stream.readyState !== EventSource.CLOSED) return;
+      // Random, so the desks do not all come back at the same moment.
+      const longest = Math.min(RETRY_LAST_MS, RETRY_FIRST_MS * 2 ** refused++);
+      clearTimeout(retry); // One retry at a time, also when a stream reports its end twice.
+      retry = setTimeout(open, longest * (0.4 + 0.6 * Math.random()));
+    };
+  };
+  const follow = () => {
+    refused = 0;
+    if (document.visibilityState !== "hidden") return open();
+    close();
+    clearTimeout(forget);
+    forget = setTimeout(() => onCalls([]), FORGET_MS);
+  };
+  follow();
+  document.addEventListener("visibilitychange", follow);
+  window.addEventListener("online", follow);
+  return () => {
+    document.removeEventListener("visibilitychange", follow);
+    window.removeEventListener("online", follow);
+    clearTimeout(forget);
+    close();
+  };
+}
+
+/** The calls ringing at reception, as the phone system reports them; other roles only hear of changed visits. */
+export function useLiveCalls(reception: boolean): { calls: LiveCall[]; demo: boolean } {
   const [state, setState] = useState<{ calls: LiveCall[]; demo: boolean }>({ calls: [], demo: false });
   useEffect(() => {
-    if (!enabled || typeof EventSource === "undefined") return;
-    let source: EventSource | null = null;
-    let retry: ReturnType<typeof setTimeout> | undefined;
-    const open = () => {
-      source = new EventSource("/api/calls/stream");
-      source.onmessage = (e) => {
-        try {
-          const data = JSON.parse(e.data) as { calls: LiveCall[]; demo: boolean };
-          setState({ calls: data.calls, demo: data.demo });
-        } catch {
-          // A broken message: the next one carries the whole list again.
-        }
-      };
-      source.onerror = () => {
-        if (source?.readyState !== EventSource.CLOSED) return;
-        retry = setTimeout(open, 30_000);
-      };
-    };
-    open();
-    return () => {
-      clearTimeout(retry);
-      source?.close();
-    };
-  }, [enabled]);
+    if (typeof EventSource === "undefined") return;
+    return watchCalls((calls, demo) => setState((was) => ({ calls, demo: demo ?? was.demo })), reception ? CALLS_URL : VISITS_URL);
+  }, [reception]);
   return state;
 }
 

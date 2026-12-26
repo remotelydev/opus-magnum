@@ -22,7 +22,7 @@
 	respond @clinicBot 404
 
 	# "Kto dzwoni" (/api/calls/stream) goes out event by event: never held back to be compressed.
-	@compress not path /api/calls/stream
+	@compress not path /api/calls/stream /api/visits/stream
 	encode @compress gzip
 	header Strict-Transport-Security "max-age=31536000"
 	reverse_proxy app:8790 {

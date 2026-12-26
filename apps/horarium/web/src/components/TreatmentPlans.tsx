@@ -979,6 +979,7 @@ function ReminderForm({ planId, onDone, run }: { planId: number; onDone: () => v
   const [next, setNext] = useState(addDays(todayInClinic(), 14));
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [sending, setSending] = useState(false);
   useEffect(() => {
     api
       .planReminder(planId)
@@ -993,15 +994,26 @@ function ReminderForm({ planId, onDone, run }: { planId: number; onDone: () => v
     e.preventDefault();
     setBusy(true);
     try {
-      await api.sendPlanReminder(planId, text, next || null);
+      const r = await api.sendPlanReminder(planId, text, next || null);
       run(Promise.resolve());
-      onDone();
+      if (r.sending) setSending(true);
+      else onDone();
     } catch (err) {
       setError((err as Error).message);
       setBusy(false);
     }
   };
   if (!draft) return error ? <p className="text-sm text-destructive">{error}</p> : <p className="text-sm text-muted-foreground">Ładowanie…</p>;
+  if (sending) {
+    return (
+      <div className="flex flex-wrap items-center gap-2 rounded-md bg-muted/40 p-3 text-sm">
+        <span>SMS do pacjenta ({draft.phone}) jest wysyłany. Kontakt pojawi się na liście, gdy SMS wyjdzie.</span>
+        <Button size="sm" variant="ghost" onClick={onDone}>
+          Zamknij
+        </Button>
+      </div>
+    );
+  }
   const blocked: ReactNode = !draft.canSend
     ? "Wysyłka SMS nie jest skonfigurowana."
     : !draft.phone

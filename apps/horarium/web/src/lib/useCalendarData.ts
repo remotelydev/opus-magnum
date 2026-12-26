@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { fetchAhead, keptData, startKeeping, type CalendarData, type Neighbour } from "./kept-days.ts";
 import { useRefresh } from "./refresh.ts";
+import { useVisitsChanged } from "./visit-changes.ts";
 
 const NOTHING: CalendarData = { appointments: [], schedules: [] };
 /** A kept day or week the server has not confirmed for this long says so. */
@@ -34,6 +35,7 @@ export function useCalendarData(key: string, load: Neighbour["load"], neighbours
   );
   const onError = useCallback((e: Error) => setError(e.message), []);
   const reload = useRefresh(refresh, onError, enabled);
+  useVisitsChanged(reload, enabled);
 
   const waiting = enabled && loaded && !data.confirmed;
   useEffect(() => {

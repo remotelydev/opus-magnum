@@ -1,13 +1,19 @@
-// "Kto dzwoni": the clinic's Asterisk tells Horarium (through reception-api) when a patient's call starts ringing
-// at reception, is answered there and ends. Reception's browsers get it at once over one long-lived request
-// (server-sent events) and show the caller's number and card in the bottom right corner. Poddębice needs it
-// most: their calls ring on a mobile that shows Turek's number.
+// "Kto dzwoni": the clinic's Asterisk tells Horarium (through reception-api) when a patient's call goes to
+// reception (before the recording notice, so some 9 s before the phone rings), is answered there and ends.
+// Reception's browsers get it at once over one long-lived request (server-sent events) and show the caller's
+// number and card in the bottom right corner. Poddębice needs it most: their calls ring on a mobile that shows
+// Turek's number.
 //
 // Nothing is stored: the calls live in memory for a few minutes. Only the number, the clinic and the times;
 // the card is looked up by the browser with the user's own session.
+//
+// The same stream tells reception's browsers that visits changed (src/visit-changes.ts), so a tab holds one
+// request, not two. No other role may open it: a doctor must get nothing about callers, not even the stream.
+// The other roles hold /api/visits/stream instead, which says only that visits changed.
 import type { FastifyInstance, FastifyReply, FastifyRequest, preHandlerAsyncHookHandler } from "fastify";
 import { sameSecret } from "./bot.js";
 import type { Db } from "./db.js";
+import { listenForVisitChanges, VisitChanges } from "./visit-changes.js";
 
 export const CALL_STATES = ["ringing", "answered", "unanswered", "ended"] as const;
 export type CallState = (typeof CALL_STATES)[number];
@@ -19,7 +25,7 @@ export interface LiveCall {
   /** The caller's number as the GSM network gave it; null when withheld. */
   caller: string | null;
   state: CallState;
-  /** When reception's phone started ringing (ISO). */
+  /** When the call went to reception (ISO); with the recording notice the phone itself rings some 9 s later. */
   ringingAt: string;
   answeredAt: string | null;
   endedAt: string | null;
@@ -93,11 +99,22 @@ export interface LiveCallOptions {
   key: string | null;
   /** Who sees the calls: reception only. */
   desk: preHandlerAsyncHookHandler;
+  /** Everyone signed in: who may hear that visits changed. */
+  staff: preHandlerAsyncHookHandler;
+  /** false: no "visits changed" signals, the calendars only refresh every 30 s. */
+  liveCalendar?: boolean;
   /** The Mac preview only: a button that plays a made-up call, as there is no phone system there. */
   demo?: boolean;
 }
 
 export function registerLiveCalls(app: FastifyInstance, db: Db, calls: LiveCalls, opts: LiveCallOptions) {
+  const visits = new VisitChanges();
+  let stopListening: (() => void) | undefined;
+  app.addHook("onListen", async () => {
+    if (opts.liveCalendar !== false) stopListening = listenForVisitChanges(db, visits, app.log);
+  });
+  app.addHook("onClose", async () => stopListening?.());
+
   // Open streams never go idle: the server ends them itself when it stops, or a restart would wait for them.
   const open = new Set<() => void>();
   app.addHook("preClose", async () => {
@@ -129,8 +146,8 @@ export function registerLiveCalls(app: FastifyInstance, db: Db, calls: LiveCalls
     },
   );
 
-  // The browser's stream: every change sends the whole (short) list.
-  app.get("/api/calls/stream", { config: { access: "staff" }, preHandler: opts.desk }, async (req: FastifyRequest, reply: FastifyReply) => {
+  /** Starts an event stream; `subscribe` writes its events and returns what ends them. */
+  const stream = (req: FastifyRequest, reply: FastifyReply, subscribe: (res: FastifyReply["raw"]) => (() => void)[]) => {
     reply.hijack();
     const res = reply.raw;
     res.writeHead(200, {
@@ -138,16 +155,16 @@ export function registerLiveCalls(app: FastifyInstance, db: Db, calls: LiveCalls
       "cache-control": "no-cache, no-transform",
       // nginx and similar proxies: pass each event on at once.
       "x-accel-buffering": "no",
+      // Kept open after the stream's end, the connection can hold up a stopping server for seconds.
+      connection: "close",
     });
-    const send = (list: LiveCall[]) => res.write(`data: ${JSON.stringify({ calls: list, demo: Boolean(opts.demo) })}\n\n`);
     res.write("retry: 2000\n\n");
-    send(calls.list());
-    const unsubscribe = calls.subscribe(send);
+    const unsubscribe = subscribe(res);
     const heartbeat = setInterval(() => res.write(": ping\n\n"), HEARTBEAT_MS);
     const done = () => {
       clearInterval(heartbeat);
       clearTimeout(limit);
-      unsubscribe();
+      for (const stop of unsubscribe) stop();
       open.delete(end);
     };
     const end = () => {
@@ -157,6 +174,21 @@ export function registerLiveCalls(app: FastifyInstance, db: Db, calls: LiveCalls
     const limit = setTimeout(end, STREAM_MAX_MS);
     open.add(end);
     req.raw.on("close", done);
+  };
+  const tellVisits = (res: FastifyReply["raw"]) => visits.subscribe(() => res.write("event: visits\ndata: changed\n\n"));
+
+  // Reception's stream: every change of a call sends the whole (short) list; "visits" only says they changed.
+  app.get("/api/calls/stream", { config: { access: "staff" }, preHandler: opts.desk }, async (req, reply) => {
+    stream(req, reply, (res) => {
+      const send = (list: LiveCall[]) => res.write(`data: ${JSON.stringify({ calls: list, demo: Boolean(opts.demo) })}\n\n`);
+      send(calls.list());
+      return [calls.subscribe(send), tellVisits(res)];
+    });
+  });
+
+  // The other roles' stream: "visits changed" and nothing else.
+  app.get("/api/visits/stream", { config: { access: "staff" }, preHandler: opts.staff }, async (req, reply) => {
+    stream(req, reply, (res) => [tellVisits(res)]);
   });
 
   if (!opts.demo) return;

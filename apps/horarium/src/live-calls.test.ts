@@ -49,6 +49,14 @@ describe("live calls (memory)", () => {
     const [c] = calls.list();
     assert.deepEqual([c.state, c.ringingAt, c.endedAt], ["ringing", new Date(90_000).toISOString(), null]);
   });
+
+  test("a caller who hangs up during the notice stops ringing", () => {
+    const calls = new LiveCalls(() => 0);
+    calls.update({ id: "c", site: "turek", caller: "+48600111222", state: "ringing" });
+    assert.equal(calls.update({ id: "c", site: "turek", caller: "+48600111222", state: "ended" }), true);
+    const [c] = calls.list();
+    assert.deepEqual([c.state, c.answeredAt, c.endedAt], ["ended", null, new Date(0).toISOString()]);
+  });
 });
 
 describe("live calls (routes)", { skip: TEST_DATABASE_URL ? false : "TEST_DATABASE_URL not set" }, () => {
@@ -130,9 +138,22 @@ describe("live calls (routes)", { skip: TEST_DATABASE_URL ? false : "TEST_DATABA
     );
   });
 
-  test("only reception sees it; admins and doctors do not", async () => {
+  test("a stream opened later starts with the calls as they are now, also one that ended meanwhile", async () => {
+    const first = async () => (await stream(app, "reception", 1)).events[0].calls.map((c) => [c.id, c.state]);
+    await post({ id: "late", site: "turek", caller: "+48600111333", state: "ringing" });
+    assert.deepEqual((await first()).at(-1), ["late", "ringing"]);
+    await post({ id: "late", site: "turek", caller: "+48600111333", state: "ended" });
+    assert.deepEqual((await first()).at(-1), ["late", "ended"]);
+  });
+
+  test("only reception gets the stream and the made-up call; admins and doctors do not", async () => {
     assert.equal((await stream(app, "admin", 1)).status, 403);
     assert.equal((await stream(app, "doctor", 1)).status, 403);
+    for (const role of ["admin", "doctor"]) {
+      const auth = { authorization: `Bearer ${tokens[role]}` };
+      const res = await demoApp.inject({ method: "POST", url: "/api/calls/demo", payload: { site: "turek" }, headers: auth });
+      assert.equal(res.statusCode, 403);
+    }
     assert.equal((await app.inject({ method: "GET", url: "/api/calls/stream" })).statusCode, 401);
   });
 

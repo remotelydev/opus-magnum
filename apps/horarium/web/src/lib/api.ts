@@ -576,6 +576,21 @@ export interface SmsRemindersOverview {
     siteId: string;
     patientName: string | null;
   }[];
+  /** Texts reception was told are being sent, and that failed or have no result. */
+  failedTexts: {
+    id: number;
+    kind: SmsTextKey | "custom";
+    phone: string;
+    /** No confirmation came, but the patient may have got it. */
+    mayHaveGone: boolean;
+    reason: string | null;
+    at: string;
+    appointmentId: number | null;
+    startsAt: string | null;
+    siteId: string | null;
+    patientId: number | null;
+    patientName: string | null;
+  }[];
   inbox: {
     id: number;
     phone: string;
@@ -607,6 +622,8 @@ export interface SmsLogEntry {
   body: string;
   kind: SmsTextKey | "custom" | null;
   sent: boolean | null;
+  /** The gateway has not confirmed it yet (sent is false until it does). */
+  sending?: true;
   reason: string | null;
   outcome: "confirmed" | "cancelled" | "unclear" | "unmatched" | null;
   patientId: number | null;
@@ -982,10 +999,11 @@ export const api = {
   smsReminderCount: () => request<{ open: number; attention: number; inbox: number }>("GET", "/api/sms-reminders/count"),
   saveSmsReminderSettings: (body: SmsReminderSettings) => request<SmsReminderSettings>("PUT", "/api/sms-reminders/settings", body),
   sendPatientSms: (patientId: number, text: string, siteId?: string) =>
-    request<{ ok: true; phone: string }>("POST", `/api/patients/${patientId}/sms`, siteId ? { text, siteId } : { text }),
+    request<{ ok: true; phone: string; sending?: true }>("POST", `/api/patients/${patientId}/sms`, siteId ? { text, siteId } : { text }),
   smsLog: (patientId?: number) => request<SmsLogEntry[]>("GET", patientId ? `/api/sms-log?patient=${patientId}` : "/api/sms-log"),
   saveSmsTexts: (texts: Partial<Record<SmsTextKey, string | null>>) => request<{ ok: true }>("PUT", "/api/sms-texts", { texts }),
   smsReminderDone: (id: number) => request<{ ok: true }>("POST", `/api/sms-reminders/${id}/done`),
+  smsOutboxDone: (id: number) => request<{ ok: true }>("POST", `/api/sms-outbox/${id}/done`),
   smsInboxDone: (id: number) => request<{ ok: true }>("POST", `/api/sms-inbox/${id}/done`),
   saveMedical: (patientId: number, body: Partial<MedicalInfo>) =>
     request<{ ok: true }>("PUT", `/api/patients/${patientId}/medical`, body),
@@ -1020,7 +1038,7 @@ export const api = {
   planReminder: (planId: number) =>
     request<{ text: string; phone: string | null; smsConsent: boolean; canSend: boolean }>("GET", `/api/treatment-plans/${planId}/reminder`),
   sendPlanReminder: (planId: number, text: string, nextContactOn?: string | null) =>
-    request<{ ok: true; phone: string }>("POST", `/api/treatment-plans/${planId}/reminder`, { text, nextContactOn }),
+    request<{ ok: true; phone: string; sending?: true }>("POST", `/api/treatment-plans/${planId}/reminder`, { text, nextContactOn }),
 };
 
 export { STATUS_LABEL } from "@opus-magnum/dentaplus-ui/components/status";

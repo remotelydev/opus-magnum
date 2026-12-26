@@ -29,6 +29,8 @@ services:
       # remembered (TRUSTED_NETWORKS is deliberately not passed on, so old lines in deploy/.env do nothing).
       # Staff ask for their own account from anywhere; it stays off until an admin approves it.
       OPEN_SIGNUP: "on"
+      # off: calendars refresh only every 30 s, no signal at once when visits change.
+      LIVE_CALENDAR: ${LIVE_CALENDAR:-on}
       TG200_HOST: ${TG200_HOST:-}
       TG200_PORT: ${TG200_PORT:-}
       TG200_USERNAME: ${TG200_USERNAME:-}
@@ -36,6 +38,8 @@ services:
       TG200_SPAN: ${TG200_SPAN:-}
       TG200_SITE_SPANS: ${TG200_SITE_SPANS:-}
       TG200_ONLY_TO: ${TG200_ONLY_TO:-}
+      # "on": a request that texts a patient no longer waits for the gateway to confirm it (see README.md here). Anything else: it waits.
+      SMS_BACKGROUND: ${SMS_BACKGROUND:-}
     volumes:
       # Versum export files for the import commands, read-only inside the container.
       - ./import:/import:ro

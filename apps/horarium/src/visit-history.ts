@@ -307,7 +307,11 @@ function logEvent(row: Logged, names: Names): HistoryEvent | null {
         by: row.user_name,
         kind: "notified",
         changes: [],
-        note: c.sent ? "Wysłano pacjentowi SMS z nowym terminem" : `${NOT_SENT}${c.reason ? `: ${c.reason}` : ""}`,
+        note: c.sent
+          ? "Wysłano pacjentowi SMS z nowym terminem"
+          : c.unknown
+            ? `Nie wiadomo, czy SMS o nowym terminie wyszedł: ${c.reason}`
+            : `${NOT_SENT}${c.reason ? `: ${c.reason}` : ""}`,
       };
     default:
       return null;
