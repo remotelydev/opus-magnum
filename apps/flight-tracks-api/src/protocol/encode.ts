@@ -41,13 +41,11 @@ export function encodeTrackPayload(payload: TrackPayload): Buffer {
     buf.writeUInt32LE(0, o); o += 4;
   }
 
-  for (let i = 0; i < sampleCount; i++) buf.writeFloatLE(time[i]!, o + i * 4);
-  o += sampleCount * 4;
-  for (let i = 0; i < sampleCount; i++) buf.writeFloatLE(lon[i]!, o + i * 4);
-  o += sampleCount * 4;
-  for (let i = 0; i < sampleCount; i++) buf.writeFloatLE(lat[i]!, o + i * 4);
-  o += sampleCount * 4;
-  for (let i = 0; i < sampleCount; i++) buf.writeFloatLE(alt[i]!, o + i * 4);
+  // The bytes go over as they are, so this needs a little-endian machine, like the format.
+  for (const column of [time, lon, lat, alt]) {
+    buf.set(new Uint8Array(column.buffer, column.byteOffset, column.byteLength), o);
+    o += column.byteLength;
+  }
 
   return buf;
 }
