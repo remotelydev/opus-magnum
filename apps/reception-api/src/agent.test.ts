@@ -31,6 +31,7 @@ describe("agent tools", () => {
     assert.equal(answer.openNow, false);
     assert.equal(answer.closedToday, true);
     assert.equal(answer.nextOpen, "w poniedziałek o 08:00");
+    assert.match(answer.now, /24 grudnia 2026/);
   });
 
   it("answers open on a normal Monday morning", () => {
@@ -118,6 +119,16 @@ describe("agent prompt", () => {
     assert.doesNotMatch(prompt, /potwierdzi (termin )?SMS-em/);
     assert.match(prompt, /Do usłyszenia", nigdy "Do widzenia/);
     assert.match(prompt, /Chwileczkę, sprawdzam/);
+  });
+
+  it("knows today's date without a tool call, and keeps the hours tool for opening questions", () => {
+    const prompt = agentPrompt(config, turek);
+    // At the very end, so the text before it stays the same from day to day (prompt caching).
+    assert.ok(prompt.endsWith("\n\nDzisiaj: {{system__time_date}}"));
+    assert.doesNotMatch(prompt, /system__time_utc/);
+    assert.match(prompt, /w rozmowie nigdy go nie wypowiadaj: wystarczy dzień i miesiąc/);
+    assert.doesNotMatch(prompt, /dzisiejszą datę narzędziem/);
+    assert.match(prompt, /czy gabinet jest teraz otwarty albo kiedy będzie otwarty, zawsze użyj narzędzia sprawdz_godziny/);
   });
 });
 
