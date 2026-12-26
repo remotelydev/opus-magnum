@@ -4,7 +4,10 @@ import { ApiError } from "./api.ts";
 export const REFRESH_MS = 30_000;
 /** Coming back to a tab reloads its data once it is this old, so flicking between tabs does not load every time. */
 export const FRESH_MS = 3_000;
-/** On coming back, a load running longer than this is taken for lost (its connection died) and started again. */
+/**
+ * On coming back, a load running longer than this is taken for lost (its connection died) and started again. Doubled
+ * each time until a load succeeds, so switching tabs often on a very slow link does not keep cancelling it.
+ */
 export const STUCK_MS = 5_000;
 /** A load without an answer is started again after 30 s, then 60 s, then 2 min: a very slow link still gets through. */
 const PATIENCE_MAX_MS = 120_000;
@@ -31,6 +34,7 @@ export function createRefresher(load: (signal: AbortSignal) => Promise<void>, on
   let loadedAt = -Infinity;
   let failures = 0;
   let patience = REFRESH_MS;
+  let stuck = STUCK_MS;
 
   const run = async () => {
     running?.abort();
@@ -48,6 +52,7 @@ export function createRefresher(load: (signal: AbortSignal) => Promise<void>, on
       loadedAt = started;
       failures = 0;
       patience = REFRESH_MS;
+      stuck = STUCK_MS;
     } catch (e) {
       if (running !== own) return;
       // One of the two requests can still be on its way.
@@ -67,7 +72,9 @@ export function createRefresher(load: (signal: AbortSignal) => Promise<void>, on
       // The first load after an outage often fails too: try again in a second, not after the wait that had grown.
       failures = 0;
       if (running) {
-        if (Date.now() - startedAt >= STUCK_MS) void run();
+        if (Date.now() - startedAt < stuck) return;
+        stuck *= 2;
+        void run();
         return;
       }
       const age = Date.now() - loadedAt;

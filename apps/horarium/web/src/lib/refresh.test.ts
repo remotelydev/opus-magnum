@@ -175,6 +175,25 @@ test("a reload that is replaced or stopped still ends for whoever waits for it",
   await second;
 });
 
+test("switching tabs all the time does not keep a slow load from finishing", async () => {
+  const { calls, shown, refresher } = setup();
+  void refresher.run();
+  // Every load needs 12 s; the tab is looked at again every 2 s.
+  const started = [0];
+  for (let s = 2; s <= 40; s += 2) {
+    await tick(2_000);
+    calls.forEach((c, i) => {
+      if (!c.signal.aborted && s - started[i] >= 12) c.ok();
+    });
+    await settle();
+    if (shown.length) break;
+    refresher.wake();
+    while (started.length < calls.length) started.push(s);
+  }
+  assert.equal(shown.length, 1);
+  assert.equal(calls.length, 3, "restarted after about 5 and 10 s, then left alone");
+});
+
 test("nothing after stop", async () => {
   const { calls, shown, refresher } = setup();
   void refresher.run();
