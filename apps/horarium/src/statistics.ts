@@ -68,6 +68,19 @@ function checkRange(q: Range, reply: FastifyReply): boolean {
   return true;
 }
 
+/**
+ * Join giving `pay.amount`: what was paid for each visit `a`. Up to a year each visit's payments are looked
+ * up, so the cost follows the range, not all history. Over longer ranges with several people at once that
+ * is slower than totalling every payment in one pass, so those keep the single pass. Same amounts both ways.
+ */
+export function paidPerVisit(q: { from: string; to: string }): string {
+  const days = (Date.parse(q.to) - Date.parse(q.from)) / 86_400_000;
+  return days <= 366
+    ? "LEFT JOIN LATERAL (SELECT sum(amount) AS amount FROM appointment_payments WHERE appointment_id = a.id) pay ON true"
+    : `LEFT JOIN (SELECT appointment_id, sum(amount) AS amount FROM appointment_payments GROUP BY 1) pay
+         ON pay.appointment_id = a.id`;
+}
+
 function params(q: Range, staffId: number | null) {
   return [q.from, q.to, q.site, staffId];
 }
@@ -98,8 +111,7 @@ export function registerStatistics(
                   sum(extract(epoch FROM a.ends_at - a.starts_at) / 60)::float AS minutes,
                   coalesce(sum(pay.amount), 0)::float AS revenue
              FROM appointments a
-             LEFT JOIN (SELECT appointment_id, sum(amount) AS amount FROM appointment_payments GROUP BY 1) pay
-                    ON pay.appointment_id = a.id
+             ${paidPerVisit(req.query)}
             WHERE a.status = 'done' AND a.patient_id IS NOT NULL AND ${WINDOW}
             GROUP BY 1, 2`,
           p,
