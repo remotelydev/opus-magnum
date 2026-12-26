@@ -21,29 +21,22 @@ export function TreatmentPlansPage({ onOpenPatient }: { onOpenPatient: (patientI
   const scroller = useRef<HTMLDivElement>(null);
   useRestoredScroll(scroller, "plans", rows !== null);
 
-  // How many plans each open tab holds (one call for all active plans); closed ones are an archive, not counted.
-  const [counts, setCounts] = useState<Map<PlanListState, number> | null>(null);
-  const loadCounts = useCallback(() => {
-    api
-      .treatmentPlanList("active", days)
-      .then((all) => {
-        const map = new Map<PlanListState, number>();
-        for (const p of all) map.set(p.state as PlanListState, (map.get(p.state as PlanListState) ?? 0) + 1);
-        setCounts(map);
-      })
-      .catch(() => setCounts(null));
-  }, [days]);
+  // How many plans each open tab holds; closed ones are an archive, not counted.
+  const [counts, setCounts] = useState<Partial<Record<PlanListState, number>> | null>(null);
 
   const load = useCallback(() => {
-    loadCounts();
     api
       .treatmentPlanList(state, days)
       .then((r) => {
-        setRows(r);
+        setRows(r.rows);
+        setCounts(r.counts);
         setError(null);
       })
-      .catch((e: Error) => setError(e.message));
-  }, [state, days, loadCounts]);
+      .catch((e: Error) => {
+        setCounts(null);
+        setError(e.message);
+      });
+  }, [state, days]);
   useEffect(() => {
     setRows(null);
     load();
@@ -72,7 +65,7 @@ export function TreatmentPlansPage({ onOpenPatient }: { onOpenPatient: (patientI
             >
               {t.label}
               {counts && t.state !== "completed" && t.state !== "cancelled" && (
-                <span className={`ml-1.5 tabular-nums ${state === t.state ? "opacity-80" : "text-muted-foreground"}`}>{counts.get(t.state) ?? 0}</span>
+                <span className={`ml-1.5 tabular-nums ${state === t.state ? "opacity-80" : "text-muted-foreground"}`}>{counts[t.state] ?? 0}</span>
               )}
             </button>
           ))}

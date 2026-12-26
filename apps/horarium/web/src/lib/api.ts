@@ -1020,8 +1020,12 @@ export const api = {
   treatmentPlanPrint: (planId: number) =>
     request<{ plan: TreatmentPlan; patient: PlanPrintPatient; dentalEntries: DentalEntry[] }>("GET", `/api/treatment-plans/${planId}/print`),
   treatmentPlan: (id: number) => request<TreatmentPlan>("GET", `/api/treatment-plans/${id}`),
+  /** One tab of "Plany leczenia", with how many active plans stand where (the numbers on the tabs). */
   treatmentPlanList: (state: PlanListState, days?: number) =>
-    request<TreatmentPlanRow[]>("GET", `/api/treatment-plans?${qs({ state, days })}`),
+    request<{ rows: TreatmentPlanRow[]; counts: Partial<Record<PlanListState, number>> }>(
+      "GET",
+      `/api/treatment-plans?${qs({ state, days, counts: "true" })}`,
+    ),
   createTreatmentPlan: (patientId: number, body: { title: string; staffId?: number | null; notes?: string | null; stages?: PlanStageInput[] }) =>
     request<{ id: number }>("POST", `/api/patients/${patientId}/treatment-plans`, body),
   updateTreatmentPlan: (id: number, body: { title?: string; staffId?: number | null; notes?: string | null; status?: PlanStatus; statusNote?: string | null }) =>
