@@ -147,11 +147,25 @@ export function agentTicketBody(locationId: string, body: unknown): TicketInput 
   };
 }
 
+/**
+ * The next day, from `today` on, with the day and month the agent asked for. Its year is not trusted: a caller
+ * asks about the coming twelve months, never about the past. Anything that is not such a date is dropped.
+ */
+function nextDate(asked: string | undefined, today: string): string | undefined {
+  const dayMonth = asked?.match(/^\d{4}(-\d{2}-\d{2})$/)?.[1];
+  if (!dayMonth) return undefined;
+  const year = Number(today.slice(0, 4));
+  // A few years on, for 29 February.
+  return [0, 1, 2, 3, 4]
+    .map((later) => `${year + later}${dayMonth}`)
+    .find((date) => date >= today && new Date(`${date}T12:00:00Z`).toJSON()?.startsWith(date));
+}
+
 /** The agent's query for free times, as Horarium takes it; anything unknown is dropped. */
-export function agentAvailabilityQuery(query: Record<string, string | undefined>): FreeSlotQuery {
+export function agentAvailabilityQuery(query: Record<string, string | undefined>, timezone: string, now = new Date()): FreeSlotQuery {
   const kind = VISIT_KINDS.find((item) => item === query.kind) ?? "wizyta";
   const part = DAY_PARTS.find((item) => item === query.part);
-  const from = query.from && /^\d{4}-\d{2}-\d{2}$/.test(query.from) ? query.from : undefined;
+  const from = nextDate(query.from, warsawDate(now, timezone));
   const time = from && query.time && /^([01]\d|2[0-3]):[0-5]\d$/.test(query.time) ? query.time : undefined;
   const doctor = query.doctor ?? query.staffId;
   const staffId = doctor && /^\d+$/.test(doctor) ? Number(doctor) : undefined;
