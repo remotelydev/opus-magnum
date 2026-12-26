@@ -136,6 +136,45 @@ test("a reload after a change replaces the running load, whose answer is dropped
   assert.deepEqual(errors, []);
 });
 
+test("a burst of changes that waits for each reload gets its answers, however slow they are", async () => {
+  const { calls, shown, refresher } = setup();
+  // A change every second, each load answered after 4 s; the listener waits for one reload before the next.
+  let loading = false;
+  let dirty = false;
+  const changed = async () => {
+    dirty = true;
+    if (loading) return;
+    loading = true;
+    while (dirty) {
+      dirty = false;
+      await refresher.run();
+    }
+    loading = false;
+  };
+  for (let s = 1; s <= 20; s++) {
+    void changed();
+    await tick(1_000);
+    if (s % 4 === 0) {
+      calls.at(-1)!.ok();
+      await settle();
+    }
+  }
+  assert.deepEqual(shown, [0, 1, 2, 3, 4]);
+  assert.ok(calls.every((c) => !c.signal.aborted));
+});
+
+test("a reload that is replaced or stopped still ends for whoever waits for it", async () => {
+  const refresher = createRefresher(
+    (signal) => new Promise((_, fail) => signal.addEventListener("abort", () => fail(new Error("aborted")))),
+    () => assert.fail("a cancelled load is not an error"),
+  );
+  const first = refresher.run();
+  const second = refresher.run();
+  await first;
+  refresher.stop();
+  await second;
+});
+
 test("nothing after stop", async () => {
   const { calls, shown, refresher } = setup();
   void refresher.run();
