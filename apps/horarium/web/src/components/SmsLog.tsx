@@ -85,7 +85,7 @@ function SendSms({ patientId, onSent, sites, siteId }: { patientId: number; onSe
     try {
       const r = await api.sendPatientSms(patientId, text, from || undefined);
       setText("");
-      setMessage({ ok: true, text: r.sending ? `SMS na ${r.phone} jest wysyłany.` : `Wysłano na ${r.phone}.` });
+      setMessage({ ok: true, text: `Wysłano na ${r.phone}.` });
       onSent();
     } catch (err) {
       setMessage({ ok: false, text: (err as Error).message });

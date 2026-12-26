@@ -5,9 +5,9 @@ import type { FastifyInstance, FastifyReply, preHandlerAsyncHookHandler } from "
 import { audit, type Db } from "./db.js";
 import { loadDentalEntries } from "./dental.js";
 import { normalizePhone } from "./phone.js";
-import { repeatedText, type PatientTexts } from "./patient-texts.js";
-import { loadSmsTexts } from "./reminders.js";
+import { loadSmsTexts, sendLogged } from "./reminders.js";
 import { renderSmsText, SMS_TEXT_MAX } from "./sms-texts.js";
+import type { SendSms } from "./sms.js";
 import { CLINIC_TZ } from "./settings.js";
 
 export type PlanStatus = "active" | "completed" | "cancelled";
@@ -203,7 +203,7 @@ function checkStage(s: StageInput) {
   if (kind === "break" && s.items?.length) throw new HttpError(400, "Przerwa nie ma procedur.");
 }
 
-export function registerTreatmentPlans(app: FastifyInstance, db: Db, guards: Guards, patientTexts?: PatientTexts) {
+export function registerTreatmentPlans(app: FastifyInstance, db: Db, guards: Guards, sendSms?: SendSms) {
   async function insertStage(planId: number, s: StageInput, position: number) {
     checkStage(s);
     const kind = s.kind ?? "treatment";
@@ -855,7 +855,7 @@ export function registerTreatmentPlans(app: FastifyInstance, db: Db, guards: Gua
         text: renderSmsText(texts.planReminder, { site: rows[0].site_name ?? "", phone: rows[0].site_phone ?? "" }),
         phone,
         smsConsent: Boolean(rows[0].sms_consent),
-        canSend: Boolean(patientTexts),
+        canSend: Boolean(sendSms),
       };
     },
   );
@@ -881,38 +881,25 @@ export function registerTreatmentPlans(app: FastifyInstance, db: Db, guards: Gua
     async (req, reply) => {
       const text = req.body.text.replace(/\r\n/g, "\n").trim();
       if (!text) return reply.code(400).send({ error: "Wpisz treść SMS-a." });
-      if (!patientTexts) return reply.code(503).send({ error: "Wysyłka SMS nie jest skonfigurowana." });
+      if (!sendSms) return reply.code(503).send({ error: "Wysyłka SMS nie jest skonfigurowana." });
       const { rows } = await db.query("SELECT tp.patient_id, p.phone FROM treatment_plans tp JOIN patients p ON p.id = tp.patient_id WHERE tp.id = $1", [
         req.params.id,
       ]);
       if (!rows[0]) return reply.code(404).send({ error: "Nie ma takiego planu." });
       const phone = rows[0].phone ? normalizePhone(rows[0].phone) : null;
       if (!phone) return reply.code(400).send({ error: "Pacjent nie ma prawidłowego numeru telefonu." });
-      const patientId: number = rows[0].patient_id;
-      const userId = req.user!.id;
-      const log = (changes: object) => audit(db, userId, "treatment_plan.reminder", "treatment_plan", req.params.id, { patientId, ...changes });
-      const sms = await patientTexts.send({
-        to: phone,
-        text,
-        kind: "planReminder",
-        patientId,
-        userId,
-        onResult: async (result) => {
-          await log({ sent: result.sent, reason: result.reason });
-          if (!result.sent) return;
-          // The text itself is in "Łączność"; the contact list only says a reminder went out.
-          await db.query(
-            `INSERT INTO treatment_plan_contacts (plan_id, user_id, channel, outcome, note, next_contact_on) VALUES ($1, $2, 'sms', 'sent', $3, $4)`,
-            [req.params.id, userId, "Przypomnienie o kontynuacji leczenia (SMS)", req.body.nextContactOn ?? null],
-          );
-        },
+      const result = await sendLogged(db, sendSms, phone, text, { kind: "planReminder", patientId: rows[0].patient_id, userId: req.user!.id });
+      await audit(db, req.user!.id, "treatment_plan.reminder", "treatment_plan", req.params.id, {
+        patientId: rows[0].patient_id,
+        sent: result.sent,
+        reason: result.reason,
       });
-      if (sms.state === "failed") return reply.code(502).send({ error: `SMS nie został wysłany: ${sms.reason ?? "nieznany błąd bramki"}.` });
-      if (sms.repeated) return reply.code(409).send({ error: repeatedText(sms.state, phone) });
-      if (sms.state === "sending") {
-        await log({ sending: true });
-        return { ok: true, phone, sending: true };
-      }
+      if (!result.sent) return reply.code(502).send({ error: `SMS nie został wysłany: ${result.reason ?? "nieznany błąd bramki"}.` });
+      // The text itself is in "Łączność"; the contact list only says a reminder went out.
+      await db.query(
+        `INSERT INTO treatment_plan_contacts (plan_id, user_id, channel, outcome, note, next_contact_on) VALUES ($1, $2, 'sms', 'sent', $3, $4)`,
+        [req.params.id, req.user!.id, "Przypomnienie o kontynuacji leczenia (SMS)", req.body.nextContactOn ?? null],
+      );
       return { ok: true, phone };
     },
   );

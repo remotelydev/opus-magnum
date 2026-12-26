@@ -131,7 +131,7 @@ export function horariumVisits(env: HorariumEnv, phone: string, name: string, fe
   return call(env, "GET", `/api/bot/visits?${new URLSearchParams({ phone, name })}`, undefined, fetchImpl);
 }
 
-/** Cancels one of the caller's visits; Horarium refuses (404) a visit that is not on this number. "sending": the SMS is not confirmed yet. */
+/** Cancels one of the caller's visits; Horarium refuses (404) a visit that is not on this number. */
 export function horariumCancelVisit(
   env: HorariumEnv,
   visitId: number,
@@ -139,7 +139,7 @@ export function horariumCancelVisit(
   name: string,
   callId?: string,
   fetchImpl?: typeof fetch,
-): Promise<{ ok: true; cancelled: PatientVisit; sms: "sent" | "sending" | "failed" | "off" }> {
+): Promise<{ ok: true; cancelled: PatientVisit; sms: "sent" | "failed" | "off" }> {
   return call(env, "POST", `/api/bot/visits/${visitId}/cancel`, { phone, name, ...(callId ? { callId } : {}) }, fetchImpl);
 }
 

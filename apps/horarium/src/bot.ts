@@ -9,8 +9,7 @@ import { timingSafeEqual } from "node:crypto";
 import type { FastifyInstance, FastifyReply, FastifyRequest, preHandlerAsyncHookHandler } from "fastify";
 import { audit, type Db } from "./db.js";
 import { normalizePhone } from "./phone.js";
-import type { PatientTexts } from "./patient-texts.js";
-import { cancelledText, loadSmsTexts } from "./reminders.js";
+import { cancelledText, loadSmsTexts, sendLogged } from "./reminders.js";
 import { startCallCheck, type CallAsk } from "./call-checks.js";
 import { CLINIC_TZ } from "./settings.js";
 import type { SendSms } from "./sms.js";
@@ -354,7 +353,6 @@ export interface BotOptions {
   desk: preHandlerAsyncHookHandler;
   /** The clinic's SMS gateway: a visit cancelled by phone is confirmed by SMS, so the number's owner knows. */
   sendSms?: SendSms;
-  patientTexts?: PatientTexts;
 }
 
 export function registerBot(app: FastifyInstance, db: Db, opts: BotOptions) {
@@ -579,22 +577,15 @@ export function registerBot(app: FastifyInstance, db: Db, opts: BotOptions) {
       });
       // The SMS goes to the number on file (the card's, which is the caller's), so the real owner hears of it
       // at once if someone else cancelled. A failed SMS does not undo the cancellation.
-      // "sending": the gateway has not confirmed it yet; the caller on the phone does not wait for that.
-      let sms: "sent" | "sending" | "failed" | "off" = "off";
-      if (opts.patientTexts) {
+      let sms: "sent" | "failed" | "off" = "off";
+      if (opts.sendSms) {
         try {
-          const sent = await opts.patientTexts.send({
-            to: phone,
-            text: cancelledText(new Date(visit.start), await loadSmsTexts(db)),
+          const sent = await sendLogged(db, opts.sendSms, phone, cancelledText(new Date(visit.start), await loadSmsTexts(db)), {
             kind: "cancelled",
             appointmentId: visit.id,
             patientId: visit.patientId,
-            stillWanted: async () => {
-              const { rows: now } = await db.query<{ status: string }>("SELECT status FROM appointments WHERE id = $1", [visit.id]);
-              return ["cancelled", "deleted"].includes(now[0]?.status) ? null : { reason: "wizytę przywrócono przed wysłaniem SMS-a" };
-            },
           });
-          sms = sent.state;
+          sms = sent.sent ? "sent" : "failed";
         } catch {
           sms = "failed";
         }
