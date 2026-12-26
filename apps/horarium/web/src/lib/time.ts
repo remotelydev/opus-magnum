@@ -16,9 +16,32 @@ const partsFmt = new Intl.DateTimeFormat("en-CA", {
   hourCycle: "h23",
 });
 
-function zonedParts(date: Date) {
+function formattedParts(date: Date) {
   const p = Object.fromEntries(partsFmt.formatToParts(date).map((x) => [x.type, x.value]));
   return { date: `${p.year}-${p.month}-${p.day}`, minutes: Number(p.hour) * 60 + Number(p.minute) };
+}
+
+const HOUR_MS = 3_600_000;
+// In these years Warsaw is a whole number of hours from UTC and its clock changes on a full UTC hour. So within one
+// UTC hour the local date stays the same and only the minutes grow.
+const FAST_FROM = Date.UTC(1950, 0, 1);
+const FAST_TO = Date.UTC(2100, 0, 1);
+const HOURS_MAX = 2000;
+/** UTC hour -> the clinic's time when it starts. Formatting is slow, and the calendar asks for every visit on every draw. */
+const hourStarts = new Map<number, { date: string; minutes: number }>();
+
+function zonedParts(date: Date) {
+  const ms = Number(date);
+  // Other years and invalid dates (which throw) go the slow way.
+  if (!(ms >= FAST_FROM && ms < FAST_TO)) return formattedParts(date);
+  const hour = Math.floor(ms / HOUR_MS);
+  let start = hourStarts.get(hour);
+  if (!start) {
+    start = formattedParts(new Date(hour * HOUR_MS));
+    if (hourStarts.size >= HOURS_MAX) hourStarts.clear();
+    hourStarts.set(hour, start);
+  }
+  return { date: start.date, minutes: start.minutes + Math.floor((ms - hour * HOUR_MS) / 60_000) };
 }
 
 /** "2026-12-01" for the clinic's current day. */
