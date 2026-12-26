@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import { afterEach, beforeEach, mock, test } from "node:test";
 import { ApiError } from "./api.ts";
-import { createRefresher, FRESH_MS, REFRESH_MS, retryDelay, STUCK_MS } from "./refresh.ts";
+import { HIDDEN_MS } from "./poll.ts";
+import { createRefresher, FRESH_MS, REFRESH_MS, retryDelay, STUCK_MS, UNCONFIRMED, UNCONFIRMED_MS } from "./refresh.ts";
 
 beforeEach(() => mock.timers.enable({ apis: ["setTimeout", "Date"], now: 1_000_000 }));
 afterEach(() => mock.timers.reset());
@@ -204,6 +205,68 @@ test("nothing after stop", async () => {
   assert.equal(calls.length, 1);
   assert.deepEqual(shown, []);
 });
+
+/** Runs `body` with a page that says it is hidden until `shown()`. */
+async function hidden(body: (shown: () => void) => Promise<void>) {
+  const page = { visibilityState: "hidden" };
+  Object.assign(globalThis, { document: page });
+  try {
+    await body(() => (page.visibilityState = "visible"));
+  } finally {
+    delete (globalThis as { document?: unknown }).document;
+  }
+}
+
+test("a hidden tab loads every 5 minutes, and at once when looked at again", () =>
+  hidden(async (shown) => {
+    const { calls, errors, refresher } = setup();
+    void refresher.run();
+    calls[0].ok();
+    await settle();
+    await tick(HIDDEN_MS - 1);
+    assert.equal(calls.length, 1);
+    await tick(1);
+    assert.equal(calls.length, 2);
+    calls[1].ok();
+    await settle();
+    await tick(60_000);
+    shown();
+    refresher.wake();
+    assert.equal(calls.length, 3);
+    calls[2].ok();
+    await settle();
+    await tick(UNCONFIRMED_MS);
+    assert.deepEqual(errors, [], "an answer in time: nothing to warn about");
+    await tick(REFRESH_MS - UNCONFIRMED_MS);
+    assert.equal(calls.length, 4, "every 30 s again");
+  }));
+
+test("old data says so when the reload after coming back hangs", () =>
+  hidden(async (shown) => {
+    const { calls, errors, refresher } = setup();
+    void refresher.run();
+    calls[0].ok();
+    await settle();
+    await tick(120_000);
+    shown();
+    refresher.wake();
+    await tick(UNCONFIRMED_MS - 1);
+    assert.deepEqual(errors, []);
+    await tick(1);
+    assert.deepEqual(errors, [UNCONFIRMED]);
+  }));
+
+test("a refusal in a hidden tab (the session ended) is asked again in 5 minutes", () =>
+  hidden(async () => {
+    const { calls, refresher } = setup();
+    void refresher.run();
+    calls[0].fail(new ApiError(401, "Zaloguj się"));
+    await settle();
+    await tick(HIDDEN_MS - 1);
+    assert.equal(calls.length, 1);
+    await tick(1);
+    assert.equal(calls.length, 2);
+  }));
 
 test("the waits grow from about 1 s to about 5 s", () => {
   assert.equal(retryDelay(1, 0.5), 1_000);

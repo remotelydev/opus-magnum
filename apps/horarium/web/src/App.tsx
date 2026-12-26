@@ -66,6 +66,7 @@ import { readCompact, saveCompact } from "./lib/compact.ts";
 import { readCollapsed, saveCollapsed } from "./lib/sidebar.ts";
 import { ALL_SITES, calendarColumns, siteColor } from "./lib/sites.ts";
 import { addDays, formatDay, toClinicTime, todayInClinic } from "./lib/time.ts";
+import { poll } from "./lib/poll.ts";
 import { useDayData } from "./lib/useDayData.ts";
 import { usePageTitle } from "./lib/usePageTitle.ts";
 import { useWeekData } from "./lib/useWeekData.ts";
@@ -283,8 +284,8 @@ function LoggedIn({ user, logout }: { user: User; logout: () => Promise<void> })
   const [menuOpen, setMenuOpen] = useState(false);
   const menu = usePresence(menuOpen);
   // Unhandled calls from the reception bot (the number on "Od bota") and SMS reminders to deal with (the
-  // number on "Przypomnienia SMS"): checked at once when the server says so, every half minute and whenever the
-  // tab comes back into view.
+  // number on "Przypomnienia SMS"): checked at once when the server says so, every half minute (every 5 minutes
+  // in a hidden tab) and whenever the tab comes back into view.
   const [botCount, setBotCount] = useState(0);
   const [smsCount, setSmsCount] = useState(0);
   // Posts on "Pomysły i uwagi" nobody has answered yet (for admins, who answer them) plus new replies under
@@ -319,20 +320,17 @@ function LoggedIn({ user, logout }: { user: User; logout: () => Promise<void> })
     const refresh = () => {
       refreshBotCount();
       refreshSmsCount();
-      refreshFeedbackCount();
     };
     refresh();
     if (!desk) return;
-    const timer = setInterval(refresh, 30_000);
-    const onVisible = () => {
-      if (document.visibilityState === "visible") refresh();
-    };
-    document.addEventListener("visibilitychange", onVisible);
-    return () => {
-      clearInterval(timer);
-      document.removeEventListener("visibilitychange", onVisible);
-    };
-  }, [desk, view, refreshBotCount, refreshSmsCount, refreshFeedbackCount]);
+    return poll(refresh, 30_000);
+  }, [desk, view, refreshBotCount, refreshSmsCount]);
+  // Posts and replies are rare, so this count is asked for less often than the two above.
+  useEffect(() => {
+    refreshFeedbackCount();
+    if (!desk) return;
+    return poll(refreshFeedbackCount, 5 * 60_000);
+  }, [desk, view, refreshFeedbackCount]);
 
   useEffect(() => {
     if (!menuOpen) return;

@@ -2,6 +2,7 @@ import { Button } from "@opus-magnum/dentaplus-ui/components/button";
 import { StatusBadge } from "@opus-magnum/dentaplus-ui/components/status";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { api, type BotRequest, type Site } from "../lib/api.ts";
+import { poll } from "../lib/poll.ts";
 import { toClinicTime } from "../lib/time.ts";
 import { useRequestsChanged } from "../lib/visit-changes.ts";
 
@@ -41,12 +42,12 @@ export function BotRequestsPage({
       .catch((e: Error) => own === asked.current && setError(e.message));
   }, []);
 
-  // New calls show up without a reload while the list is open: at once when the server says so, else in 20 s.
+  // New calls show up without a reload while the list is open: at once when the server says so, else in 20 s (5 minutes in a hidden tab).
   useEffect(() => {
     void load();
-    const timer = setInterval(load, 20_000);
+    const stop = poll(load, 20_000);
     return () => {
-      clearInterval(timer);
+      stop();
       asked.current++;
     };
   }, [load]);

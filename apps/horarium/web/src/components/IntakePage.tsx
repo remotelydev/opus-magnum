@@ -3,6 +3,7 @@ import { Button } from "@opus-magnum/dentaplus-ui/components/button";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useRemembered, useRestoredScroll } from "../lib/view-memory.ts";
 import { FORM, isVisible } from "../../../src/intake-form.ts";
+import { poll } from "../lib/poll.ts";
 import { api, type IntakeDetail, type IntakeSummary, type KioskDevice, type Site } from "../lib/api.ts";
 import { formatAnswer } from "../kiosk/kiosk.ts";
 
@@ -43,8 +44,7 @@ export function IntakePage({ sites, onOpenPatient }: { sites: Site[]; onOpenPati
   // New registrations show up without a reload while the list is open.
   useEffect(() => {
     if (selected !== null) return;
-    const timer = setInterval(() => setReloadKey((k) => k + 1), 20_000);
-    return () => clearInterval(timer);
+    return poll(() => setReloadKey((k) => k + 1), 20_000);
   }, [selected]);
 
   const siteName = (id: string) => sites.find((s) => s.id === id)?.name ?? id;

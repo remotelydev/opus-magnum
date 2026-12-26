@@ -115,7 +115,7 @@ app.register(async (agentScope) => {
         return reply.code(503).send({ error: "missing_horarium_env", missing: env.missing });
       }
       try {
-        return await horariumFreeSlots(env.config, location.id, agentAvailabilityQuery(request.query));
+        return await horariumFreeSlots(env.config, location.id, agentAvailabilityQuery(request.query, config.timezone));
       } catch (error) {
         requestLog(error);
         return reply.code(error instanceof HorariumError && error.status === 404 ? 404 : 502).send({ error: "horarium_failed" });
