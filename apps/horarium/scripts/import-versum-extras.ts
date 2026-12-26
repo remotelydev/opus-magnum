@@ -47,7 +47,7 @@ try {
   }
   await client.query("COMMIT");
   if (result.dental.created || result.dental.updated || result.attachments.created || result.attachments.updated) {
-    await analyzeAfterImport(client, ["patient_dental_entries", "patient_attachments", "import_refs", "audit_log"]);
+    await analyzeAfterImport(client, ["patient_dental_entries", "patient_attachments", "audit_log"]);
   }
   console.log(
     `dental entries: created ${result.dental.created}, updated ${result.dental.updated}; ` +

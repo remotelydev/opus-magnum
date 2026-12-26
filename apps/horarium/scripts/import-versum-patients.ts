@@ -36,7 +36,9 @@ try {
   await client.query("BEGIN");
   const result = await importVersumPatients(client, records(file));
   await client.query("COMMIT");
-  if (result.created || result.updated) await analyzeAfterImport(client, ["patients", "import_refs", "audit_log"]);
+  // Not import_refs: statistics taken before it has any visits make Postgres look visits up by the wrong index,
+  // and the visit import, which comes next, then slows down with every visit.
+  if (result.created || result.updated) await analyzeAfterImport(client, ["patients", "audit_log"]);
   console.log(
     `created ${result.created}, updated ${result.updated}, unchanged ${result.unchanged}, skipped ${result.skipped}, referrals linked ${result.referrals}`,
   );

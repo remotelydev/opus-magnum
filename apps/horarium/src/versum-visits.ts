@@ -240,8 +240,9 @@ async function staffFor(
 async function unchangedVisits(db: pg.PoolClient, records: ExportedVisit[]): Promise<Set<number>> {
   const { rows } = await db.query<{ i: number }>(
     `SELECT v.i FROM json_to_recordset($2::json) v (i int, source_id text, data jsonb)
-      WHERE (SELECT true FROM import_refs WHERE source = $1 AND entity = 'appointment' AND source_id = v.source_id)
-        AND (SELECT data = v.data FROM import_raw WHERE source = $1 AND entity = 'appointment' AND source_id = v.source_id)`,
+      WHERE (SELECT r.data = v.data
+                    AND (SELECT true FROM import_refs WHERE source = $1 AND entity = 'appointment' AND source_id = v.source_id)
+               FROM import_raw r WHERE r.source = $1 AND r.entity = 'appointment' AND r.source_id = v.source_id)`,
     [SOURCE, JSON.stringify(records.map((data, i) => ({ i, source_id: String(data.id), data })))],
   );
   return new Set(rows.map((r) => r.i));
