@@ -29,6 +29,54 @@ test("DST switch days", () => {
   assert.equal(fromClinicTime("2026-10-25", 10 * 60).toISOString(), "2026-10-25T09:00:00.000Z");
 });
 
+test("toClinicTime agrees with the browser's own formatter, 1950 to 2100 and outside", () => {
+  const fmt = new Intl.DateTimeFormat("en-CA", {
+    timeZone: "Europe/Warsaw",
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+    hour: "2-digit",
+    minute: "2-digit",
+    hourCycle: "h23",
+  });
+  const slow = (ms: number) => {
+    const p = Object.fromEntries(fmt.formatToParts(ms).map((x) => [x.type, x.value]));
+    return { date: `${p.year}-${p.month}-${p.day}`, minutes: Number(p.hour) * 60 + Number(p.minute) };
+  };
+  const check = (ms: number) => {
+    const t = toClinicTime(new Date(ms));
+    const s = slow(ms);
+    if (t.date !== s.date || t.minutes !== s.minutes) assert.deepEqual(t, s, new Date(ms).toISOString());
+  };
+  const HOUR = 3_600_000;
+  const from = Date.UTC(1950, 0, 1);
+  const to = Date.UTC(2100, 0, 1);
+  // The first and last millisecond of an hour, every 37 hours: more hours than are remembered at once.
+  for (let h = from; h < to; h += 37 * HOUR) {
+    check(h);
+    check(h + HOUR - 1);
+  }
+  // Both clock changes (01:00 UTC on the last Sunday of March and October), two hours each way, twice.
+  for (let year = 1996; year < 2100; year++) {
+    for (const month of [2, 9]) {
+      const last = new Date(Date.UTC(year, month, 31, 1));
+      const change = last.getTime() - last.getUTCDay() * 24 * HOUR;
+      for (let t = change - 2 * HOUR; t < change + 2 * HOUR; t += 7 * 60_000 + 1_001) {
+        check(t);
+        check(t);
+      }
+      check(change - 1);
+    }
+  }
+  for (const ms of [from - 1, from, to - 1, to, 0, -1, -999, Date.UTC(1915, 7, 4, 22, 36), Date.UTC(1890, 0, 1)]) check(ms);
+});
+
+test("an invalid date still throws", () => {
+  assert.throws(() => toClinicTime(""), RangeError);
+  assert.throws(() => toClinicTime(new Date(NaN)), RangeError);
+  assert.throws(() => fromClinicTime("", 0), RangeError);
+});
+
 test("addDays and parseHhmm", () => {
   assert.equal(addDays("2026-12-31", 1), "2027-01-01");
   assert.equal(addDays("2026-03-01", -1), "2026-02-28");

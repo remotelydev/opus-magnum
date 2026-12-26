@@ -5,7 +5,7 @@ import { signalUp } from "../lib/kept-days.ts";
 import { formatCaller, formatDuration, lookupDigits, ringKey, shownCalls, type LiveCall } from "../lib/live-calls.ts";
 import { ALL_SITES, siteColor, siteName } from "../lib/sites.ts";
 import { toClinicTime } from "../lib/time.ts";
-import { visitsChanged } from "../lib/visit-changes.ts";
+import { requestsChanged, visitsChanged } from "../lib/visit-changes.ts";
 
 const visitFmt = new Intl.DateTimeFormat("pl-PL", {
   timeZone: "Europe/Warsaw",
@@ -32,7 +32,7 @@ export const FORGET_MS = 60_000;
  * dropped stream by itself, but not a refused one (session ended, server restarting).
  *
  * The same stream says when visits changed. Only reception opens it (the server refuses the other roles);
- * they pass VISITS_URL, a stream that says only that visits changed.
+ * they pass VISITS_URL, a stream without the calls. Both also say when requests changed, to all but doctors.
  */
 export function watchCalls(onCalls: (calls: LiveCall[], demo?: boolean) => void, url = CALLS_URL): () => void {
   let source: EventSource | undefined;
@@ -52,11 +52,15 @@ export function watchCalls(onCalls: (calls: LiveCall[], demo?: boolean) => void,
     stream.onopen = () => {
       refused = 0;
       signalUp(true);
-      // Visits may have changed while nobody could tell this tab (the server restarted, or ended the stream).
-      if (lost) visitsChanged();
+      // Something may have changed while nobody could tell this tab (the server restarted, or ended the stream).
+      if (lost) {
+        visitsChanged();
+        requestsChanged();
+      }
       lost = false;
     };
     stream.addEventListener("visits", visitsChanged);
+    stream.addEventListener("requests", requestsChanged);
     stream.onmessage = (e) => {
       clearTimeout(forget);
       try {

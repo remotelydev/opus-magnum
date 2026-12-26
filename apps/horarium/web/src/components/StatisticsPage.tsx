@@ -18,7 +18,7 @@ import {
   seesHiddenReports,
 } from "../lib/api.ts";
 import { formatMoney } from "../lib/money.ts";
-import { downloadCsv, formatDuration, percent, periodRange, type Period } from "../lib/reports.ts";
+import { downloadCsv, formatCashTime, formatDuration, percent, periodRange, type Period } from "../lib/reports.ts";
 import { ALL_SITES, siteColor, siteName } from "../lib/sites.ts";
 import { todayInClinic } from "../lib/time.ts";
 import { PeriodPicker } from "./PeriodPicker.tsx";
@@ -582,14 +582,13 @@ const CASH_LABEL: Record<CashKind, string> = { in: "Wpływ", out: "Wypływ", ope
 function Cash({ range, siteLabel, onCsv }: Omit<ReportProps, "staffName"> & { siteLabel: string }) {
   const { data, error, reload } = useReport(api.cash, range);
   const [adding, setAdding] = useState<CashKind | null>(null);
-  const time = (iso: string) => new Date(iso).toLocaleString("pl-PL", { timeZone: "Europe/Warsaw", dateStyle: "short", timeStyle: "short" });
   useEffect(() => {
     if (!data) return onCsv(null);
     onCsv([
       ["Data", "Typ", "Dotyczy", "Kwota (zł)", "Pacjent", "Pracownik / kto"],
       ...[
-        ...data.visits.map((v) => ({ at: v.at, row: [time(v.at), "Wizyta", v.what, v.amount, v.patientName ?? "", v.staffName ?? ""] })),
-        ...data.operations.map((o) => ({ at: o.at, row: [time(o.at), CASH_LABEL[o.kind], o.note ?? "", o.kind === "out" ? -o.amount : o.amount, "", o.userName ?? ""] })),
+        ...data.visits.map((v) => ({ at: v.at, row: [formatCashTime(v.at), "Wizyta", v.what, v.amount, v.patientName ?? "", v.staffName ?? ""] })),
+        ...data.operations.map((o) => ({ at: o.at, row: [formatCashTime(o.at), CASH_LABEL[o.kind], o.note ?? "", o.kind === "out" ? -o.amount : o.amount, "", o.userName ?? ""] })),
       ]
         .sort((a, b) => b.at.localeCompare(a.at))
         .map((x) => x.row),
@@ -608,7 +607,7 @@ function Cash({ range, siteLabel, onCsv }: Omit<ReportProps, "staffName"> & { si
         <div className="text-sm text-muted-foreground">
           {data.counted ? (
             <>
-              Kasa {data.open ? "otwarta" : "zamknięta"}: {formatMoney(data.counted.amount)}, {time(data.counted.at)}
+              Kasa {data.open ? "otwarta" : "zamknięta"}: {formatMoney(data.counted.amount)}, {formatCashTime(data.counted.at)}
               {data.counted.userName ? ` · ${data.counted.userName}` : ""}
             </>
           ) : (
@@ -624,7 +623,7 @@ function Cash({ range, siteLabel, onCsv }: Omit<ReportProps, "staffName"> & { si
       <Table
         head={["Data", "Typ", "Dotyczy", "Kwota (gotówka)", "Pacjent", "Pracownik"]}
         align={["l", "l", "l", "r", "l", "l"]}
-        rows={all.map((r) => [time(r.at), r.kind, r.what ?? "", "counted" in r && r.counted ? `stan: ${formatMoney(r.amount)}` : formatMoney(r.amount), r.patient ?? "", r.who ?? ""])}
+        rows={all.map((r) => [formatCashTime(r.at), r.kind, r.what ?? "", "counted" in r && r.counted ? `stan: ${formatMoney(r.amount)}` : formatMoney(r.amount), r.patient ?? "", r.who ?? ""])}
       />
       {adding && (
         <CashDialog

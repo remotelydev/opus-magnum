@@ -194,6 +194,18 @@ const send = (reply: FastifyReply, e: unknown) => {
 };
 
 const today = () => clinicDay(new Date());
+
+/** Rows under their key, in the order they came. */
+function groupBy<T>(rows: T[], key: (row: T) => number): Map<number, T[]> {
+  const groups = new Map<number, T[]>();
+  for (const row of rows) {
+    const group = groups.get(key(row));
+    if (group) group.push(row);
+    else groups.set(key(row), [row]);
+  }
+  return groups;
+}
+
 const uniqTeeth = (teeth: string[] | undefined) => [...new Set(teeth ?? [])].sort();
 
 function checkStage(s: StageInput) {
@@ -267,10 +279,12 @@ export function registerTreatmentPlans(app: FastifyInstance, db: Db, guards: Gua
       ),
     ]);
     const day = today();
+    // Grouped once: searching all rows again for every plan held up every other request when there were many.
+    const stagesOf = groupBy(stages.rows, (s) => s.plan_id);
+    const itemsOf = groupBy(items.rows, (i) => i.stage_id);
+    const contactsOf = groupBy(contacts.rows, (c) => c.plan_id);
     return plans.map((p) => {
-      const planItems = items.rows.filter((i) => i.plan_id === p.id);
-      const planStages = stages.rows
-        .filter((s) => s.plan_id === p.id)
+      const planStages = (stagesOf.get(p.id) ?? [])
         .map((s) => ({
           id: s.id as number,
           name: s.name as string,
@@ -279,8 +293,7 @@ export function registerTreatmentPlans(app: FastifyInstance, db: Db, guards: Gua
           breakStartedOn: (s.break_started_on as string | null) ?? null,
           doneAt: (s.done_at as Date | null) ?? null,
           doneByName: (s.done_by_name as string | null) ?? null,
-          items: planItems
-            .filter((i) => i.stage_id === s.id)
+          items: (itemsOf.get(s.id) ?? [])
             .map((i) => ({
               id: i.id as number,
               name: i.name as string,
@@ -293,8 +306,7 @@ export function registerTreatmentPlans(app: FastifyInstance, db: Db, guards: Gua
               appointmentStartsAt: (i.appointment_starts_at as Date | null)?.toISOString() ?? null,
             })),
         }));
-      const planContacts = contacts.rows
-        .filter((c) => c.plan_id === p.id)
+      const planContacts = (contactsOf.get(p.id) ?? [])
         .map((c) => ({
           id: c.id as number,
           at: (c.at as Date).toISOString(),
@@ -435,7 +447,9 @@ export function registerTreatmentPlans(app: FastifyInstance, db: Db, guards: Gua
   );
 
   // The monitoring list: active plans (or all), with where each stands. "stalled" = przerwali leczenie.
-  app.get<{ Querystring: { state?: string; days?: number; staffId?: number } }>(
+  // With counts=true also how many active plans stand where, from the same load; without it the bare list,
+  // as pages opened before counts existed expect.
+  app.get<{ Querystring: { state?: string; days?: number; staffId?: number; counts?: boolean } }>(
     "/api/treatment-plans",
     {
       config: { access: "staff" },
@@ -447,6 +461,7 @@ export function registerTreatmentPlans(app: FastifyInstance, db: Db, guards: Gua
             state: { type: "string", enum: ["stalled", "follow_up", "on_break", "scheduled", "in_progress", "active", "completed", "cancelled"] },
             days: { type: "integer", minimum: 7, maximum: 730 },
             staffId: { type: "integer" },
+            counts: { type: "boolean" },
           },
         },
       },
@@ -454,17 +469,24 @@ export function registerTreatmentPlans(app: FastifyInstance, db: Db, guards: Gua
     async (req) => {
       const state = req.query.state ?? "stalled";
       const closed = state === "completed" || state === "cancelled";
-      const params: unknown[] = [closed ? state : "active"];
-      let where = "tp.status = $1";
-      if (req.query.staffId) {
-        params.push(req.query.staffId);
-        where += ` AND tp.staff_id = $${params.length}`;
-      }
-      const plans = await loadPlans(where, params, req.query.days ?? DEFAULT_STALL_DAYS);
+      const load = (status: string) => {
+        const params: unknown[] = [status];
+        let where = "tp.status = $1";
+        if (req.query.staffId) {
+          params.push(req.query.staffId);
+          where += ` AND tp.staff_id = $${params.length}`;
+        }
+        return loadPlans(where, params, req.query.days ?? DEFAULT_STALL_DAYS);
+      };
+      const plans = await load(closed ? state : "active");
       const list = closed || state === "active" ? plans : plans.filter((p) => p.state === state);
       // Longest-waiting first for the stalled list; soonest first for the rest.
       list.sort((a, b) => (a.dueOn ?? "").localeCompare(b.dueOn ?? ""));
-      return list.map(({ stages: _s, contacts, ...p }) => ({ ...p, lastContact: contacts[0] ?? null, contacts: contacts.length }));
+      const rows = list.map(({ stages: _s, contacts, ...p }) => ({ ...p, lastContact: contacts[0] ?? null, contacts: contacts.length }));
+      if (!req.query.counts) return rows;
+      const counts: Partial<Record<PlanState, number>> = {};
+      for (const p of closed ? await load("active") : plans) counts[p.state] = (counts[p.state] ?? 0) + 1;
+      return { rows, counts };
     },
   );
 

@@ -233,6 +233,20 @@ export function createSmsAssembler() {
   };
 }
 
+/** How long the listener for incoming texts waits, in ms (tests pass shorter ones). */
+export const LISTENER_TIMES = {
+  /** The first wait before connecting again; it doubles up to one of the two limits below. */
+  firstRetry: 5_000,
+  /** Gateway unreachable, silent or the connection dropped: kept short, because texts that arrive meanwhile are lost to us. */
+  maxRetry: 10_000,
+  /** Login refused: wrong credentials do not mend themselves, so don't hammer the gateway or fill the log. */
+  maxRefusedRetry: 300_000,
+  /** To open the connection. A host that drops packets would otherwise hold it for minutes. */
+  connect: 10_000,
+  /** For the gateway's answer to the login, once connected: generous, a slow login must not be cut off. */
+  login: 30_000,
+};
+
 /**
  * Keeps one connection to the gateway open to hear incoming texts (ReceivedSMS events), and reconnects
  * after a drop. Texts that arrive while it is down stay in the gateway's own inbox and are not replayed.
@@ -241,37 +255,54 @@ export function createTg200Listener(
   config: Tg200Config,
   onSms: (sms: IncomingSms) => void,
   log: { info: (o: object, m: string) => void; warn: (o: object, m: string) => void },
-  firstRetryMs = 5_000,
+  times = LISTENER_TIMES,
 ): SmsListener {
   let socket: net.Socket | null = null;
   let up = false;
   let stopped = false;
   let retry: NodeJS.Timeout | null = null;
-  let delay = firstRetryMs;
+  let delay = times.firstRetry;
+  let refusedDelay = times.firstRetry;
+  let silenceLogged = false;
   const assemble = createSmsAssembler();
 
   const connect = () => {
     if (stopped) return;
     let buffer = "";
+    let refused = false;
     const s = net.connect({ host: config.host, port: config.port });
     socket = s;
+    const giveUp = () => {
+      // Once per outage: a gateway can stay silent for days.
+      if (!silenceLogged) log.warn({}, "sms gateway does not answer, incoming texts are not heard; still trying");
+      silenceLogged = true;
+      s.destroy();
+    };
+    let deadline = setTimeout(giveUp, times.connect);
     s.setEncoding("utf8");
     s.setKeepAlive(true, 30_000);
-    s.on("connect", () => s.write(`Action: Login\r\nUsername: ${config.username}\r\nSecret: ${config.secret}\r\n\r\n`));
+    s.on("connect", () => {
+      clearTimeout(deadline);
+      deadline = setTimeout(giveUp, times.login);
+      s.write(`Action: Login\r\nUsername: ${config.username}\r\nSecret: ${config.secret}\r\n\r\n`);
+    });
     s.on("data", (chunk: string) => {
       buffer += chunk;
       const { blocks, rest } = parseBlocks(buffer);
       buffer = rest;
       for (const b of blocks) {
         if (!up && b.Response) {
+          clearTimeout(deadline);
           if (b.Response !== "Success") {
             // The gateway's own words ("Authentication failed", "Permission denied"...) say what to fix in its panel.
             log.warn({ response: b.Response, message: b.Message ?? null }, "sms gateway refused the login for incoming texts");
+            refused = true;
             s.destroy();
             return;
           }
           up = true;
-          delay = firstRetryMs;
+          delay = refusedDelay = times.firstRetry;
+          silenceLogged = false;
           log.info({}, "sms gateway: listening for incoming texts");
         } else if (b.Event === "ReceivedSMS") {
           const sms = assemble(b);
@@ -280,14 +311,16 @@ export function createTg200Listener(
       }
     });
     const reconnect = () => {
+      clearTimeout(deadline);
       if (socket !== s) return;
       socket = null;
       if (up) log.warn({}, "sms gateway: connection for incoming texts dropped");
       up = false;
       if (stopped) return;
-      retry = setTimeout(connect, delay);
+      retry = setTimeout(connect, refused ? refusedDelay : delay);
       retry.unref();
-      delay = Math.min(delay * 2, 300_000);
+      if (refused) refusedDelay = Math.min(refusedDelay * 2, times.maxRefusedRetry);
+      else delay = Math.min(delay * 2, times.maxRetry);
     };
     s.on("error", () => s.destroy());
     s.on("close", reconnect);

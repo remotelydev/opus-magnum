@@ -19,7 +19,7 @@ export const RENEW_MS = 50_000;
  * change would drop it before anyone looks. Changes within SAME_MS count as one (a save and the signal it causes).
  */
 export const CALM_MS = 6_000;
-const SAME_MS = 1_500;
+const SAME_MS = 800;
 /** Clicking quickly through the days asks for nothing ahead: a neighbour is fetched once the user stays this long. */
 export const SETTLE_MS = 300;
 export const KEEP_MAX = 8;

@@ -34,18 +34,18 @@ describe("visit changes (stream)", { skip: TEST_DATABASE_URL ? false : "TEST_DAT
   const statuses: Record<string, number> = {};
   const open: ReturnType<typeof request>[] = [];
 
-  const signals = (role: string) => text[role].split("event: visits\ndata: changed\n\n").length - 1;
+  const signals = (role: string, event = "visits") => text[role].split(`event: ${event}\ndata: changed\n\n`).length - 1;
   const until = async (what: () => boolean | Promise<boolean>, ms = 5000) => {
     for (const end = Date.now() + ms; Date.now() < end; await new Promise((r) => setTimeout(r, 10))) if (await what()) return;
     assert.fail("did not happen in time");
   };
   /** Runs `write` and returns how many signals reception got, once a possible merged one has had its time too. */
-  const during = async (write: () => Promise<unknown>) => {
+  const during = async (write: () => Promise<unknown>, event = "visits") => {
     await new Promise((r) => setTimeout(r, MERGE_MS + 100));
-    const was = signals("reception");
+    const was = signals("reception", event);
     await write();
     await new Promise((r) => setTimeout(r, MERGE_MS + 200));
-    return signals("reception") - was;
+    return signals("reception", event) - was;
   };
   const insert = (hour: number) =>
     db.query(
@@ -131,6 +131,46 @@ describe("visit changes (stream)", { skip: TEST_DATABASE_URL ? false : "TEST_DAT
     );
   });
 
+  test("a request or a patient's text tells those who may read them, never doctors, and reloads no calendar", async () => {
+    const { port } = app.server.address() as AddressInfo;
+    const got: Record<string, string> = {};
+    const told = (role: string, event: string) => got[role].split(`event: ${event}\n`).length - 1;
+    for (const role of ROLES) {
+      const token = (await app.inject({ method: "POST", url: "/api/auth/login", payload: { login: role, password: PASSWORD } })).json().token;
+      const headers = { authorization: `Bearer ${token}` };
+      got[role] = "";
+      // The stream this role's browser holds.
+      const req = request({ port, path: role === "reception" ? "/api/calls/stream" : "/api/visits/stream", headers }, (res) => {
+        res.on("data", (chunk: Buffer) => (got[role] += chunk));
+        res.on("error", () => {});
+      });
+      req.on("error", () => {});
+      req.end();
+      open.push(req);
+      await until(() => got[role].includes("retry:"));
+      // Whoever hears of a request may read it, and the other way round.
+      for (const url of ["/api/bot-requests", "/api/bot-requests/count", "/api/sms-reminders/count"]) {
+        assert.equal((await app.inject({ url, headers })).statusCode, role === "doctor" ? 403 : 200, `${role} ${url}`);
+      }
+    }
+    const writes = [
+      "INSERT INTO bot_requests (site_id, category, name, phone) SELECT 'turek', 'callback', 'Nieodebrane', '+48600111222' FROM generate_series(1, 20)",
+      "UPDATE bot_requests SET handled_at = now(), outcome = 'called'",
+      "INSERT INTO sms_inbox (phone, body, received_at, outcome) VALUES ('+48600111222', 'Kiedy?', now(), 'unmatched')",
+      "UPDATE sms_inbox SET handled_at = now()",
+    ];
+    for (const sql of writes) assert.equal(await during(() => db.query(sql), "requests"), 1, sql);
+    // What each edit of a visit runs, mostly in vain.
+    assert.equal(await during(() => db.query("UPDATE bot_requests SET outcome = 'booked' WHERE id = -1"), "requests"), 0);
+    for (const role of ROLES) {
+      assert.equal(told(role, "requests"), role === "doctor" ? 0 : writes.length, role);
+      assert.equal(told(role, "visits"), 0, role);
+    }
+    assert.equal(got.doctor, "retry: 2000\n\n");
+    assert.equal(await during(() => db.query("UPDATE schedules SET kind = 'work'"), "requests"), 0);
+    assert.deepEqual(ROLES.map((role) => told(role, "visits")), ROLES.map(() => 1));
+  });
+
   test("nothing before the commit, nothing after a rollback", async () => {
     const client = await db.connect();
     const write = "UPDATE schedules SET kind = 'work'";
@@ -155,10 +195,11 @@ describe("visit changes (stream)", { skip: TEST_DATABASE_URL ? false : "TEST_DAT
   test("a lost listening connection comes back, tells what may have been missed, and writes go on meanwhile", async () => {
     const [pid] = await listening();
     const was = signals("reception");
+    const requests = signals("reception", "requests");
     await db.query("SELECT pg_terminate_backend($1)", [pid]);
     await insert(9);
     await until(async () => (await listening()).some((p) => p !== pid));
-    await until(() => signals("reception") > was);
+    await until(() => signals("reception") > was && signals("reception", "requests") > requests);
     assert.equal(await during(() => insert(10)), 1);
   });
 });

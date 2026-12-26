@@ -5,6 +5,7 @@ import { UserGroupIcon } from "@heroicons/react/24/outline";
 import { Outlet, useLocation, useNavigate, useParams, useRouter, type HistoryState } from "@tanstack/react-router";
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { usePresence } from "./lib/presence.ts";
+import { useRequestsChanged } from "./lib/visit-changes.ts";
 import { DayStaffPanel } from "./components/DayStaffPanel.tsx";
 import { DayView } from "./components/DayView.tsx";
 import { WeekView } from "./components/WeekView.tsx";
@@ -282,7 +283,8 @@ function LoggedIn({ user, logout }: { user: User; logout: () => Promise<void> })
   const [menuOpen, setMenuOpen] = useState(false);
   const menu = usePresence(menuOpen);
   // Unhandled calls from the reception bot (the number on "Od bota") and SMS reminders to deal with (the
-  // number on "Przypomnienia SMS"): checked every half minute and whenever the tab comes back into view.
+  // number on "Przypomnienia SMS"): checked at once when the server says so, every half minute and whenever the
+  // tab comes back into view.
   const [botCount, setBotCount] = useState(0);
   const [smsCount, setSmsCount] = useState(0);
   // Posts on "Pomysły i uwagi" nobody has answered yet (for admins, who answer them) plus new replies under
@@ -294,11 +296,15 @@ function LoggedIn({ user, logout }: { user: User; logout: () => Promise<void> })
   // "Kto dzwoni": who is calling reception right now, for reception only. Every role hears of changed visits.
   const live = useLiveCalls(user.role === "reception");
   const refreshBotCount = useCallback(() => {
-    if (desk) api.botRequestCount().then((c) => setBotCount(c.open)).catch(() => {});
+    if (desk) return api.botRequestCount().then((c) => setBotCount(c.open)).catch(() => {});
   }, [desk]);
   const refreshSmsCount = useCallback(() => {
-    if (desk) api.smsReminderCount().then((c) => setSmsCount(c.open)).catch(() => {});
+    if (desk) return api.smsReminderCount().then((c) => setSmsCount(c.open)).catch(() => {});
   }, [desk]);
+  useRequestsChanged(
+    useCallback(() => Promise.all([refreshBotCount(), refreshSmsCount()]), [refreshBotCount, refreshSmsCount]),
+    desk,
+  );
   const isAdmin = user.role === "admin";
   const refreshFeedbackCount = useCallback(() => {
     api

@@ -19,6 +19,15 @@ export function createPool(url = process.env.DATABASE_URL): Db {
   return new pg.Pool({ connectionString: url });
 }
 
+/**
+ * SQL condition: visit `a` overlaps the period between two timestamptz parameters. The range finds the visits through
+ * appointments_time_idx; the plain comparisons decide. least/greatest: a range that ends before it starts is an SQL error.
+ */
+export function visitOverlaps(from: string, to: string): string {
+  return `tstzrange(a.starts_at, a.ends_at) && tstzrange(least(${from}::timestamptz, ${to}), greatest(${from}::timestamptz, ${to}), '[]')
+          AND a.starts_at < ${to} AND a.ends_at > ${from}`;
+}
+
 /** Apply migrations/NNN_*.sql in order, each once, inside a transaction. */
 export async function migrate(db: Db): Promise<string[]> {
   const client = await db.connect();

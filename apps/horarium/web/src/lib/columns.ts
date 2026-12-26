@@ -39,6 +39,11 @@ export function formatMonth(month: string): string {
   return `${monthFmt.format(new Date(`${month}-15T12:00:00Z`))} ${month.slice(0, 4)}`;
 }
 
+const gridDayFmt = new Intl.DateTimeFormat("pl-PL", { timeZone: "UTC", day: "numeric", month: "long", year: "numeric" });
+
+/** "11 listopada 2026": a day of the grid, for screen readers. */
+export const formatGridDay = (date: string) => gridDayFmt.format(new Date(`${date}T12:00:00Z`));
+
 // --- who works ----------------------------------------------------------------------------------
 
 /**

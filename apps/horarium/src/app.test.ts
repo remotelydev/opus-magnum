@@ -1,13 +1,14 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, describe, test } from "node:test";
+import { gzipSync } from "node:zlib";
 import type { FastifyInstance } from "fastify";
 import { buildApp } from "./app.js";
 import { createUser } from "./auth.js";
 import { createLoginLimiter } from "./login-limit.js";
-import type { Db } from "./db.js";
+import { visitOverlaps, type Db } from "./db.js";
 import { freshDb, TEST_DATABASE_URL } from "./test-db.js";
 
 const PASSWORD = "correct-horse-battery";
@@ -61,6 +62,43 @@ describe("horarium API", { skip: TEST_DATABASE_URL ? false : "TEST_DATABASE_URL 
     assert.equal((await get("/api/nope")).statusCode, 404);
     assert.doesNotMatch((await get("/..%2f..%2fetc/passwd")).body, /root:/);
     assert.equal((await withUi.inject({ method: "GET", url: "/api/patients" })).statusCode, 401);
+    await withUi.close();
+  });
+
+  test("the UI's hashed files are kept by the browser and sent compressed, the page itself is checked every time", async () => {
+    const webRoot = mkdtempSync(join(tmpdir(), "horarium-web-"));
+    mkdirSync(join(webRoot, "assets"));
+    writeFileSync(join(webRoot, "index.html"), "<title>Horarium</title>");
+    writeFileSync(join(webRoot, "assets/index-abc.js"), "console.log(1)");
+    writeFileSync(join(webRoot, "assets/index-abc.js.gz"), gzipSync("console.log(1)"));
+    const withUi = buildApp(db, { webRoot });
+    const get = (url: string, headers = {}) => withUi.inject({ method: "GET", url, headers });
+    const forever = "public, max-age=31536000, immutable";
+
+    const plain = await get("/assets/index-abc.js");
+    assert.equal(plain.headers["cache-control"], forever);
+    assert.equal(plain.headers["content-encoding"], undefined);
+    assert.equal(plain.body, "console.log(1)");
+    const gzip = await get("/assets/index-abc.js", { "accept-encoding": "gzip" });
+    assert.equal(gzip.headers["cache-control"], forever);
+    assert.equal(gzip.headers["content-encoding"], "gzip");
+    assert.match(String(gzip.headers["content-type"]), /javascript/);
+    assert.match(String(gzip.headers.vary), /accept-encoding/i);
+    assert.deepEqual(gzip.rawPayload, gzipSync("console.log(1)"));
+
+    for (const url of ["/", "/index.html", "/terminarz"]) {
+      const page = await get(url, { "accept-encoding": "gzip" });
+      assert.equal(page.statusCode, 200);
+      assert.equal(page.headers["cache-control"], "no-cache");
+      const again = await get(url, { "if-none-match": String(page.headers.etag) });
+      assert.equal(again.statusCode, 304);
+    }
+
+    // A tab opened before a deploy may ask for a file of the previous build.
+    const gone = await get("/assets/index-old.js", { "accept-encoding": "gzip" });
+    assert.equal(gone.statusCode, 404);
+    assert.equal(gone.headers["cache-control"], "no-store");
+    assert.doesNotMatch(gone.body, /<title>/);
     await withUi.close();
   });
 
@@ -410,6 +448,74 @@ describe("horarium API", { skip: TEST_DATABASE_URL ? false : "TEST_DATABASE_URL 
     assert.deepEqual([flag(a.body.id), flag(b.body.id), flag(c.body.id)], [false, true, true]);
   });
 
+  test("calendar range: only what overlaps it, long entries included, same start in order of id, any order of from and to", async () => {
+    const [{ id: staffId }] = (await db.query<{ id: number }>("INSERT INTO staff (name) VALUES ('Dr Zakres') RETURNING id")).rows;
+    const add = async (start: string, end: string, status = "booked") =>
+      (
+        await db.query<{ id: number }>(
+          `INSERT INTO appointments (site_id, staff_id, title, starts_at, ends_at, status, overlap_allowed)
+           VALUES ('turek', $1, 'Zakres', $2, $3, $4, true) RETURNING id`,
+          [staffId, `2027-02-${start}:00Z`, `2027-02-${end}:00Z`, status],
+        )
+      ).rows[0].id;
+    const long = await add("01T08:00", "04T08:00");
+    const before = await add("03T08:30", "03T09:00");
+    const first = await add("03T09:00", "03T10:00");
+    const second = await add("03T09:00", "03T09:30");
+    const cancelled = await add("03T09:00", "03T09:30", "cancelled");
+    await add("03T09:00", "03T09:30", "deleted");
+    const next = await add("03T10:00", "03T11:00");
+    // Rewritten rows move in the table; the order must not follow them.
+    await db.query("UPDATE appointments SET notes = 'x' WHERE id = $1", [first]);
+    const ids = async (from: string, to: string) => {
+      const res = await call("GET", `/api/appointments?site=all&staffId=${staffId}&from=2027-02-${from}:00Z&to=2027-02-${to}:00Z`, "recepcja.turek");
+      assert.equal(res.status, 200);
+      return res.body.map((a: { id: number }) => a.id);
+    };
+    assert.deepEqual(await ids("03T00:00", "04T00:00"), [long, before, first, second, cancelled, next]);
+    // A visit that ends when the range starts, or starts when it ends, is outside.
+    assert.deepEqual(await ids("03T09:00", "03T10:00"), [long, first, second, cancelled]);
+    // An empty or reversed range answers with the visits lasting through all of it.
+    assert.deepEqual(await ids("03T09:15", "03T09:15"), [long, first, second, cancelled]);
+    assert.deepEqual(await ids("03T09:45", "03T09:15"), [long, first]);
+    assert.deepEqual(await ids("03T09:00", "03T09:00"), [long]);
+    // The long entry holds its slot on its last day too.
+    const clash = await call("POST", "/api/appointments", "recepcja.turek", { siteId: "turek", staffId, startsAt: "2027-02-04T07:00:00Z", endsAt: "2027-02-04T07:30:00Z" });
+    assert.deepEqual([clash.status, clash.body.code], [409, "overlap"]);
+  });
+
+  test("visits in a time range are found through the index, not by reading them all", async () => {
+    const client = await db.connect();
+    try {
+      await client.query("BEGIN");
+      await client.query(
+        `INSERT INTO appointments (site_id, staff_id, title, starts_at, ends_at, overlap_allowed)
+         SELECT 'turek', (SELECT min(id) FROM staff), 'Indeks', t, t + interval '30 minutes', true
+           FROM generate_series('2020-01-01T08:00Z'::timestamptz, '2025-12-31T08:00Z', interval '8 hours') t`,
+      );
+      const { rows } = await client.query(`EXPLAIN SELECT 1 FROM appointments a WHERE ${visitOverlaps("$1", "$2")}`, ["2025-12-01T00:00Z", "2025-12-02T00:00Z"]);
+      assert.match(rows.map((r) => r["QUERY PLAN"]).join("\n"), /appointments_time_idx/);
+    } finally {
+      await client.query("ROLLBACK");
+      client.release();
+    }
+  });
+
+  test("one slot booked by many at once: exactly one gets it", async () => {
+    const [{ id: staffId }] = (await db.query<{ id: number }>("INSERT INTO staff (name) VALUES ('Dr Tłok') RETURNING id")).rows;
+    for (let round = 0; round < 5; round++) {
+      const startsAt = `2027-03-0${round + 1}T09:00:00Z`;
+      const endsAt = `2027-03-0${round + 1}T09:30:00Z`;
+      const answers = await Promise.all(
+        Array.from({ length: 3 }, () => call("POST", "/api/appointments", "recepcja.turek", { siteId: "turek", staffId, startsAt, endsAt })),
+      );
+      // Not "the others get 409": Postgres may end two inserts waiting for each other as a deadlock, which is a 500.
+      assert.equal(answers.filter((a) => a.status === 201).length, 1);
+      const { rowCount } = await db.query("SELECT 1 FROM appointments WHERE staff_id = $1 AND starts_at = $2", [staffId, startsAt]);
+      assert.equal(rowCount, 1);
+    }
+  });
+
   test("doctors book and edit visits, add a patient while booking, still cannot manage the schedule", async () => {
     const staffId = (await call("GET", "/api/staff", "admin")).body[0].id;
     const patient = await call("POST", "/api/patients", "dr.kowalska", { firstName: "Ola", lastName: "Odlekarza" });
@@ -585,6 +691,44 @@ describe("horarium API", { skip: TEST_DATABASE_URL ? false : "TEST_DATABASE_URL 
     }
     const view = history.body.find((e: { action: string }) => e.action === "patient.view");
     assert.equal(view.userName, "Dr Kowalska");
+  });
+
+  test("patient history: own entries only, visits moved away or in the trash, newest first, at most 200", async () => {
+    const [one, two] = (await db.query("INSERT INTO patients (first_name, last_name) VALUES ('Historia', 'Pierwsza'), ('Historia', 'Druga') RETURNING id")).rows.map((r) => r.id as number);
+    const visits = (
+      await db.query(
+        `INSERT INTO appointments (id, site_id, staff_id, patient_id, starts_at, ends_at, overlap_allowed)
+         SELECT 900000 + n, 'turek', (SELECT min(id) FROM staff), $1, '2023-05-01T08:00:00Z', '2023-05-01T08:30:00Z', true
+           FROM generate_series(1, 4) n RETURNING id`,
+        [one],
+      )
+    ).rows.map((r) => r.id as number);
+    const [kept, moved, trashed, removed] = visits;
+    const log = (entity: string, id: number, at: string, times = 1) =>
+      db.query("INSERT INTO audit_log (at, action, entity, entity_id) SELECT $3, 'test', $1, $2 FROM generate_series(1, $4)", [entity, String(id), at, times]);
+    const read = async (id: number) =>
+      (await call("GET", `/api/patients/${id}/history`, "admin")).body as { id: number; at: string; entity: string; entityId: string }[];
+    const keys = async (id: number) => (await read(id)).map((e) => `${e.entity} ${e.entityId}`);
+    assert.deepEqual(await read(one), []);
+
+    // All at the same moment: the entry written last comes first.
+    for (const id of visits) await log("appointment", id, "2023-04-01T08:00:00Z");
+    await log("patient", one, "2023-04-01T08:00:00Z");
+    // Same number, other kind of entry: not this patient's.
+    await log("appointment", one, "2023-04-01T08:00:00Z");
+    await log("patient", kept, "2023-04-01T08:00:00Z");
+    await db.query("UPDATE appointments SET patient_id = $2 WHERE id = $1", [moved, two]);
+    await db.query("UPDATE appointments SET status = 'deleted', deleted_at = now(), deleted_from_status = 'booked' WHERE id = $1", [trashed]);
+    await db.query("DELETE FROM appointments WHERE id = $1", [removed]);
+    assert.deepEqual(await keys(one), [`patient ${one}`, `appointment ${trashed}`, `appointment ${kept}`]);
+    assert.deepEqual(await keys(two), [`appointment ${moved}`]);
+
+    await log("patient", one, "2023-04-02T08:00:00Z", 150);
+    await log("appointment", kept, "2023-04-02T08:00:00Z", 150);
+    const full = await read(one);
+    assert.equal(full.length, 200);
+    assert.deepEqual(full.map((e) => e.id), full.map((e) => e.id).sort((a, b) => b - a));
+    assert.equal(full.filter((e) => e.entity === "appointment").length, 150);
   });
 
   test("printing a card: logged as a printout, with amounts, never without a login", async () => {

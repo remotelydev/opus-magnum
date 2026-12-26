@@ -1,3 +1,4 @@
+import { join, sep } from "node:path";
 import { policedFastify, tagGuard } from "./route-policy.js";
 import fastifyStatic from "@fastify/static";
 import { type FastifyInstance, type FastifyReply, type FastifyRequest } from "fastify";
@@ -16,7 +17,7 @@ import {
   type Role,
   type User,
 } from "./auth.js";
-import { audit, type Db } from "./db.js";
+import { audit, visitOverlaps, type Db } from "./db.js";
 import { visitHistory } from "./visit-history.js";
 import { registerHiddenReports } from "./hidden-reports.js";
 import { registerIntake } from "./intake.js";
@@ -74,6 +75,8 @@ export const MAX_ATTACHMENT_MB = 20;
 const MAX_ATTACHMENT_BYTES = MAX_ATTACHMENT_MB * 1024 * 1024;
 /** Image types the browser shows as a photo on the card (and opens inline). */
 const PHOTO_TYPES = /^image\/(png|jpeg|gif|webp)$/;
+/** Largest thumbnail the card may store beside a photo (web/src/lib/thumbnails.ts says the same). */
+export const MAX_THUMBNAIL_BYTES = 128 * 1024;
 
 /** Name, type and kind of an uploaded file, from what the browser said about it. */
 export function attachmentUpload(q: { name: string; type?: string; description?: string }) {
@@ -185,6 +188,14 @@ function patientSummary(r: Record<string, unknown>) {
   };
 }
 
+const NO_FIRST_NAME = `btrim(first_name, ' .,-_?*/') = ''`;
+const NO_LAST_NAME = `btrim(last_name, ' .,-_?*/') IN ('', '(brak nazwiska)')`;
+const NO_PHONE = `coalesce(phone, '') !~ '[0-9]'`;
+const HAS_VISIT = `EXISTS (
+      SELECT 1 FROM appointments a
+       WHERE a.patient_id = patients.id AND a.kind IS DISTINCT FROM 'note' AND a.status <> 'deleted'
+    )`;
+
 /**
  * The "podejrzany" marks of a patient (column suspect, text[]): no first name, no surname, no phone number or not a
  * single visit. A name of only dots, dashes or question marks counts as missing (that is how a blank one is filled
@@ -192,14 +203,14 @@ function patientSummary(r: Record<string, unknown>) {
  * calendar notes. Reads the patients table as "patients".
  */
 export const SUSPECT_SQL = `array_remove(ARRAY[
-    CASE WHEN btrim(first_name, ' .,-_?*/') = '' THEN 'firstName' END,
-    CASE WHEN btrim(last_name, ' .,-_?*/') IN ('', '(brak nazwiska)') THEN 'lastName' END,
-    CASE WHEN coalesce(phone, '') !~ '[0-9]' THEN 'phone' END,
-    CASE WHEN NOT EXISTS (
-      SELECT 1 FROM appointments a
-       WHERE a.patient_id = patients.id AND a.kind IS DISTINCT FROM 'note' AND a.status <> 'deleted'
-    ) THEN 'visits' END
+    CASE WHEN ${NO_FIRST_NAME} THEN 'firstName' END,
+    CASE WHEN ${NO_LAST_NAME} THEN 'lastName' END,
+    CASE WHEN ${NO_PHONE} THEN 'phone' END,
+    CASE WHEN NOT ${HAS_VISIT} THEN 'visits' END
   ], NULL::text)`;
+
+/** A patient with none of those marks, as a plain condition: Postgres can stop at the first page of them. */
+const CLEAN_SQL = `NOT (${NO_FIRST_NAME} OR ${NO_LAST_NAME} OR ${NO_PHONE}) AND ${HAS_VISIT}`;
 
 /**
  * WHERE clause for the patient list. Text that is only digits and phone punctuation (3+ digits)
@@ -225,7 +236,8 @@ export function patientFilter(q: string): { where: string; params: string[] } {
     .map((word) => {
       params.push(`${word.replace(/[\\%_]/g, (c) => `\\${c}`)}%`);
       const n = `$${params.length}`;
-      return `(lower(last_name) LIKE ${n} OR lower(first_name) LIKE ${n} OR lower(last_name) LIKE '%-' || ${n})`;
+      // The test for any "-" changes nothing in the result; it lets the small index on double surnames serve.
+      return `(lower(last_name) LIKE ${n} OR lower(first_name) LIKE ${n} OR (last_name LIKE '%-%' AND lower(last_name) LIKE '%-' || ${n}))`;
     });
   return { where: `WHERE ${clauses.join(" AND ")}`, params };
 }
@@ -321,7 +333,7 @@ export interface AppOptions {
   trustProxy?: string;
   /** Calls ringing at reception ("Kto dzwoni"); tests pass their own. */
   liveCalls?: LiveCalls;
-  /** Open calendars learn at once that visits changed; false (LIVE_CALENDAR=off): only every 30 s. */
+  /** Open calendars and reception's lists learn at once of a change; false (LIVE_CALENDAR=off): only every 20-30 s. */
   liveCalendar?: boolean;
   /** The Mac preview: a button plays a made-up call (PHONE_DEMO=on). */
   callDemo?: boolean;
@@ -349,15 +361,28 @@ export function buildApp(db: Db, opts: AppOptions = {}): FastifyInstance {
 
   // The reception UI is a static build served by this same process: one service to run and watch.
   if (opts.webRoot) {
-    app.register(fastifyStatic, { root: opts.webRoot, serve: false });
+    // Vite puts a hash of the content in every name under assets/, so those never change and a browser may keep
+    // them. index.html names the current ones and is asked for every time.
+    const assets = join(opts.webRoot, "assets") + sep;
+    app.register(fastifyStatic, {
+      root: opts.webRoot,
+      serve: false,
+      preCompressed: true,
+      cacheControl: false,
+      setHeaders: (reply, path) => {
+        reply.header("cache-control", path.startsWith(assets) ? "public, max-age=31536000, immutable" : "no-cache");
+      },
+    });
     app.get<{ Params: { "*": string } }>("/*", { config: { access: "public" } }, (req, reply) =>
       reply.sendFile(req.params["*"] || "index.html"),
     );
-    app.setNotFoundHandler((req, reply) =>
-      req.method === "GET" && !req.url.startsWith("/api/")
-        ? reply.sendFile("index.html")
-        : reply.code(404).send({ error: "Nie znaleziono." }),
-    );
+    app.setNotFoundHandler((req, reply) => {
+      const asset = req.url.startsWith("/assets/");
+      if (req.method === "GET" && !asset && !req.url.startsWith("/api/")) return reply.sendFile("index.html");
+      // A file from another build: never the page in its place, and never remembered as missing.
+      if (asset) reply.header("cache-control", "no-store");
+      return reply.code(404).send({ error: "Nie znaleziono." });
+    });
   }
 
   app.decorateRequest("user", null);
@@ -501,6 +526,7 @@ export function buildApp(db: Db, opts: AppOptions = {}): FastifyInstance {
     key: opts.botKey ?? null,
     desk: guard(["reception"]),
     staff: guard(ALL),
+    seesRequests: (req) => WRITE_ROLES.includes(req.user!.role),
     demo: opts.callDemo,
     liveCalendar: opts.liveCalendar,
   });
@@ -536,8 +562,22 @@ export function buildApp(db: Db, opts: AppOptions = {}): FastifyInstance {
 
   // Paged list for the Patients view: everyone, or narrowed by name or phone digits. Three views: the list itself
   // (archived patients left out, suspicious cards last, each with its reasons), "Do archiwizacji" (only the
-  // suspicious ones) and "Zarchiwizowani". The counts of the last two, without the search, label their tabs.
-  app.get<{ Querystring: { q?: string; page?: number; pageSize?: number; view?: "all" | "suspect" | "archived" } }>(
+  // suspicious ones) and "Zarchiwizowani". The counts of the last two, without the search, label their tabs. They
+  // look at every patient, so the UI asks for them on their own (and for the list with counts=false). A browser tab
+  // left open from before that sends no counts=false and still gets them with the list.
+  const tabCounts = async () => {
+    const { rows } = await db.query<{ suspect: number; archived: number }>(
+      `SELECT ((SELECT count(*) FROM patients WHERE archived_at IS NULL)
+               - (SELECT count(*) FROM patients WHERE archived_at IS NULL AND ${CLEAN_SQL}))::int AS suspect,
+              (SELECT count(*) FROM patients WHERE archived_at IS NOT NULL)::int AS archived`,
+    );
+    return rows[0]!;
+  };
+  app.get("/api/patients/list/counts", { config: { access: "staff" }, preHandler: guard(ALL) }, tabCounts);
+
+  app.get<{
+    Querystring: { q?: string; page?: number; pageSize?: number; view?: "all" | "suspect" | "archived"; counts?: boolean };
+  }>(
     "/api/patients/list",
     { config: { access: "staff" },
       preHandler: guard(ALL),
@@ -549,6 +589,7 @@ export function buildApp(db: Db, opts: AppOptions = {}): FastifyInstance {
             page: { type: "integer", minimum: 1, default: 1 },
             pageSize: { type: "integer", minimum: 1, maximum: 100, default: 25 },
             view: { type: "string", enum: ["all", "suspect", "archived"], default: "all" },
+            counts: { type: "boolean", default: true },
           },
         },
       },
@@ -558,31 +599,41 @@ export function buildApp(db: Db, opts: AppOptions = {}): FastifyInstance {
       const pageSize = req.query.pageSize ?? 25;
       const view = req.query.view ?? "all";
       const { where, params } = patientFilter(req.query.q ?? "");
-      const search = where ? `(${where.replace(/^WHERE /, "")})` : "TRUE";
-      const from = `(SELECT ${PATIENT_SUMMARY_COLUMNS}, pesel, card_number, archived_at, ${SUSPECT_SQL} AS suspect
-                       FROM patients) p`;
+      // The search runs first and on its own (OFFSET 0): otherwise Postgres walks the name index hoping for a match.
+      const patients = where ? `(SELECT * FROM patients ${where} OFFSET 0) patients` : "patients";
+      const from = `(SELECT ${PATIENT_SUMMARY_COLUMNS}, archived_at, ${SUSPECT_SQL} AS suspect FROM ${patients}) p`;
       const inView = {
         all: "archived_at IS NULL",
         suspect: "archived_at IS NULL AND cardinality(suspect) > 0",
         archived: "archived_at IS NOT NULL",
       }[view];
       const order = view === "all" ? "cardinality(suspect) > 0, " : view === "archived" ? "archived_at DESC, " : "";
-      const [list, count, tabs] = await Promise.all([
-        db.query(
-          `SELECT * FROM ${from} WHERE ${inView} AND ${search}
-            ORDER BY ${order}lower(last_name), lower(first_name), id
+      const pageOf = async (select: string, first = "") => {
+        const { rows } = await db.query(
+          `${select} ORDER BY ${first}lower(last_name), lower(first_name), id
             LIMIT $${params.length + 1} OFFSET $${params.length + 2}`,
           [...params, pageSize, (page - 1) * pageSize],
-        ),
-        db.query(`SELECT count(*)::int AS n FROM ${from} WHERE ${inView} AND ${search}`, params),
-        db.query(
-          `SELECT count(*) FILTER (WHERE archived_at IS NULL AND cardinality(suspect) > 0)::int AS suspect,
-                  count(*) FILTER (WHERE archived_at IS NOT NULL)::int AS archived
-             FROM ${from}`,
-        ),
+        );
+        return rows;
+      };
+      const items = async () => {
+        // The whole list starts with the clean cards by name: a page full of them needs no look at everyone else.
+        if (view === "all" && !where) {
+          const clean = await pageOf(
+            `SELECT ${PATIENT_SUMMARY_COLUMNS}, archived_at, '{}'::text[] AS suspect
+               FROM patients WHERE archived_at IS NULL AND ${CLEAN_SQL}`,
+          );
+          if (clean.length === pageSize) return clean;
+        }
+        return pageOf(`SELECT * FROM ${from} WHERE ${inView}`, order);
+      };
+      const [rows, count, counts] = await Promise.all([
+        items(),
+        db.query(`SELECT count(*)::int AS n FROM ${from} WHERE ${inView}`, params),
+        req.query.counts === false ? undefined : tabCounts(),
       ]);
       return {
-        items: list.rows.map((r) => ({
+        items: rows.map((r) => ({
           ...patientSummary(r),
           suspect: r.suspect as string[],
           archivedAt: r.archived_at instanceof Date ? r.archived_at.toISOString() : null,
@@ -590,7 +641,7 @@ export function buildApp(db: Db, opts: AppOptions = {}): FastifyInstance {
         total: count.rows[0].n,
         page,
         pageSize,
-        counts: tabs.rows[0] as { suspect: number; archived: number },
+        counts,
       };
     },
   );
@@ -726,7 +777,8 @@ export function buildApp(db: Db, opts: AppOptions = {}): FastifyInstance {
         loadDentalEntries(db, req.params.id),
         loadPhoneConsultations(db, req.params.id),
         db.query(
-          `SELECT f.id, f.kind, f.name, f.content_type, f.size, f.description, f.added_at, f.added_by, u.name AS added_by_name
+          `SELECT f.id, f.kind, f.name, f.content_type, f.size, f.description, f.added_at, f.added_by, u.name AS added_by_name,
+                  f.thumbnail IS NOT NULL AS has_thumbnail
              FROM patient_attachments f LEFT JOIN users u ON u.id = f.added_by
             WHERE f.patient_id = $1 ORDER BY f.added_at DESC, f.id DESC`,
           [req.params.id],
@@ -747,6 +799,7 @@ export function buildApp(db: Db, opts: AppOptions = {}): FastifyInstance {
           addedAt: (f.added_at as Date).toISOString(),
           addedById: f.added_by ?? null,
           addedByName: f.added_by_name ?? null,
+          hasThumbnail: f.has_thumbnail,
         })),
       };
     };
@@ -759,8 +812,9 @@ export function buildApp(db: Db, opts: AppOptions = {}): FastifyInstance {
   // The same card for the printout ("Drukuj"), logged as a print: a paper copy leaves the system.
   app.get<{ Params: { id: number } }>("/api/patients/:id/print", cardRoute, patientCard("patient.print"));
 
-  // A photo or file from the card. Opening one is logged like opening the card.
-  app.get<{ Params: { id: number; attachmentId: number }; Querystring: { download?: string } }>(
+  // A photo or file from the card. Opening one is logged like opening the card. `?thumbnail` answers with the
+  // small picture for the card's tile, logged the same way; a photo without one answers with the original.
+  app.get<{ Params: { id: number; attachmentId: number }; Querystring: { download?: string; thumbnail?: string } }>(
     "/api/patients/:id/attachments/:attachmentId",
     {
       config: { access: "staff", audited: true },
@@ -769,22 +823,28 @@ export function buildApp(db: Db, opts: AppOptions = {}): FastifyInstance {
     },
     async (req, reply) => {
       const { rows } = await db.query(
-        "SELECT name, content_type, data FROM patient_attachments WHERE id = $1 AND patient_id = $2",
-        [req.params.attachmentId, req.params.id],
+        `SELECT name, content_type, CASE WHEN $3 THEN thumbnail END AS thumbnail,
+                CASE WHEN $3 AND thumbnail IS NOT NULL THEN NULL ELSE data END AS data
+           FROM patient_attachments WHERE id = $1 AND patient_id = $2`,
+        [req.params.attachmentId, req.params.id, req.query.thumbnail !== undefined && req.query.download === undefined],
       );
       if (!rows[0]) return reply.code(404).send({ error: "Nie ma takiego pliku." });
+      // Named as what it is, so a tile saved from the browser is not mistaken for the photo.
+      const file = rows[0].thumbnail
+        ? { name: `miniatura ${rows[0].name}.jpg`, content_type: "image/jpeg", data: rows[0].thumbnail }
+        : rows[0];
       await audit(db, req.user!.id, "patient.attachment_view", "patient", req.params.id, { attachmentId: req.params.attachmentId });
       // Only images and PDFs open in the browser; anything else is downloaded, never rendered.
-      const inline = req.query.download === undefined && /^(image\/(png|jpeg|gif|webp)|application\/pdf)$/.test(rows[0].content_type);
+      const inline = req.query.download === undefined && /^(image\/(png|jpeg|gif|webp)|application\/pdf)$/.test(file.content_type);
       return reply
-        .header("content-type", rows[0].content_type)
+        .header("content-type", file.content_type)
         .header("x-content-type-options", "nosniff")
         .header("cache-control", "private, no-store")
         .header(
           "content-disposition",
-          `${inline ? "inline" : "attachment"}; filename*=UTF-8''${encodeURIComponent(rows[0].name)}`,
+          `${inline ? "inline" : "attachment"}; filename*=UTF-8''${encodeURIComponent(file.name)}`,
         )
-        .send(rows[0].data);
+        .send(file.data);
     },
   );
 
@@ -828,6 +888,31 @@ export function buildApp(db: Db, opts: AppOptions = {}): FastifyInstance {
         size: req.body.length,
       });
       return reply.code(201).send({ id: rows[0].id });
+    },
+  );
+
+  // The thumbnail of a photo, made by the browser that has just uploaded it (raw JPEG bytes as the body). Only the
+  // person who added the photo sends it, once; it is kept beside the original and never replaces it.
+  app.put<{ Params: { id: number; attachmentId: number }; Body: Buffer }>(
+    "/api/patients/:id/attachments/:attachmentId/thumbnail",
+    {
+      config: { access: "staff", audited: true },
+      preHandler: guard(ALL),
+      bodyLimit: MAX_THUMBNAIL_BYTES,
+      schema: { params: { type: "object", properties: { id: { type: "integer" }, attachmentId: { type: "integer" } } } },
+    },
+    async (req, reply) => {
+      const isJpeg = Buffer.isBuffer(req.body) && req.body.subarray(0, 3).equals(Buffer.from([0xff, 0xd8, 0xff]));
+      if (!isJpeg) return reply.code(400).send({ error: "Miniatura musi być plikiem JPEG." });
+      const { rowCount } = await db.query(
+        `UPDATE patient_attachments SET thumbnail = $3
+          WHERE id = $1 AND patient_id = $2 AND added_by = $4 AND kind = 'photo' AND thumbnail IS NULL`,
+        [req.params.attachmentId, req.params.id, req.body, req.user!.id],
+      );
+      if (!rowCount) return reply.code(404).send({ error: "Nie ma takiego zdjęcia bez miniatury." });
+      // Logged under the photo, not the patient: it happens by itself, so the card's change history leaves it out.
+      await audit(db, req.user!.id, "patient.attachment_thumbnail", "patient_attachment", req.params.attachmentId, { patientId: req.params.id });
+      return { ok: true };
     },
   );
 
@@ -1114,6 +1199,7 @@ export function buildApp(db: Db, opts: AppOptions = {}): FastifyInstance {
   );
 
   // Change log of one patient: edits and views of the card, plus changes to their visits. Admin only.
+  // One list of (entity, entity_id) pairs, not an OR: with an OR Postgres reads the whole audit_log.
   app.get<{ Params: { id: number } }>(
     "/api/patients/:id/history",
     { config: { access: "staff" }, preHandler: guard(ADMIN), schema: { params: { type: "object", properties: { id: { type: "integer" } } } } },
@@ -1121,9 +1207,10 @@ export function buildApp(db: Db, opts: AppOptions = {}): FastifyInstance {
       const { rows } = await db.query(
         `SELECT l.id, l.at, l.action, l.entity, l.entity_id, l.changes, u.name AS user_name
            FROM audit_log l LEFT JOIN users u ON u.id = l.user_id
-          WHERE (l.entity = 'patient' AND l.entity_id = $1)
-             OR (l.entity = 'appointment'
-                 AND l.entity_id IN (SELECT id::text FROM appointments WHERE patient_id = $2))
+          WHERE (l.entity, l.entity_id) IN (
+                SELECT 'patient', $1::text
+                UNION ALL
+                SELECT 'appointment', id::text FROM appointments WHERE patient_id = $2)
           ORDER BY l.at DESC, l.id DESC
           LIMIT 200`,
         [String(req.params.id), req.params.id],
@@ -1258,9 +1345,9 @@ export function buildApp(db: Db, opts: AppOptions = {}): FastifyInstance {
       }
       const { rows } = await db.query(
         `${APPOINTMENT_SELECT}
-          WHERE ($1 = '${ALL_SITES}' OR a.site_id = $1) AND a.starts_at < $3 AND a.ends_at > $2 AND ($4::int IS NULL OR a.staff_id = $4)
+          WHERE ($1 = '${ALL_SITES}' OR a.site_id = $1) AND ${visitOverlaps("$2", "$3")} AND ($4::int IS NULL OR a.staff_id = $4)
             AND a.status <> 'deleted'
-          ORDER BY a.starts_at`,
+          ORDER BY a.starts_at, a.id`,
         [site, from, to, staffId ?? null],
       );
       const appointments: Record<string, unknown>[] = rows.map(appointmentRow);
@@ -1380,7 +1467,7 @@ export function buildApp(db: Db, opts: AppOptions = {}): FastifyInstance {
     // clash only with visits in the same clinic.
     const { rowCount } = await db.query(
       `SELECT 1 FROM appointments a
-        WHERE a.staff_id = $1 AND a.starts_at < $3 AND a.ends_at > $2 AND ($4::int IS NULL OR a.id <> $4) AND a.kind = 'visit'
+        WHERE a.staff_id = $1 AND ${visitOverlaps("$2", "$3")} AND ($4::int IS NULL OR a.id <> $4) AND a.kind = 'visit'
           AND a.status NOT IN ('cancelled', 'no_show', 'deleted')
           AND (a.site_id = $5 OR NOT EXISTS (SELECT 1 FROM staff st WHERE st.id = $1 AND st.kind = 'calendar'))
         LIMIT 1`,

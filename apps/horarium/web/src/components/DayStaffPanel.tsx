@@ -2,7 +2,7 @@ import { ChevronLeftIcon, ChevronRightIcon } from "@heroicons/react/20/solid";
 import { XMarkIcon } from "@heroicons/react/24/outline";
 import { useEffect, useState } from "react";
 import type { Staff } from "../lib/api.ts";
-import { addMonths, AUTO, formatMonth, monthGrid, monthOf, staffColor, toggle, type ColumnChoice } from "../lib/columns.ts";
+import { addMonths, AUTO, formatGridDay, formatMonth, monthGrid, monthOf, staffColor, toggle, type ColumnChoice } from "../lib/columns.ts";
 import { todayInClinic } from "../lib/time.ts";
 
 const WEEKDAYS = ["pn", "wt", "śr", "cz", "pt", "so", "nd"];
@@ -137,7 +137,7 @@ export function DayStaffPanel({
                 onClick={() => onDate(d)}
                 aria-pressed={isSelected}
                 aria-current={isToday ? "date" : undefined}
-                aria-label={new Date(`${d}T12:00:00Z`).toLocaleDateString("pl-PL", { timeZone: "UTC", day: "numeric", month: "long", year: "numeric" })}
+                aria-label={formatGridDay(d)}
                 className={cx(
                   "mx-auto size-8 rounded-full tabular-nums pointer-coarse:size-10",
                   isSelected
