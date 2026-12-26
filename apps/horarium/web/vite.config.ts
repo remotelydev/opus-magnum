@@ -28,7 +28,12 @@ function precompress(): Plugin {
 export default defineConfig({
   root: fileURLToPath(new URL(".", import.meta.url)),
   plugins: [react(), tailwindcss(), precompress()],
-  build: { outDir: "dist", emptyOutDir: true },
+  build: {
+    outDir: "dist",
+    emptyOutDir: true,
+    // Libraries in a file of their own: its name stays the same across app-only deploys, so devices keep it.
+    rolldownOptions: { output: { codeSplitting: { groups: [{ name: "vendor", test: /node_modules[\\/]/ }] } } },
+  },
   server: {
     host: "127.0.0.1",
     port: 5174,

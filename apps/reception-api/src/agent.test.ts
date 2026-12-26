@@ -31,6 +31,7 @@ describe("agent tools", () => {
     assert.equal(answer.openNow, false);
     assert.equal(answer.closedToday, true);
     assert.equal(answer.nextOpen, "w poniedziałek o 08:00");
+    assert.match(answer.now, /24 grudnia 2026/);
   });
 
   it("answers open on a normal Monday morning", () => {
@@ -81,14 +82,27 @@ describe("agent tools", () => {
     assert.equal(buildTicket(config, agentTicketBody("turek", { ...pick, category: "callback" })).start, undefined);
   });
 
+  // 00:30 on 26 December 2026 in Warsaw, still the 25th in UTC.
+  const now = new Date("2026-12-25T23:30:00Z");
+  const ask = (query: Record<string, string>) => agentAvailabilityQuery(query, "Europe/Warsaw", now);
+
   it("asks Horarium only for what it knows", () => {
-    assert.deepEqual(agentAvailabilityQuery({ kind: "higienizacja", part: "rano", from: "2026-12-08", doctor: "12", x: "y" }), {
-      kind: "higienizacja", part: "rano", from: "2026-12-08", time: undefined, staffId: 12,
+    assert.deepEqual(ask({ kind: "higienizacja", part: "rano", from: "2027-01-08", doctor: "12", x: "y" }), {
+      kind: "higienizacja", part: "rano", from: "2027-01-08", time: undefined, staffId: 12,
     });
-    assert.deepEqual(agentAvailabilityQuery({ kind: "zly", from: "jutro" }), { kind: "wizyta", part: undefined, from: undefined, time: undefined, staffId: undefined });
-    assert.equal(agentAvailabilityQuery({ from: "2027-01-05", time: "13:00" }).time, "13:00");
-    assert.equal(agentAvailabilityQuery({ from: "2027-01-05", time: "13" }).time, undefined);
-    assert.equal(agentAvailabilityQuery({ time: "13:00" }).time, undefined);
+    assert.deepEqual(ask({ kind: "zly", from: "jutro" }), { kind: "wizyta", part: undefined, from: undefined, time: undefined, staffId: undefined });
+    assert.equal(ask({ from: "2027-01-05", time: "13:00" }).time, "13:00");
+    assert.equal(ask({ from: "2027-01-05", time: "13" }).time, undefined);
+    assert.equal(ask({ time: "13:00" }).time, undefined);
+  });
+
+  it("takes the day and month as the next such day, never a past one and at most a year ahead", () => {
+    assert.equal(ask({ from: "2026-12-26" }).from, "2026-12-26");
+    assert.equal(ask({ from: "2026-12-25" }).from, "2027-12-25");
+    assert.equal(ask({ from: "2026-01-05" }).from, "2027-01-05");
+    assert.equal(ask({ from: "2030-03-10" }).from, "2027-03-10");
+    assert.equal(ask({ from: "2027-02-29" }).from, "2028-02-29");
+    assert.equal(ask({ from: "2027-02-30", time: "13:00" }).from, undefined);
   });
 });
 
@@ -118,6 +132,16 @@ describe("agent prompt", () => {
     assert.doesNotMatch(prompt, /potwierdzi (termin )?SMS-em/);
     assert.match(prompt, /Do usłyszenia", nigdy "Do widzenia/);
     assert.match(prompt, /Chwileczkę, sprawdzam/);
+  });
+
+  it("knows today's date without a tool call, and keeps the hours tool for opening questions", () => {
+    const prompt = agentPrompt(config, turek);
+    // At the very end, so the text before it stays the same from day to day (prompt caching).
+    assert.ok(prompt.endsWith("\n\nDzisiaj: {{system__time_date}}"));
+    assert.doesNotMatch(prompt, /system__time_utc/);
+    assert.match(prompt, /w rozmowie nigdy go nie wypowiadaj: wystarczy dzień i miesiąc/);
+    assert.doesNotMatch(prompt, /dzisiejszą datę narzędziem/);
+    assert.match(prompt, /czy gabinet jest teraz otwarty albo kiedy będzie otwarty, zawsze użyj narzędzia sprawdz_godziny/);
   });
 });
 

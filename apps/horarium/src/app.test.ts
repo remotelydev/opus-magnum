@@ -94,6 +94,18 @@ describe("horarium API", { skip: TEST_DATABASE_URL ? false : "TEST_DATABASE_URL 
       assert.equal(again.statusCode, 304);
     }
 
+    // A deep link is the page itself, never first looked up as a file.
+    const deep = await get("/pacjenci/12", { "accept-encoding": "gzip" });
+    assert.equal(deep.statusCode, 200);
+    assert.equal(deep.headers["cache-control"], "no-cache");
+    assert.match(deep.body, /<title>Horarium/);
+    const api = await get("/api/nope");
+    assert.equal(api.statusCode, 404);
+    assert.match(String(api.headers["content-type"]), /json/);
+    const noExtension = await get("/assets/nope");
+    assert.equal(noExtension.statusCode, 404);
+    assert.equal(noExtension.headers["cache-control"], "no-store");
+
     // A tab opened before a deploy may ask for a file of the previous build.
     const gone = await get("/assets/index-old.js", { "accept-encoding": "gzip" });
     assert.equal(gone.statusCode, 404);
