@@ -48,10 +48,12 @@ export function onVisitsChanged(reload: () => unknown, listeners = visits): () =
   };
 }
 
+export const onRequestsChanged = (reload: () => unknown) => onVisitsChanged(reload, requests);
+
 export function useVisitsChanged(reload: () => unknown, enabled: boolean) {
   useEffect(() => (enabled ? onVisitsChanged(reload) : undefined), [reload, enabled]);
 }
 
 export function useRequestsChanged(reload: () => unknown, enabled = true) {
-  useEffect(() => (enabled ? onVisitsChanged(reload, requests) : undefined), [reload, enabled]);
+  useEffect(() => (enabled ? onRequestsChanged(reload) : undefined), [reload, enabled]);
 }

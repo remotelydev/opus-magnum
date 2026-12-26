@@ -1,7 +1,7 @@
 // "Kto dzwoni": when a tab holds the calls' stream open.
 import assert from "node:assert/strict";
 import { afterEach, beforeEach, mock, test } from "node:test";
-import { onVisitsChanged, SPREAD_MS } from "../lib/visit-changes.ts";
+import { onRequestsChanged, onVisitsChanged, SPREAD_MS } from "../lib/visit-changes.ts";
 import { FORGET_MS, watchCalls } from "./CallerCorner.tsx";
 
 class FakeSource {
@@ -12,8 +12,9 @@ class FakeSource {
   onopen?: () => void;
   onerror?: () => void;
   visits?: () => void;
-  addEventListener(_name: "visits", fn: () => void) {
-    this.visits = fn;
+  requests?: () => void;
+  addEventListener(name: "visits" | "requests", fn: () => void) {
+    this[name] = fn;
   }
   constructor(readonly url: string) {
     FakeSource.all.push(this);
@@ -146,13 +147,16 @@ test("back online the stream opens anew, and nothing is left after the page lets
   assert.equal(openStreams(), 0);
 });
 
-test("the calendars hear on the same stream that visits changed", () => {
+test("the calendars hear on the same stream that visits changed, reception's lists that requests did", () => {
   start();
-  let loads = 0;
-  const off = onVisitsChanged(async () => void loads++);
+  const loads = { visits: 0, requests: 0 };
+  const off = [onVisitsChanged(async () => void loads.visits++), onRequestsChanged(async () => void loads.requests++)];
   FakeSource.all[0].visits?.();
   mock.timers.tick(SPREAD_MS);
-  assert.equal(loads, 1);
+  assert.deepEqual(loads, { visits: 1, requests: 0 });
+  FakeSource.all[0].requests?.();
+  mock.timers.tick(SPREAD_MS);
+  assert.deepEqual(loads, { visits: 1, requests: 1 });
   assert.deepEqual(seen, [], "nothing about calls");
-  off();
+  for (const stop of off) stop();
 });
