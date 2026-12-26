@@ -9,7 +9,6 @@ const ACTION_LABEL: Record<string, string> = {
   "patient.plan_print": "wydrukował(a) plan leczenia",
   "patient.attachment_view": "otworzył(a) plik z karty",
   "patient.attachment_add": "dodał(a) plik do karty",
-  "patient.attachment_thumbnail": "zapisał(a) miniaturę zdjęcia (automatycznie)",
   "patient.attachment_delete": "usunął(-ęła) plik z karty",
   "patient.dental_add": "dodał(a) oznaczenie na diagramie zębowym",
   "patient.dental_done": "oznaczył(a) leczenie z diagramu jako wykonane",

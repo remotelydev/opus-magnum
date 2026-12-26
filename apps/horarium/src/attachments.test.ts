@@ -147,8 +147,8 @@ describe("files added to the patient card", { skip: TEST_DATABASE_URL ? false : 
         payload: body,
       });
     const onCard = async () => (await card()).attachments.find((a: { id: number }) => a.id === id);
-    const count = async (action: string) =>
-      (await db.query("SELECT count(*)::int AS n FROM audit_log WHERE action = $1 AND changes = $2", [action, { attachmentId: id }])).rows[0].n;
+    const views = async () =>
+      (await db.query("SELECT count(*)::int AS n FROM audit_log WHERE action = 'patient.attachment_view' AND changes = $1", [{ attachmentId: id }])).rows[0].n;
 
     assert.equal((await onCard()).hasThumbnail, false);
     assert.ok((await get("?thumbnail")).rawPayload.equals(photo), "without a thumbnail: the original");
@@ -170,18 +170,22 @@ describe("files added to the patient card", { skip: TEST_DATABASE_URL ? false : 
 
     assert.equal((await put(jpeg(1))).statusCode, 200);
     assert.equal((await put(jpeg(2))).statusCode, 404, "the first one stays");
-    assert.equal(await count("patient.attachment_thumbnail"), 1);
+    const stored = await db.query("SELECT u.login, entity, entity_id, changes FROM audit_log l JOIN users u ON u.id = user_id WHERE action = 'patient.attachment_thumbnail'");
+    assert.deepEqual(stored.rows, [{ login: "recepcja", entity: "patient_attachment", entity_id: String(id), changes: { patientId } }]);
+    const history = await app.inject({ method: "GET", url: `/api/patients/${patientId}/history`, headers: { authorization: `Bearer ${tokens.admin}` } });
+    const actions = history.json().map((e: { action: string }) => e.action);
+    assert.ok(actions.includes("patient.attachment_add") && !actions.includes("patient.attachment_thumbnail"));
     const listed = await onCard();
     assert.equal(listed.hasThumbnail, true);
     assert.equal(listed.size, photo.length);
 
-    const viewed = await count("patient.attachment_view");
+    const viewed = await views();
     const small = await get("?thumbnail");
     assert.ok(small.rawPayload.equals(jpeg(1)));
     assert.equal(small.headers["content-type"], "image/jpeg");
     assert.equal(small.headers["cache-control"], "private, no-store");
     assert.equal(small.headers["x-content-type-options"], "nosniff");
-    assert.equal(await count("patient.attachment_view"), viewed + 1);
+    assert.equal(await views(), viewed + 1);
     for (const query of ["", "?download", "?download&thumbnail"]) {
       const original = await get(query);
       assert.ok(original.rawPayload.equals(photo), `original for "${query}"`);

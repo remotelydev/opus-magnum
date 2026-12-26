@@ -314,15 +314,13 @@ export interface Attachment {
   /** Who added it in Horarium; null for files imported from Versum (those cannot be deleted). */
   addedById: number | null;
   addedByName: string | null;
-  /** The tile shows a small picture instead of the original (attachmentThumbnailUrl). */
+  /** The tile shows a small picture (`?thumbnail`) instead of the original. */
   hasThumbnail?: boolean;
 }
 /** Largest file that can be added to a card (the server says the same). */
 export const MAX_ATTACHMENT_MB = 20;
 export const attachmentUrl = (patientId: number, attachmentId: number, download = false) =>
   `/api/patients/${patientId}/attachments/${attachmentId}${download ? "?download" : ""}`;
-export const attachmentThumbnailUrl = (patientId: number, attachmentId: number) =>
-  `${attachmentUrl(patientId, attachmentId)}?thumbnail`;
 // ---- "Pomysły i uwagi" ----
 export type FeedbackKind = "idea" | "problem";
 export type FeedbackStatus = "new" | "in_progress" | "done" | "rejected";

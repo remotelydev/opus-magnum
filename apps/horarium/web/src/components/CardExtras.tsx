@@ -1,7 +1,7 @@
 import { Button } from "@opus-magnum/dentaplus-ui/components/button";
 import { Input } from "@opus-magnum/dentaplus-ui/components/field";
 import { useRef, useState } from "react";
-import { api, attachmentThumbnailUrl, attachmentUrl, MAX_ATTACHMENT_MB, type Attachment } from "../lib/api.ts";
+import { api, attachmentUrl, MAX_ATTACHMENT_MB, type Attachment } from "../lib/api.ts";
 import { filesLabel, formatSize, rejectedFiles } from "../lib/attachments.ts";
 import { makeThumbnail, storeThumbnail } from "../lib/thumbnails.ts";
 import { toClinicTime } from "../lib/time.ts";
@@ -155,7 +155,7 @@ export function Attachments({
                 <li key={a.id} className="space-y-1 text-xs">
                   <a href={attachmentUrl(patientId, a.id)} target="_blank" rel="noreferrer">
                     <img
-                      src={a.hasThumbnail ? attachmentThumbnailUrl(patientId, a.id) : attachmentUrl(patientId, a.id)}
+                      src={`${attachmentUrl(patientId, a.id)}${a.hasThumbnail ? "?thumbnail" : ""}`}
                       onError={(e) => {
                         const original = attachmentUrl(patientId, a.id);
                         if (e.currentTarget.getAttribute("src") !== original) e.currentTarget.src = original;

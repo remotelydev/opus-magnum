@@ -845,7 +845,8 @@ export function buildApp(db: Db, opts: AppOptions = {}): FastifyInstance {
         [req.params.attachmentId, req.params.id, req.body, req.user!.id],
       );
       if (!rowCount) return reply.code(404).send({ error: "Nie ma takiego zdjęcia bez miniatury." });
-      await audit(db, req.user!.id, "patient.attachment_thumbnail", "patient", req.params.id, { attachmentId: req.params.attachmentId });
+      // Logged under the photo, not the patient: it happens by itself, so the card's change history leaves it out.
+      await audit(db, req.user!.id, "patient.attachment_thumbnail", "patient_attachment", req.params.attachmentId, { patientId: req.params.id });
       return { ok: true };
     },
   );
