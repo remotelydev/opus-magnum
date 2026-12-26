@@ -1,7 +1,7 @@
 import { Button } from "@opus-magnum/dentaplus-ui/components/button";
 import { Input, Label } from "@opus-magnum/dentaplus-ui/components/field";
 import { EyeIcon, EyeSlashIcon } from "@heroicons/react/20/solid";
-import { useEffect, useState, type FormEvent } from "react";
+import { useEffect, useRef, useState, type FormEvent } from "react";
 import { api, type RequestableRole, type User } from "../lib/api.ts";
 import { SignInFrame } from "./SignInFrame.tsx";
 
@@ -58,6 +58,19 @@ export function Login({ onLogin, notice }: { onLogin: (user: User) => void; /** 
   );
 }
 
+/*
+ * A browser can put text in a field without telling React (Brave's forced paste on iPhone did). So no form here
+ * holds its button back until React has seen the text: fields are read from the form on submit and checked then,
+ * and they are left uncontrolled, so that a re-render does not wipe them.
+ */
+const field = (form: HTMLFormElement, name: string) => String(new FormData(form).get(name) ?? "");
+
+/** The code as typed: digits only, or a backup code as it is. */
+const readCode = (form: HTMLFormElement, allowBackup?: boolean) => {
+  const typed = field(form, "code");
+  return allowBackup ? typed.trim() : typed.replace(/\D/g, "");
+};
+
 function ErrorLine({ error }: { error: string | null }) {
   return error ? (
     <p role="alert" className="text-sm text-destructive">
@@ -66,12 +79,14 @@ function ErrorLine({ error }: { error: string | null }) {
   ) : null;
 }
 
-function CodeInput({ value, onChange, allowBackup }: { value: string; onChange: (v: string) => void; allowBackup?: boolean }) {
+function CodeInput({ allowBackup }: { allowBackup?: boolean }) {
   return (
     <div className="space-y-1">
       <Label htmlFor="code">{allowBackup ? "Kod z aplikacji albo kod awaryjny" : "Kod z aplikacji"}</Label>
       <Input
         id="code"
+        name="code"
+        required
         inputMode={allowBackup ? "text" : "numeric"}
         autoComplete="one-time-code"
         autoCapitalize="none"
@@ -80,8 +95,9 @@ function CodeInput({ value, onChange, allowBackup }: { value: string; onChange: 
         maxLength={allowBackup ? 12 : 6}
         placeholder="123456"
         className="text-center font-mono text-lg tracking-widest"
-        value={value}
-        onChange={(e) => onChange(allowBackup ? e.target.value : e.target.value.replace(/\D/g, ""))}
+        onChange={(e) => {
+          if (!allowBackup) e.target.value = e.target.value.replace(/\D/g, "");
+        }}
         autoFocus
       />
     </div>
@@ -130,10 +146,10 @@ function SetupApp({
   onExpired: () => void;
 }) {
   const [qr, setQr] = useState<{ secret: string; qrSvg: string } | null>(null);
-  const [code, setCode] = useState("");
+  const code = useRef("");
   const [trust, setTrust] = useState(false);
   const { error, busy, submit, setError } = useSubmit(async () => {
-    const res = await api.twoFactorEnable(code, trust);
+    const res = await api.twoFactorEnable(code.current, trust);
     onEnabled(res.user, res.backupCodes);
   }, onExpired);
 
@@ -145,7 +161,15 @@ function SetupApp({
   }, []);
 
   return (
-    <SignInFrame onSubmit={submit} wide>
+    <SignInFrame
+      wide
+      onSubmit={(e) => {
+        e.preventDefault();
+        code.current = readCode(e.currentTarget);
+        if (code.current.length !== 6) return setError("Wpisz 6 cyfr z aplikacji.");
+        void submit();
+      }}
+    >
       <div className="space-y-2 text-sm">
         <p className="font-medium">Włącz kody logowania w telefonie</p>
         <ol className="list-decimal space-y-1 pl-5 text-muted-foreground">
@@ -165,10 +189,10 @@ function SetupApp({
       ) : (
         !error && <p className="text-sm text-muted-foreground">Przygotowuję kod…</p>
       )}
-      <CodeInput value={code} onChange={setCode} />
+      <CodeInput />
       <TrustDevice allowed={canTrustDevice} checked={trust} onChange={setTrust} />
       <ErrorLine error={error} />
-      <Button type="submit" className="h-10 w-full" disabled={busy || !qr || code.length !== 6}>
+      <Button type="submit" className="h-10 w-full" disabled={busy || !qr}>
         {busy ? "Sprawdzam…" : "Włącz"}
       </Button>
     </SignInFrame>
@@ -186,23 +210,30 @@ function VerifyCode({
   onVerified: (user: User) => void;
   onExpired: () => void;
 }) {
-  const [code, setCode] = useState("");
+  const code = useRef("");
   const [trust, setTrust] = useState(false);
-  const { error, busy, submit } = useSubmit(async () => {
-    const res = await api.twoFactorVerify(code, trust);
+  const { error, busy, submit, setError } = useSubmit(async () => {
+    const res = await api.twoFactorVerify(code.current, trust);
     onVerified(res.user);
   }, onExpired);
-  const looksComplete = /^\d{6}$/.test(code) || code.replace(/[^a-z0-9]/gi, "").length === 8;
   return (
-    <SignInFrame onSubmit={submit}>
+    <SignInFrame
+      onSubmit={(e) => {
+        e.preventDefault();
+        code.current = readCode(e.currentTarget, hasBackupCodes);
+        const complete = /^\d{6}$/.test(code.current) || (hasBackupCodes && code.current.replace(/[^a-z0-9]/gi, "").length === 8);
+        if (!complete) return setError(hasBackupCodes ? "Wpisz 6 cyfr z aplikacji albo 8 znaków kodu awaryjnego." : "Wpisz 6 cyfr z aplikacji.");
+        void submit();
+      }}
+    >
       <p className="text-sm text-muted-foreground">
         Wpisz kod z aplikacji w telefonie.{" "}
         {hasBackupCodes ? "Bez telefonu użyj jednego z kodów awaryjnych." : "Bez telefonu poproś administratora o reset aplikacji."}
       </p>
-      <CodeInput value={code} onChange={setCode} allowBackup={hasBackupCodes} />
+      <CodeInput allowBackup={hasBackupCodes} />
       <TrustDevice allowed={canTrustDevice} checked={trust} onChange={setTrust} />
       <ErrorLine error={error} />
-      <Button type="submit" className="h-10 w-full" disabled={busy || !looksComplete}>
+      <Button type="submit" className="h-10 w-full" disabled={busy}>
         {busy ? "Sprawdzam…" : "Zaloguj"}
       </Button>
       <Button variant="ghost" className="w-full" onClick={onExpired}>
@@ -251,8 +282,9 @@ export function ChangePassword({ user, onChanged, onLogout }: { user: User; onCh
   const [current, setCurrent] = useState("");
   const [password, setPassword] = useState("");
   const [repeat, setRepeat] = useState("");
+  const sent = useRef({ current: "", password: "" });
   const { error, busy, submit, setError } = useSubmit(async () => {
-    const res = await api.changePassword(current, password);
+    const res = await api.changePassword(sent.current.current, sent.current.password);
     onChanged(res.user);
   }, onLogout);
   const tooShort = password.length > 0 && password.length < 10;
@@ -263,7 +295,11 @@ export function ChangePassword({ user, onChanged, onLogout }: { user: User; onCh
       wide
       onSubmit={(e) => {
         e.preventDefault();
-        if (password !== repeat) return setError("Hasła się różnią.");
+        const form = e.currentTarget;
+        sent.current = { current: field(form, "current-password"), password: field(form, "new-password") };
+        if (sent.current.password.length < 10) return setError("Nowe hasło musi mieć co najmniej 10 znaków.");
+        if (sent.current.password !== field(form, "repeat-password")) return setError("Hasła się różnią.");
+        if (sent.current.password === sent.current.current) return setError("Nowe hasło musi być inne niż tymczasowe.");
         void submit();
       }}
     >
@@ -278,26 +314,27 @@ export function ChangePassword({ user, onChanged, onLogout }: { user: User; onCh
         <Label htmlFor="current-password">Hasło tymczasowe</Label>
         <Input
           id="current-password"
+          name="current-password"
+          required
           type="password"
           autoComplete="current-password"
-          value={current}
           onChange={(e) => setCurrent(e.target.value)}
           autoFocus
         />
       </div>
       <div className="space-y-1">
         <Label htmlFor="new-password">Nowe hasło (co najmniej 10 znaków)</Label>
-        <Input id="new-password" type="password" autoComplete="new-password" value={password} onChange={(e) => setPassword(e.target.value)} />
+        <Input id="new-password" name="new-password" required type="password" autoComplete="new-password" onChange={(e) => setPassword(e.target.value)} />
         {tooShort && <p className="text-xs text-destructive">Za krótkie.</p>}
         {same && <p className="text-xs text-destructive">Nowe hasło musi być inne niż tymczasowe.</p>}
       </div>
       <div className="space-y-1">
         <Label htmlFor="repeat-password">Powtórz nowe hasło</Label>
-        <Input id="repeat-password" type="password" autoComplete="new-password" value={repeat} onChange={(e) => setRepeat(e.target.value)} />
+        <Input id="repeat-password" name="repeat-password" required type="password" autoComplete="new-password" onChange={(e) => setRepeat(e.target.value)} />
         {mismatch && <p className="text-xs text-destructive">Hasła się różnią.</p>}
       </div>
       <ErrorLine error={error} />
-      <Button type="submit" className="h-10 w-full" disabled={busy || !current || password.length < 10 || password !== repeat || same}>
+      <Button type="submit" className="h-10 w-full" disabled={busy}>
         {busy ? "Zapisuję…" : "Zapisz hasło i przejdź dalej"}
       </Button>
       <Button variant="ghost" className="w-full" onClick={onLogout}>
@@ -314,13 +351,12 @@ const ROLE_CHOICES: Array<{ id: RequestableRole; label: string }> = [
 ];
 
 function RegisterForm({ onCancel, onDone }: { onCancel: () => void; onDone: () => void }) {
-  const [name, setName] = useState("");
-  const [login, setLogin] = useState("");
   const [password, setPassword] = useState("");
   const [repeat, setRepeat] = useState("");
   const [role, setRole] = useState<RequestableRole>("reception");
+  const sent = useRef({ name: "", login: "", password: "" });
   const { error, busy, submit, setError } = useSubmit(async () => {
-    await api.register({ name, login, password, role });
+    await api.register({ ...sent.current, role });
     onDone();
   }, onCancel);
   const tooShort = password.length > 0 && password.length < 10;
@@ -330,7 +366,12 @@ function RegisterForm({ onCancel, onDone }: { onCancel: () => void; onDone: () =
       wide
       onSubmit={(e) => {
         e.preventDefault();
-        if (password !== repeat) return setError("Hasła się różnią.");
+        const form = e.currentTarget;
+        sent.current = { name: field(form, "name"), login: field(form, "email"), password: field(form, "new-password") };
+        if (sent.current.name.trim().length < 3) return setError("Wpisz imię i nazwisko.");
+        if (!sent.current.login.includes("@")) return setError("Wpisz adres e-mail.");
+        if (sent.current.password.length < 10) return setError("Hasło musi mieć co najmniej 10 znaków.");
+        if (sent.current.password !== field(form, "repeat-password")) return setError("Hasła się różnią.");
         void submit();
       }}
     >
@@ -339,18 +380,18 @@ function RegisterForm({ onCancel, onDone }: { onCancel: () => void; onDone: () =
       </p>
       <div className="space-y-1">
         <Label htmlFor="name">Imię i nazwisko</Label>
-        <Input id="name" autoComplete="name" value={name} onChange={(e) => setName(e.target.value)} autoFocus />
+        <Input id="name" name="name" required autoComplete="name" autoFocus />
       </div>
       <div className="space-y-1">
         <Label htmlFor="email">E-mail (to będzie login)</Label>
         <Input
           id="email"
+          name="email"
+          required
           type="email"
           autoComplete="username"
           autoCapitalize="none"
           spellCheck={false}
-          value={login}
-          onChange={(e) => setLogin(e.target.value)}
         />
       </div>
       <fieldset className="space-y-1">
@@ -366,16 +407,16 @@ function RegisterForm({ onCancel, onDone }: { onCancel: () => void; onDone: () =
       </fieldset>
       <div className="space-y-1">
         <Label htmlFor="new-password">Hasło (co najmniej 10 znaków)</Label>
-        <Input id="new-password" type="password" autoComplete="new-password" value={password} onChange={(e) => setPassword(e.target.value)} />
+        <Input id="new-password" name="new-password" required type="password" autoComplete="new-password" onChange={(e) => setPassword(e.target.value)} />
         {tooShort && <p className="text-xs text-destructive">Za krótkie.</p>}
       </div>
       <div className="space-y-1">
         <Label htmlFor="repeat-password">Powtórz hasło</Label>
-        <Input id="repeat-password" type="password" autoComplete="new-password" value={repeat} onChange={(e) => setRepeat(e.target.value)} />
+        <Input id="repeat-password" name="repeat-password" required type="password" autoComplete="new-password" onChange={(e) => setRepeat(e.target.value)} />
         {mismatch && <p className="text-xs text-destructive">Hasła się różnią.</p>}
       </div>
       <ErrorLine error={error} />
-      <Button type="submit" className="h-10 w-full" disabled={busy || name.trim().length < 3 || !login.includes("@") || password.length < 10 || password !== repeat}>
+      <Button type="submit" className="h-10 w-full" disabled={busy}>
         {busy ? "Wysyłam…" : "Wyślij prośbę o konto"}
       </Button>
       <Button variant="ghost" className="w-full" onClick={onCancel}>
