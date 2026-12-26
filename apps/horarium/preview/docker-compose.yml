@@ -14,8 +14,12 @@ services:
       - preview-db:/var/lib/postgresql/data
     healthcheck:
       test: ["CMD", "pg_isready", "-U", "horarium"]
-      interval: 2s
-      retries: 30
+      # Every 2 s only until the first success (start_interval), then once a minute. A database that is
+      # still recovering has 5 minutes plus 5 more checks before "docker compose up" gives up on it.
+      interval: 60s
+      start_period: 5m
+      start_interval: 2s
+      retries: 5
   app:
     build:
       context: ${HORARIUM_SRC:-../../..}
