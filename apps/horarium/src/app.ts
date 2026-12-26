@@ -492,6 +492,7 @@ export function buildApp(db: Db, opts: AppOptions = {}): FastifyInstance {
   registerLiveCalls(app, db, opts.liveCalls ?? new LiveCalls(), {
     key: opts.botKey ?? null,
     desk: guard(["reception"]),
+    staff: guard(ALL),
     demo: opts.callDemo,
     liveCalendar: opts.liveCalendar,
   });
