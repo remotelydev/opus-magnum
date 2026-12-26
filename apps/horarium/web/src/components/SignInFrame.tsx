@@ -17,7 +17,9 @@ export function SignInFrame({ children, onSubmit, wide }: { children: ReactNode;
         <ThemeToggle className="absolute top-4 right-4 text-muted-foreground print:hidden" />
         <form
           onSubmit={onSubmit ?? ((e) => e.preventDefault())}
-          className={`m-auto w-full ${wide ? "max-w-sm" : "max-w-xs"} space-y-5`}
+          /* On phones and tablets it stays at the top: centred, it moved every time the keyboard opened or closed,
+             and on iPhone a tap on "Zaloguj" then missed the button. */
+          className={`m-auto w-full pointer-coarse:mt-10 ${wide ? "max-w-sm" : "max-w-xs"} space-y-5`}
         >
           <div>
             <h1 className="text-[1.75rem] leading-tight font-semibold tracking-tight">Horarium</h1>
