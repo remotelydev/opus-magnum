@@ -1,4 +1,6 @@
 // Thin client for the clinic API. The session lives in an HttpOnly cookie set at login.
+import { forgetKept } from "./kept-days.ts";
+
 export interface User {
   id: number;
   login: string;
@@ -774,7 +776,11 @@ async function request<T>(method: string, path: string, body?: unknown, signal?:
     headers: body === undefined ? {} : { "content-type": raw ? "application/octet-stream" : "application/json" },
     body: body === undefined ? undefined : raw ? body : JSON.stringify(body),
     signal,
+  }).finally(() => {
+    // Whatever was saved (or perhaps saved, when the answer got lost), also a login or logout.
+    if (method !== "GET") forgetKept();
   });
+  if (res.status === 401) forgetKept();
   const data = res.status === 204 ? null : await res.json().catch(() => null);
   if (!res.ok) {
     // The session ended under the user (12 hours passed, logged out in another tab): the app goes to the login page.
