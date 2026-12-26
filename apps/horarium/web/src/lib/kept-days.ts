@@ -15,6 +15,8 @@ export const KEEP_MS = 120_000;
 export const RENEW_MS = 50_000;
 /** Each neighbour is asked for at most this often, however often the visits change. */
 export const AHEAD_GAP_MS = 10_000;
+/** Clicking quickly through the days asks for nothing ahead: a neighbour is fetched once the user stays this long. */
+export const SETTLE_MS = 300;
 export const KEEP_MAX = 8;
 
 const kept = new Map<string, { data: CalendarData; at: number }>();
@@ -62,10 +64,12 @@ export interface Neighbour {
 
 /** Fetches the neighbours that are not kept or getting old, one after another. Ends at the first failure or on abort. */
 export async function fetchAhead(neighbours: Neighbour[], signal: AbortSignal): Promise<void> {
+  await pause(SETTLE_MS);
   for (const [key, at] of asked) if (Date.now() - at >= AHEAD_GAP_MS) asked.delete(key);
   // The one not asked for the longest first, so frequent changes do not keep starting over with the same one.
   const order = [...neighbours].sort((a, b) => (asked.get(a.key) ?? 0) - (asked.get(b.key) ?? 0));
   for (const { key, load } of order) {
+    if (signal.aborted) return;
     const entry = kept.get(key);
     if (entry && Date.now() - entry.at < RENEW_MS) continue;
     const last = asked.get(key);

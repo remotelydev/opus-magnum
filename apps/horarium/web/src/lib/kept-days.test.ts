@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { afterEach, beforeEach, mock, test } from "node:test";
 import { api, type Appointment } from "./api.ts";
-import { AHEAD_GAP_MS, fetchAhead, forgetKept, KEEP_MAX, KEEP_MS, keptData, RENEW_MS, startKeeping, type CalendarData } from "./kept-days.ts";
+import { AHEAD_GAP_MS, fetchAhead, forgetKept, KEEP_MAX, KEEP_MS, keptData, RENEW_MS, SETTLE_MS, startKeeping, type CalendarData } from "./kept-days.ts";
 
 const globals = ["document", "navigator", "requestIdleCallback", "fetch", "window"] as const;
 const saved = new Map(globals.map((name) => [name, Object.getOwnPropertyDescriptor(globalThis, name)]));
@@ -106,7 +106,7 @@ test("saving anything, logging in or out and a session's end empty it, and answe
 test("the neighbours are fetched one after another, and again only once they are getting old", async () => {
   const { calls, list } = neighbours();
   void fetchAhead(list, new AbortController().signal);
-  await settle();
+  await tick(SETTLE_MS);
   assert.deepEqual(calls.map((c) => c.key), [list[0].key]);
   calls[0].ok();
   await settle();
@@ -115,13 +115,13 @@ test("the neighbours are fetched one after another, and again only once they are
   await settle();
   assert.deepEqual(keptData(list[0].key), day(0));
   assert.deepEqual(keptData(list[1].key), day(1));
-  await tick(RENEW_MS - 1);
+  await tick(RENEW_MS - SETTLE_MS - 1);
   void fetchAhead(list, new AbortController().signal);
-  await settle();
+  await tick(SETTLE_MS);
   assert.equal(calls.length, 2);
   await tick(1);
   void fetchAhead(list, new AbortController().signal);
-  await settle();
+  await tick(SETTLE_MS);
   assert.equal(calls.length, 3);
 });
 
@@ -129,7 +129,7 @@ test("moving on stops it: the request is cancelled, its answer dropped, no other
   const { calls, list } = neighbours();
   const moved = new AbortController();
   void fetchAhead(list, moved.signal);
-  await settle();
+  await tick(SETTLE_MS);
   moved.abort();
   assert.ok(calls[0].signal.aborted);
   calls[0].fail();
@@ -163,10 +163,22 @@ test("a change every second asks for each neighbour at most every 10 s", async (
   }
 });
 
+test("clicking quickly through the days asks for nothing ahead", async () => {
+  const { calls, list } = neighbours();
+  for (let i = 0; i < 5; i++) {
+    const moved = new AbortController();
+    void fetchAhead(list, moved.signal);
+    await tick(SETTLE_MS - 1);
+    moved.abort();
+  }
+  await tick(SETTLE_MS);
+  assert.equal(calls.length, 0);
+});
+
 test("a failure ends it quietly", async () => {
   const { calls, list } = neighbours();
   const done = fetchAhead(list, new AbortController().signal);
-  await settle();
+  await tick(SETTLE_MS);
   calls[0].fail();
   await done;
   assert.equal(calls.length, 1);
@@ -175,7 +187,9 @@ test("a failure ends it quietly", async () => {
 test("nothing ahead in a hidden tab, offline, with the data saver or on 2G", async () => {
   const { calls, list } = neighbours();
   const none = async () => {
-    await fetchAhead(list, new AbortController().signal);
+    const done = fetchAhead(list, new AbortController().signal);
+    await tick(SETTLE_MS);
+    await done;
     assert.equal(calls.length, 0);
   };
   tab.visibilityState = "hidden";
@@ -190,6 +204,6 @@ test("nothing ahead in a hidden tab, offline, with the data saver or on 2G", asy
   await none();
   browser.connection = { saveData: false, effectiveType: "3g" };
   void fetchAhead(list, new AbortController().signal);
-  await settle();
+  await tick(SETTLE_MS);
   assert.equal(calls.length, 1);
 });
