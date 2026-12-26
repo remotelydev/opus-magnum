@@ -9,6 +9,8 @@ jobs:
   # Two jobs side by side: the type check needs no database and would otherwise take cores from the tests.
   lint:
     runs-on: ubuntu-latest
+    # A test that never ends would otherwise hold the runner for six hours.
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
       - uses: pnpm/action-setup@v4
@@ -21,6 +23,8 @@ jobs:
 
   test:
     runs-on: ubuntu-latest
+    # A test that never ends would otherwise hold the runner for six hours.
+    timeout-minutes: 10
     env:
       TEST_DATABASE_URL: postgres://horarium:horarium@localhost:5432/horarium_test
     steps:
