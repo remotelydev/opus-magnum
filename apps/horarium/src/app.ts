@@ -25,7 +25,7 @@ import { LiveCalls, registerLiveCalls } from "./live-calls.js";
 import { createLoginLimiter, type LoginLimiter } from "./login-limit.js";
 import { normalizePhone } from "./phone.js";
 import { createPatientTexts, repeatedText } from "./patient-texts.js";
-import { loadSmsTexts, registerReminders, sendLogged, SMS_HOLD_MINUTES, waitingTexts, type SmsGatewayStatus } from "./reminders.js";
+import { loadSmsTexts, registerReminders, SMS_HOLD_MINUTES, waitingTexts, type SmsGatewayStatus } from "./reminders.js";
 import { movedVisitText, type SendSms } from "./sms.js";
 import { SMS_TEXT_MAX } from "./sms-texts.js";
 import { registerServices } from "./services.js";
@@ -486,14 +486,14 @@ export function buildApp(db: Db, opts: AppOptions = {}): FastifyInstance {
   registerReminders(app, db, { desk: guard(WRITE_ROLES), admin: guard(ADMIN), all: guard(ALL) }, opts.smsGateway ?? (() => ({ sending: Boolean(opts.sendSms), receiving: false })));
   if (twoFactor) registerTwoFactor(app, db, { limiter, config: twoFactor, admin: guard(ADMIN) });
   registerAccounts(app, db, { admin: guard(ADMIN), limiter: signupLimiter, twoFactor });
-  // The text about a moved visit: with SMS_BACKGROUND=on the request does not wait for the gateway to the end.
+  // Texts someone asked for just now: with SMS_BACKGROUND=on the request does not wait for the gateway to the end.
   const patientTexts = opts.sendSms && (opts.smsBackground
     ? createPatientTexts(db, opts.sendSms, (err) => app.log.error({ err }, "sms in the background failed"))
     : waitingTexts(db, opts.sendSms));
   app.addHook("onClose", async () => patientTexts?.close());
-  registerBot(app, db, { key: opts.botKey ?? null, desk: guard(WRITE_ROLES), sendSms: opts.sendSms });
+  registerBot(app, db, { key: opts.botKey ?? null, desk: guard(WRITE_ROLES), sendSms: opts.sendSms, patientTexts });
   // Plans are written and ticked off by doctors and hygienists; everyone reads them and records contacts.
-  registerTreatmentPlans(app, db, { read: guard(ALL), plan: guard(["admin", "doctor", "hygienist"]), contact: guard(ALL) }, opts.sendSms);
+  registerTreatmentPlans(app, db, { read: guard(ALL), plan: guard(["admin", "doctor", "hygienist"]), contact: guard(ALL) }, patientTexts);
   // "Pomysły i uwagi": everyone writes and reads; an admin answers.
   registerFeedback(app, db, { all: guard(ALL), admin: guard(ADMIN) });
   // "Kto dzwoni": reception (and admins) see who is calling in the corner of the screen.
@@ -1085,17 +1085,30 @@ export function buildApp(db: Db, opts: AppOptions = {}): FastifyInstance {
     async (req, reply) => {
       const text = req.body.text.replace(/\r\n/g, "\n").trim();
       if (!text) return reply.code(400).send({ error: "Wpisz treść SMS-a." });
-      if (!opts.sendSms) return reply.code(503).send({ error: "Wysyłka SMS nie jest skonfigurowana." });
+      if (!patientTexts) return reply.code(503).send({ error: "Wysyłka SMS nie jest skonfigurowana." });
       const { rows } = await db.query<{ phone: string | null }>("SELECT phone FROM patients WHERE id = $1", [req.params.id]);
       if (!rows[0]) return reply.code(404).send({ error: "Nie ma takiego pacjenta." });
       const phone = rows[0].phone ? normalizePhone(rows[0].phone) : null;
       if (!phone) return reply.code(400).send({ error: "Pacjent nie ma prawidłowego numeru telefonu." });
       const siteId = req.body.siteId ?? null;
       if (siteId && !(await db.query("SELECT 1 FROM sites WHERE id = $1", [siteId])).rowCount) return reply.code(400).send({ error: "Nie ma takiej placówki." });
-      const result = await sendLogged(db, opts.sendSms, phone, text, { kind: "custom", patientId: req.params.id, userId: req.user!.id, siteId });
       // No message text in the change log: it is kept in "Łączność".
-      await audit(db, req.user!.id, "patient.sms", "patient", req.params.id, { sent: result.sent, reason: result.reason });
-      if (!result.sent) return reply.code(502).send({ error: `SMS nie został wysłany: ${result.reason ?? "nieznany błąd bramki"}.` });
+      const log = (changes: object) => audit(db, req.user!.id, "patient.sms", "patient", req.params.id, changes);
+      const sms = await patientTexts.send({
+        to: phone,
+        text,
+        kind: "custom",
+        patientId: req.params.id,
+        userId: req.user!.id,
+        siteId,
+        onResult: (result) => log({ sent: result.sent, reason: result.reason }),
+      });
+      if (sms.state === "failed") return reply.code(502).send({ error: `SMS nie został wysłany: ${sms.reason ?? "nieznany błąd bramki"}.` });
+      if (sms.repeated) return reply.code(409).send({ error: repeatedText(sms.state, phone) });
+      if (sms.state === "sending") {
+        await log({ sending: true });
+        return { ok: true, phone, sending: true };
+      }
       return { ok: true, phone };
     },
   );

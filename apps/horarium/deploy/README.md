@@ -28,7 +28,7 @@ apps/horarium/deploy/remote.sh user@server
 
 ## Texts in the background (off by default)
 
-Moving a visit with "Powiadom pacjenta SMS-em" waits until the SMS gateway confirms the text. With `SMS_BACKGROUND=on` it waits about a second and the text goes on in the background. It was tested with a fake gateway only, so try it with one text first, at a quiet moment.
+Moving a visit with "Powiadom pacjenta SMS-em", a text of reception's own wording, a plan reminder and a cancellation through the bot wait until the SMS gateway confirms the text. With `SMS_BACKGROUND=on` they wait about a second and the text goes on in the background. It was tested with a fake gateway only, so try it with one text first, at a quiet moment.
 
 1. Prepare a patient card that has a staff member's phone number, with a visit in the future.
 2. Before switching on, move that visit with a text and note how long the answer takes, to compare.

@@ -11,6 +11,7 @@ import { createTg200Sender } from "./sms.js";
 import { freshDb, TEST_DATABASE_URL } from "./test-db.js";
 
 const PASSWORD = "correct-horse-battery";
+const KEY = "test-bot-key-0123456789";
 
 /** A gateway that confirms (or refuses) a text only when told to: `confirm()` ends the one it is working on. */
 async function slowGateway() {
@@ -93,7 +94,7 @@ describe("texts sent in the background", { skip: TEST_DATABASE_URL ? false : "TE
   });
   beforeEach(async () => {
     gateway = await slowGateway();
-    app = buildApp(db, { twoFactor: false, sendSms: gateway.send, smsBackground: true });
+    app = buildApp(db, { twoFactor: false, botKey: KEY, sendSms: gateway.send, smsBackground: true });
     token = (await app.inject({ method: "POST", url: "/api/auth/login", payload: { login: "recepcja", password: PASSWORD } })).json().token;
     patient = (await db.query("INSERT INTO patients (first_name, last_name, phone) VALUES ('Anna', 'Testowa', '+48600100200') RETURNING id")).rows[0].id;
     const staff = (await db.query("INSERT INTO staff (name) VALUES ('Dr Nowak') RETURNING id")).rows[0].id;
@@ -106,7 +107,7 @@ describe("texts sent in the background", { skip: TEST_DATABASE_URL ? false : "TE
   afterEach(async () => {
     await app.close();
     gateway.close();
-    await db.query("DELETE FROM sms_outbox; DELETE FROM appointments; DELETE FROM patients;");
+    await db.query("DELETE FROM sms_outbox; DELETE FROM treatment_plans; DELETE FROM bot_requests; DELETE FROM appointments; DELETE FROM patients;");
   });
   after(() => db.end());
 
@@ -166,6 +167,27 @@ describe("texts sent in the background", { skip: TEST_DATABASE_URL ? false : "TE
     assert.equal(gateway.texts.length, 1);
   });
 
+  test("own wording: a double click makes one text, saying it again later makes another", async () => {
+    const own = () => call("POST", `/api/patients/${patient}/sms`, { text: "Prosimy o kontakt." });
+    const twice = await Promise.all([own(), own()]);
+    assert.deepEqual(twice.map((sent) => sent.status).sort(), [200, 409]);
+    assert.match(twice.find((sent) => sent.status === 409)!.body.error, /jest już wysyłany, więc drugi nie wyjdzie/);
+    await gateway.confirm();
+    await settled();
+    const again = await own();
+    assert.deepEqual([again.status, /wysłano przed chwilą .* więc drugi nie wyszedł/.test(again.body.error)], [409, true]);
+    assert.equal(gateway.texts.length, 1);
+    // Another wording is another text, and so is the first one said again after it.
+    gateway.instant = true;
+    await call("POST", `/api/patients/${patient}/sms`, { text: "Prosimy nie dzwonić." });
+    assert.equal((await own()).status, 200);
+    assert.equal(gateway.texts.length, 3);
+    // The same wording a little later is said again on purpose.
+    await age(15);
+    assert.equal((await own()).status, 200);
+    assert.equal(gateway.texts.length, 4);
+  });
+
   test("a failed text can be sent again by hand", async () => {
     const first = move(9);
     await gateway.confirm("0");
@@ -209,6 +231,38 @@ describe("texts sent in the background", { skip: TEST_DATABASE_URL ? false : "TE
     assert.equal(await badge(), 2);
   });
 
+  test("the bot hears in time that the visit is cancelled and the text is on its way", async () => {
+    const res = await call("POST", `/api/bot/visits/${visit}/cancel`, { phone: "600100200", name: "Testowa" }, { "x-bot-key": KEY });
+    assert.ok(res.ms < 2_000, `answered after ${res.ms} ms`);
+    assert.deepEqual([res.status, res.body.ok, res.body.sms], [200, true, "sending"]);
+    await gateway.confirm("0");
+    await settled();
+    assert.equal((await list())[0].kind, "cancelled");
+  });
+
+  test("a visit the bot cancelled and reception restored: the patient does not hear it is cancelled", async () => {
+    void gateway.send("+48600999888", "Zajmuje bramkę.");
+    await call("POST", `/api/bot/visits/${visit}/cancel`, { phone: "600100200", name: "Testowa" }, { "x-bot-key": KEY });
+    await call("PATCH", `/api/appointments/${visit}`, { status: "booked" });
+    await gateway.confirm();
+    await settled();
+    assert.equal(gateway.texts.length, 1);
+    assert.match((await list())[0].reason, /przywrócono/);
+  });
+
+  test("a plan reminder is noted as a contact only once it went out", async () => {
+    const plan = (await db.query("INSERT INTO treatment_plans (patient_id, title) VALUES ($1, 'Implant') RETURNING id", [patient])).rows[0].id;
+    const contacts = async () => (await db.query("SELECT 1 FROM treatment_plan_contacts WHERE plan_id = $1", [plan])).rowCount;
+    const res = await call("POST", `/api/treatment-plans/${plan}/reminder`, { text: "Zapraszamy." });
+    assert.deepEqual([res.status, res.body.sending], [200, true]);
+    assert.equal(await contacts(), 0);
+    await gateway.confirm();
+    await until(async () => (await contacts()) === 1);
+    const again = await call("POST", `/api/treatment-plans/${plan}/reminder`, { text: "Zapraszamy." });
+    assert.deepEqual([again.status, /więc drugi nie wyszedł/.test(again.body.error)], [409, true]);
+    assert.equal(await contacts(), 1);
+  });
+
   test("a second copy of the server leaves the first one's texts alone; a text without a result is listed anyway", async () => {
     await move(9);
     const start = async (env: NodeJS.ProcessEnv) => {
@@ -246,6 +300,30 @@ describe("texts sent in the background", { skip: TEST_DATABASE_URL ? false : "TE
       await waiting.close();
     });
   }
+
+  test("not switched on: own wording, a plan reminder and a bot cancellation wait too, and nothing is \"sending\"", async () => {
+    const waiting = buildApp(db, { twoFactor: false, botKey: KEY, sendSms: gateway.send });
+    const plan = (await db.query("INSERT INTO treatment_plans (patient_id, title) VALUES ($1, 'Implant') RETURNING id", [patient])).rows[0].id;
+    const phone = "+48600100200";
+    const asks: { url: string; payload: object; headers: Record<string, string>; body: object }[] = [
+      { url: `/api/patients/${patient}/sms`, payload: { text: "Prosimy o kontakt." }, headers: { authorization: `Bearer ${token}` }, body: { ok: true, phone } },
+      { url: `/api/treatment-plans/${plan}/reminder`, payload: { text: "Zapraszamy." }, headers: { authorization: `Bearer ${token}` }, body: { ok: true, phone } },
+      { url: `/api/bot/visits/${visit}/cancel`, payload: { phone: "600100200", name: "Testowa" }, headers: { "x-bot-key": KEY }, body: { ok: true, sms: "sent" } },
+    ];
+    for (const { url, payload, headers, body } of asks) {
+      const asked = waiting.inject({ method: "POST", url, payload, headers });
+      let answered = false;
+      void asked.then(() => (answered = true));
+      await new Promise((r) => setTimeout(r, 1_300));
+      assert.equal(answered, false, url);
+      await gateway.confirm();
+      const got = (await asked).json();
+      assert.deepEqual({ ...got, ...body }, got, url);
+      assert.equal(got.sending, undefined);
+    }
+    assert.deepEqual((await outbox()).map((o) => [o.kind, o.sent, o.sending]), [["custom", true, false], ["planReminder", true, false], ["cancelled", true, false]]);
+    await waiting.close();
+  });
 
   test("not switched on: a connection broken with the text at the gateway is told and kept as before", async () => {
     const waiting = serverWith({ SMS_REMINDERS: "off" });

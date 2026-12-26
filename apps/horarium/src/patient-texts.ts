@@ -1,4 +1,5 @@
-// The text about a moved visit ("Powiadom pacjenta"), sent because someone asked for it just now. The gateway confirms a text only after seconds or minutes, so the request
+// Texts sent because someone asked for them just now: a moved visit, reception's own wording, a plan reminder,
+// a visit cancelled through the bot. The gateway confirms a text only after seconds or minutes, so the request
 // waits for it briefly and the rest happens in the background. The text is in sms_outbox before it goes to the
 // gateway, so a restart in the middle leaves a trace. Nothing here ever sends a text a second time.
 import { audit, type Db } from "./db.js";
@@ -9,8 +10,11 @@ import type { SmsTextKey } from "./sms-texts.js";
 export const ANSWER_WITHIN_MS = 1_000;
 /** On shutdown a text already at the gateway gets this long to be confirmed (Docker kills the server after 10 s). */
 const CLOSE_WITHIN_MS = 5_000;
-/** The same text about the same visit again this soon is the same action: a retry, or two people at once. */
-const REPEAT_SECONDS = 120;
+/**
+ * The same text again this soon after the first request is the same action: a retry, or two people at once.
+ * Shorter for a text a person types: saying the same thing again a minute later may be on purpose.
+ */
+const REPEAT_SECONDS = { moved: 120, other: 10 };
 /** A text with no result for this long goes on reception's list even though the server is still running. */
 export const STUCK_MINUTES = 10;
 
@@ -140,12 +144,12 @@ export function createPatientTexts(
       await client.query("SELECT pg_advisory_xact_lock(hashtext('sms_outbox ' || $1))", [r.to]);
       // Only the newest one counts: moved to 10:00, to 11:00 and back to 10:00 is three texts.
       const { rows: last } = await client.query<{ id: number; body: string; sent: boolean; sending: boolean; recent: boolean }>(
-        `SELECT id, body, sent, sending, created_at > now() - make_interval(secs => CASE WHEN sending THEN ${STUCK_MINUTES * 60} ELSE ${REPEAT_SECONDS} END) AS recent
+        `SELECT id, body, sent, sending, created_at > now() - make_interval(secs => CASE WHEN sending THEN ${STUCK_MINUTES * 60} ELSE $5::int END) AS recent
            FROM sms_outbox
           WHERE created_at > now() - interval '${STUCK_MINUTES} minutes' AND phone = $1 AND kind = $2
             AND appointment_id IS NOT DISTINCT FROM $3::int AND ($4::int IS NULL OR patient_id = $4)
           ORDER BY id DESC LIMIT 1`,
-        [r.to, r.kind, r.appointmentId ?? null, r.patientId ?? null],
+        [r.to, r.kind, r.appointmentId ?? null, r.patientId ?? null, r.kind === "moved" ? REPEAT_SECONDS.moved : REPEAT_SECONDS.other],
       );
       if (last[0]?.recent && last[0].body === r.text && (last[0].sending || last[0].sent)) {
         await client.query("COMMIT");
@@ -237,13 +241,14 @@ export function createPatientTexts(
  * they are not sent again; reception finds them on "Do obsłużenia". Returns how many.
  */
 export async function recordInterruptedTexts(db: Db): Promise<number> {
-  const { rows } = await db.query<{ kind: string; appointment_id: number | null; user_id: number | null }>(
-    "UPDATE sms_outbox SET sending = false, reason = $1 WHERE needs_attention AND sending RETURNING kind, appointment_id, user_id",
+  const { rows } = await db.query<{ kind: string; appointment_id: number | null; patient_id: number | null; user_id: number | null }>(
+    "UPDATE sms_outbox SET sending = false, reason = $1 WHERE needs_attention AND sending RETURNING kind, appointment_id, patient_id, user_id",
     [INTERRUPTED],
   );
   for (const r of rows) {
     const result = { sent: false, unknown: true, reason: INTERRUPTED };
     if (r.kind === "moved" && r.appointment_id) await audit(db, r.user_id, "appointment.notify", "appointment", r.appointment_id, { channel: "sms", ...result });
+    else if (r.user_id && r.patient_id) await audit(db, r.user_id, "patient.sms", "patient", r.patient_id, result);
   }
   return rows.length;
 }
