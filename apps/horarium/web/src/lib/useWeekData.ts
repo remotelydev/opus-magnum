@@ -1,10 +1,9 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useMemo, useState } from "react";
 import { api, type Appointment, type ScheduleBlock } from "./api.ts";
+import { useRefresh } from "./refresh.ts";
 import { ALL_SITES } from "./sites.ts";
 import { addDays, fromClinicTime } from "./time.ts";
 import { useVisitsChanged } from "./visit-changes.ts";
-
-const REFRESH_MS = 30_000;
 
 /**
  * One person's visits and schedule for a week starting on `monday`, in both clinics: a doctor who
@@ -18,36 +17,27 @@ export function useWeekData(staffId: number | null, monday: string, enabled = tr
     schedules: [],
   });
   const [error, setError] = useState<string | null>(null);
-  const latest = useRef(key);
-  latest.current = key;
 
   const range = useMemo(
     () => ({ from: fromClinicTime(monday, 0).toISOString(), to: fromClinicTime(addDays(monday, 7), 0).toISOString() }),
     [monday],
   );
 
-  const reload = useCallback(async () => {
-    if (staffId === null) return;
-    try {
+  const load = useCallback(
+    async (signal: AbortSignal) => {
+      if (staffId === null) return;
       const [appointments, schedules] = await Promise.all([
-        api.appointments(ALL_SITES, range.from, range.to, staffId),
-        api.schedules(ALL_SITES, range.from, range.to),
+        api.appointments(ALL_SITES, range.from, range.to, staffId, signal),
+        api.schedules(ALL_SITES, range.from, range.to, signal),
       ]);
-      // A slow answer for a week or person the user already left must not overwrite the new one.
-      if (latest.current !== key) return;
+      if (signal.aborted) return;
       setData({ key, appointments, schedules: schedules.filter((b) => b.staffId === staffId) });
       setError(null);
-    } catch (e) {
-      if (latest.current === key) setError((e as Error).message);
-    }
-  }, [staffId, range, key]);
-
-  useEffect(() => {
-    if (!enabled || staffId === null) return;
-    reload();
-    const timer = setInterval(reload, REFRESH_MS);
-    return () => clearInterval(timer);
-  }, [reload, enabled, staffId]);
+    },
+    [staffId, range, key],
+  );
+  const onError = useCallback((e: Error) => setError(e.message), []);
+  const reload = useRefresh(load, onError, enabled && staffId !== null);
 
   useVisitsChanged(reload, enabled);
 

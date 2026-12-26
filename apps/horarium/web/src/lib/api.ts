@@ -766,13 +766,14 @@ export type PlanListState = Exclude<PlanState, "completed" | "cancelled"> | "act
 /** Sent on window when a staff call answers 401: the session is over. */
 export const SESSION_EXPIRED_EVENT = "horarium:session-expired";
 
-async function request<T>(method: string, path: string, body?: unknown): Promise<T> {
+async function request<T>(method: string, path: string, body?: unknown, signal?: AbortSignal): Promise<T> {
   const raw = body instanceof Blob;
   const res = await fetch(path, {
     method,
     credentials: "same-origin",
     headers: body === undefined ? {} : { "content-type": raw ? "application/octet-stream" : "application/json" },
     body: body === undefined ? undefined : raw ? body : JSON.stringify(body),
+    signal,
   });
   const data = res.status === 204 ? null : await res.json().catch(() => null);
   if (!res.ok) {
@@ -907,10 +908,10 @@ export const api = {
     request<{ ok: true }>("POST", "/api/kiosk/pair", body),
   kioskUnpair: (login: string, password: string) => request<{ ok: true }>("POST", "/api/kiosk/unpair", { login, password }),
   kioskSubmit: (answers: Answers) => request<{ ok: true }>("POST", "/api/kiosk/submissions", { answers }),
-  appointments: (site: string, from: string, to: string, staffId?: number) =>
-    request<Appointment[]>("GET", `/api/appointments?${qs({ site, from, to, ...(staffId ? { staffId } : {}) })}`),
-  schedules: (site: string, from: string, to: string) =>
-    request<ScheduleBlock[]>("GET", `/api/schedules?${qs({ site, from, to })}`),
+  appointments: (site: string, from: string, to: string, staffId?: number, signal?: AbortSignal) =>
+    request<Appointment[]>("GET", `/api/appointments?${qs({ site, from, to, ...(staffId ? { staffId } : {}) })}`, undefined, signal),
+  schedules: (site: string, from: string, to: string, signal?: AbortSignal) =>
+    request<ScheduleBlock[]>("GET", `/api/schedules?${qs({ site, from, to })}`, undefined, signal),
   createAppointment: (body: {
     siteId: string;
     staffId: number;
