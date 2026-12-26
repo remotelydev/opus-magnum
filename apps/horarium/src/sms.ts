@@ -8,11 +8,15 @@ export interface SmsResult {
   sent: boolean;
   /** Why it was not sent, in Polish, for reception. */
   reason?: string;
+  /** Not sent, but the connection broke only after the gateway had the text, so it may have gone out. */
+  handedOver?: true;
 }
 
 /** Which clinic a text is from, so it goes out of that clinic's own SIM card. */
 export interface SmsFrom {
   siteId?: string | null;
+  /** Asked when the text's turn comes, before it goes to the gateway: a reason not to send it after all. */
+  beforeSend?: () => Promise<string | null>;
 }
 
 export type SendSms = (to: string, text: string, from?: SmsFrom) => Promise<SmsResult>;
@@ -114,7 +118,10 @@ export function createTg200Sender(config: Tg200Config): SendSms {
   const sendOne = createTg200SendOne(config);
   let queue: Promise<unknown> = Promise.resolve();
   return (to, text, from) => {
-    const next = queue.then(() => sendOne(to, text, from));
+    const next = queue.then(async () => {
+      const stop = await from?.beforeSend?.();
+      return stop ? { sent: false, reason: stop } : sendOne(to, text, from);
+    });
     queue = next.catch(() => undefined);
     return next;
   };
@@ -153,7 +160,7 @@ function createTg200SendOne(config: Tg200Config): SendSms {
       };
       const timer = setTimeout(() => finish({ sent: false, reason: GATEWAY_TIMEOUT }), config.timeoutMs);
       socket.setEncoding("utf8");
-      socket.on("error", () => finish({ sent: false, reason: "brak połączenia z bramką SMS" }));
+      socket.on("error", () => finish({ sent: false, reason: "brak połączenia z bramką SMS", ...(stage === "report" ? { handedOver: true } : {}) }));
       socket.on("connect", () => {
         socket.write(`Action: Login\r\nUsername: ${config.username}\r\nSecret: ${config.secret}\r\n\r\n`);
       });

@@ -49,6 +49,13 @@ export function SmsLog({
       .catch((e: Error) => setError(e.message));
   }, [patientId]);
   useEffect(load, [load]);
+  // A text still on its way shows its result without reopening the list.
+  const sending = entries?.some((m) => m.sending && Date.now() - Date.parse(m.at) < 600_000) ?? false;
+  useEffect(() => {
+    if (!sending) return;
+    const timer = setInterval(load, 5_000);
+    return () => clearInterval(timer);
+  }, [sending, load]);
 
   if (error) return <p className="text-sm text-destructive">{error}</p>;
   if (!entries) return <p className="text-sm text-muted-foreground">Ładowanie…</p>;
@@ -161,8 +168,9 @@ function Entries({ entries, patientId, onOpenPatient }: { entries: SmsLogEntry[]
               {!out && m.outcome && <span>· {OUTCOME[m.outcome]}</span>}
               {m.startsAt && <span>· wizyta {visitFmt.format(new Date(m.startsAt))}</span>}
             </div>
-            <div className={`whitespace-pre-line break-words ${out && m.sent === false ? "text-muted-foreground line-through" : ""}`}>{m.body}</div>
-            {out && m.sent === false && <div className="text-xs text-destructive">Nie wysłano: {m.reason ?? "błąd bramki"}</div>}
+            <div className={`whitespace-pre-line break-words ${out && m.sent === false && !m.sending ? "text-muted-foreground line-through" : ""}`}>{m.body}</div>
+            {m.sending && <div className="text-xs text-muted-foreground">Wysyłanie…</div>}
+            {out && m.sent === false && !m.sending && <div className="text-xs text-destructive">Nie wysłano: {m.reason ?? "błąd bramki"}</div>}
           </li>
         );
       })}

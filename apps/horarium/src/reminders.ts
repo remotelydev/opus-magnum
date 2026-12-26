@@ -6,6 +6,7 @@
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { audit, type Db } from "./db.js";
 import { answerCallCheck, callChecksTick } from "./call-checks.js";
+import { mayHaveGone, STUCK_MINUTES, textSite, type PatientTexts, type TextMeta } from "./patient-texts.js";
 import { normalizePhone } from "./phone.js";
 import { GATEWAY_TIMEOUT, movedVisitText, type IncomingSms, type SendSms } from "./sms.js";
 import {
@@ -164,33 +165,17 @@ export async function loadReminderSettings(db: Pick<Db, "query">): Promise<Remin
 
 /**
  * Sends a text and keeps it in sms_outbox, sent or not, for the patient's "Łączność" view. The patient
- * comes from the visit when not given.
+ * comes from the visit when not given. Waits for the gateway: texts a person is waiting for go through
+ * patient-texts.ts instead.
  */
 export async function sendLogged(
   db: Pick<Db, "query">,
   send: SendSms,
   to: string,
   text: string,
-  meta: { kind: SmsTextKey | "custom"; appointmentId?: number | null; patientId?: number | null; userId?: number | null; now?: Date; siteId?: string | null },
+  meta: TextMeta & { now?: Date },
 ): Promise<Awaited<ReturnType<SendSms>>> {
-  // Out of the clinic's own SIM card: the visit's clinic; for a text not about a visit (from the patient's
-  // card, a plan reminder), the clinic of the patient's next visit, else of their last one.
-  const siteId =
-    meta.siteId ??
-    (meta.appointmentId || meta.patientId
-      ? ((
-          await db.query<{ site_id: string }>(
-            `SELECT site_id FROM appointments
-              WHERE CASE WHEN $1::int IS NOT NULL THEN id = $1::int
-                         ELSE patient_id = $2::int AND kind = 'visit' AND status NOT IN ('cancelled', 'deleted') END
-              ORDER BY starts_at < now(),
-                       CASE WHEN starts_at >= now() THEN starts_at END ASC,
-                       starts_at DESC
-              LIMIT 1`,
-            [meta.appointmentId ?? null, meta.patientId ?? null],
-          )
-        ).rows[0]?.site_id ?? null)
-      : null);
+  const siteId = await textSite(db, meta);
   const result = await send(to, text, { siteId });
   await db.query(
     `INSERT INTO sms_outbox (phone, body, kind, sent, reason, appointment_id, patient_id, user_id, created_at)
@@ -198,6 +183,18 @@ export async function sendLogged(
     [to, text, meta.kind, result.sent, result.sent ? null : (result.reason ?? null), meta.appointmentId ?? null, meta.patientId ?? null, meta.userId ?? null, meta.now ?? null],
   );
   return result;
+}
+
+/** Texts as before patient-texts.ts, unless SMS_BACKGROUND=on: every request waits for the gateway to the end. */
+export function waitingTexts(db: Db, send: SendSms): PatientTexts {
+  return {
+    async send({ to, text, onResult, stillWanted: _, ...meta }) {
+      const result = await sendLogged(db, send, to, text, meta);
+      await onResult?.(result);
+      return result.sent ? { state: "sent" } : { state: "failed", reason: result.reason };
+    },
+    close: async () => {},
+  };
 }
 
 /** SQL: `clock` (a time parameter) on the clinic-local day before the visit `startsAt`, as a timestamptz. */
@@ -513,6 +510,10 @@ const ATTENTION_WHERE = `r.status IN ('no_reply', 'unclear', 'failed') AND r.han
 // Patients' texts Horarium could not act on and nobody has read yet ("Przeczytane"), from the last 14 days.
 const UNREAD_INBOX_WHERE = `i.received_at > now() - interval '14 days' AND i.handled_at IS NULL AND i.outcome IN ('unclear', 'unmatched')`;
 
+// Texts reception was told are being sent, and that failed or have no result ("o" is sms_outbox).
+const TEXTS_WHERE = `o.needs_attention AND o.handled_at IS NULL AND o.created_at > now() - interval '14 days'
+          AND (NOT o.sending OR o.created_at < now() - interval '${STUCK_MINUTES} minutes')`;
+
 /** Settings page and reception's lists: reminders to call about, and answers Horarium could not act on. */
 export function registerReminders(
   app: FastifyInstance,
@@ -548,6 +549,16 @@ export function registerReminders(
         ORDER BY i.received_at DESC
         LIMIT 200`,
     );
+    const { rows: texted } = await db.query(
+      `SELECT o.id, o.kind, o.phone, o.sending, o.reason, o.created_at, o.appointment_id, o.patient_id, a.starts_at, a.site_id,
+              p.first_name || ' ' || p.last_name AS patient_name
+         FROM sms_outbox o
+         LEFT JOIN appointments a ON a.id = o.appointment_id
+         LEFT JOIN patients p ON p.id = o.patient_id
+        WHERE ${TEXTS_WHERE}
+        ORDER BY o.created_at DESC
+        LIMIT 200`,
+    );
     const { rows: counts } = await db.query(
       `SELECT r.status, count(*)::int AS n FROM sms_reminders r
         WHERE r.created_at > now() - interval '7 days' GROUP BY r.status`,
@@ -567,6 +578,20 @@ export function registerReminders(
         siteId: r.site_id,
         patientName: r.patient_name,
       })),
+      // Apart from `attention`: a tab opened before this existed would tick them off as reminders with that number.
+      failedTexts: texted.map((o) => ({
+        id: o.id,
+        kind: o.kind,
+        phone: o.phone,
+        mayHaveGone: mayHaveGone(o.sending, o.reason),
+        reason: o.reason,
+        at: o.created_at.toISOString(),
+        appointmentId: o.appointment_id,
+        startsAt: o.starts_at?.toISOString() ?? null,
+        siteId: o.site_id ?? null,
+        patientId: o.patient_id,
+        patientName: o.patient_name,
+      })),
       inbox: inbox.map((i) => ({
         id: i.id,
         phone: i.phone,
@@ -584,16 +609,17 @@ export function registerReminders(
     };
   });
 
-  // The red number on "Przypomnienia SMS": visits to call about plus unread texts. Polled by every desk screen.
+  // The red number on "Przypomnienia SMS": visits to call about, texts that did not go out and unread texts. Polled by every desk screen.
   app.get("/api/sms-reminders/count", { config: { access: "staff" }, preHandler: guards.desk }, async () => {
-    const { rows } = await db.query<{ attention: number; inbox: number }>(
+    const { rows } = await db.query<{ attention: number; texts: number; inbox: number }>(
       `SELECT (SELECT count(*)::int FROM sms_reminders r
                  JOIN appointments a ON a.id = r.appointment_id AND a.starts_at = r.starts_at
                 WHERE ${ATTENTION_WHERE}) AS attention,
+              (SELECT count(*)::int FROM sms_outbox o WHERE ${TEXTS_WHERE}) AS texts,
               (SELECT count(*)::int FROM sms_inbox i WHERE ${UNREAD_INBOX_WHERE}) AS inbox`,
     );
-    const { attention, inbox } = rows[0];
-    return { open: attention + inbox, attention, inbox };
+    const { attention, texts, inbox } = rows[0];
+    return { open: attention + texts + inbox, attention: attention + texts, inbox };
   });
 
   // "Łączność": texts sent to patients and their answers, newest first. Without `patient`, everyone's
@@ -614,14 +640,14 @@ export function registerReminders(
       const { rows } = await db.query(
         `WITH me AS (SELECT nullif(right(regexp_replace(coalesce(phone, ''), '\\D', '', 'g'), 9), '') AS tail FROM patients WHERE id = $1)
          SELECT * FROM (
-           SELECT 'out' AS direction, o.id, o.created_at AS at, o.phone, o.body, o.kind, o.sent, o.reason, NULL AS outcome,
+           SELECT 'out' AS direction, o.id, o.created_at AS at, o.phone, o.body, o.kind, o.sent, o.sending, o.reason, NULL AS outcome,
                   o.patient_id, u.name AS user_name, a.starts_at, a.site_id, o.appointment_id
              FROM sms_outbox o
              LEFT JOIN users u ON u.id = o.user_id
              LEFT JOIN appointments a ON a.id = o.appointment_id
             WHERE ($1::int IS NULL AND o.created_at > now() - interval '30 days') OR o.patient_id = $1
            UNION ALL
-           SELECT 'in', i.id, i.received_at, i.phone, i.body, NULL, NULL, NULL, i.outcome,
+           SELECT 'in', i.id, i.received_at, i.phone, i.body, NULL, NULL, NULL, NULL, i.outcome,
                   a.patient_id, NULL, a.starts_at, a.site_id, a.id
              FROM sms_inbox i
              LEFT JOIN sms_reminders r ON r.id = i.reminder_id
@@ -643,6 +669,7 @@ export function registerReminders(
         body: r.body,
         kind: r.kind,
         sent: r.sent,
+        ...(r.sending ? { sending: true } : {}),
         reason: r.reason,
         outcome: r.outcome,
         patientId: r.patient_id,
@@ -767,6 +794,24 @@ export function registerReminders(
       );
       if (!rows[0]) return reply.code(404).send({ error: "Nie ma takiego przypomnienia do obsłużenia." });
       await audit(db, req.user!.id, "appointment.remind_done", "appointment", rows[0].appointment_id);
+      return { ok: true };
+    },
+  );
+
+  app.post<{ Params: { id: number } }>(
+    "/api/sms-outbox/:id/done",
+    {
+      config: { access: "staff", audited: true },
+      preHandler: guards.desk,
+      schema: { params: { type: "object", properties: { id: { type: "integer" } } } },
+    },
+    async (req, reply) => {
+      const { rowCount } = await db.query(`UPDATE sms_outbox o SET handled_by = $2, handled_at = now() WHERE o.id = $1 AND ${TEXTS_WHERE}`, [
+        req.params.id,
+        req.user!.id,
+      ]);
+      if (!rowCount) return reply.code(404).send({ error: "Nie ma takiego SMS-a do obsłużenia." });
+      await audit(db, req.user!.id, "sms_outbox.done", "sms_outbox", req.params.id);
       return { ok: true };
     },
   );
