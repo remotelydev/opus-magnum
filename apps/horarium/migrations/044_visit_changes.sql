@@ -4,7 +4,10 @@
 -- The app listens in src/visit-changes.ts.
 CREATE OR REPLACE FUNCTION visits_changed() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN
-  NOTIFY visits_changed;
+  -- A full queue would make the write itself fail at commit. Without the signal the calendars refresh every 30 s.
+  IF pg_notification_queue_usage() < 0.5 THEN
+    NOTIFY visits_changed;
+  END IF;
   RETURN NULL;
 END $$;
 

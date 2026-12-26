@@ -101,6 +101,8 @@ export interface LiveCallOptions {
   staff: preHandlerAsyncHookHandler;
   /** Whether this login's stream carries the calls; the same roles as `desk`. */
   seesCalls: (req: FastifyRequest) => boolean;
+  /** false: no "visits changed" signals, the calendars only refresh every 30 s. */
+  liveCalendar?: boolean;
   /** The Mac preview only: a button that plays a made-up call, as there is no phone system there. */
   demo?: boolean;
 }
@@ -109,7 +111,7 @@ export function registerLiveCalls(app: FastifyInstance, db: Db, calls: LiveCalls
   const visits = new VisitChanges();
   let stopListening: (() => void) | undefined;
   app.addHook("onListen", async () => {
-    stopListening = listenForVisitChanges(db, visits, app.log);
+    if (opts.liveCalendar !== false) stopListening = listenForVisitChanges(db, visits, app.log);
   });
   app.addHook("onClose", async () => stopListening?.());
 
