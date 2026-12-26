@@ -401,18 +401,19 @@ function PasswordForm({
       .then((r) => setCanRegister(r.allowed))
       .catch(() => setCanRegister(false));
   }, []);
-  const [login, setLogin] = useState("");
-  const [password, setPassword] = useState("");
   const [showPassword, setShowPassword] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
-  const submit = async (e: FormEvent) => {
+  // The fields are read from the form itself, and "Zaloguj" never waits for them to be filled: a browser can put
+  // text in a field without telling React (Brave's forced paste on iPhone did), and the button stayed disabled.
+  const submit = async (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
+    const fields = new FormData(e.currentTarget);
     setBusy(true);
     setError(null);
     try {
-      onPassword(await api.login(login, password));
+      onPassword(await api.login(String(fields.get("login")), String(fields.get("password"))));
     } catch (err) {
       setError((err as Error).message);
     } finally {
@@ -431,12 +432,12 @@ function PasswordForm({
           <Label htmlFor="login">E-mail</Label>
           <Input
             id="login"
+            name="login"
+            required
             autoComplete="username"
             autoCapitalize="none"
             autoCorrect="off"
             spellCheck={false}
-            value={login}
-            onChange={(e) => setLogin(e.target.value)}
             autoFocus
           />
         </div>
@@ -445,14 +446,14 @@ function PasswordForm({
           <div className="relative">
             <Input
               id="password"
+              name="password"
+              required
               type={showPassword ? "text" : "password"}
               autoComplete="current-password"
               autoCapitalize="none"
               autoCorrect="off"
               spellCheck={false}
               className="pr-10"
-              value={password}
-              onChange={(e) => setPassword(e.target.value)}
             />
             <Button
               variant="ghost"
@@ -472,7 +473,7 @@ function PasswordForm({
             {error}
           </p>
         )}
-        <Button type="submit" className="h-10 w-full" disabled={busy || !login || !password}>
+        <Button type="submit" className="h-10 w-full" disabled={busy}>
           {busy ? "Logowanie…" : "Zaloguj"}
         </Button>
         {canRegister && (

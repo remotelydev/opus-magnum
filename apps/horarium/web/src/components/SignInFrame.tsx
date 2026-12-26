@@ -7,7 +7,7 @@ import { ThemeToggle } from "./ThemeToggle.tsx";
  * Every screen before the app itself: signing in, the code, a new account. The form on one side; on a wide
  * screen the dial of hours the app is named after on the other.
  */
-export function SignInFrame({ children, onSubmit, wide }: { children: ReactNode; onSubmit?: (e: FormEvent) => void; wide?: boolean }) {
+export function SignInFrame({ children, onSubmit, wide }: { children: ReactNode; onSubmit?: (e: FormEvent<HTMLFormElement>) => void; wide?: boolean }) {
   return (
     <main className="relative flex h-full bg-surface">
       <div className="relative hidden flex-1 items-center justify-center overflow-hidden bg-brand p-12 text-brand-foreground lg:flex print:hidden">
@@ -17,7 +17,9 @@ export function SignInFrame({ children, onSubmit, wide }: { children: ReactNode;
         <ThemeToggle className="absolute top-4 right-4 text-muted-foreground print:hidden" />
         <form
           onSubmit={onSubmit ?? ((e) => e.preventDefault())}
-          className={`m-auto w-full ${wide ? "max-w-sm" : "max-w-xs"} space-y-5`}
+          /* On phones and tablets it stays at the top: centred, it moved every time the keyboard opened or closed,
+             and on iPhone a tap on "Zaloguj" then missed the button. */
+          className={`m-auto w-full pointer-coarse:mt-10 ${wide ? "max-w-sm" : "max-w-xs"} space-y-5`}
         >
           <div>
             <h1 className="text-[1.75rem] leading-tight font-semibold tracking-tight">Horarium</h1>
