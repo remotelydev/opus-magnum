@@ -35,6 +35,7 @@ export function watchCalls(onCalls: (calls: LiveCall[], demo?: boolean) => void)
   let retry: ReturnType<typeof setTimeout> | undefined;
   let forget: ReturnType<typeof setTimeout> | undefined;
   let refused = 0;
+  let lost = false;
   const close = () => {
     clearTimeout(retry);
     source?.close();
@@ -43,7 +44,12 @@ export function watchCalls(onCalls: (calls: LiveCall[], demo?: boolean) => void)
     close();
     const stream = new EventSource("/api/calls/stream");
     source = stream;
-    stream.onopen = () => (refused = 0);
+    stream.onopen = () => {
+      refused = 0;
+      // Visits may have changed while nobody could tell this tab (the server restarted, or ended the stream).
+      if (lost) visitsChanged();
+      lost = false;
+    };
     stream.addEventListener("visits", visitsChanged);
     stream.onmessage = (e) => {
       clearTimeout(forget);
@@ -55,6 +61,7 @@ export function watchCalls(onCalls: (calls: LiveCall[], demo?: boolean) => void)
       }
     };
     stream.onerror = () => {
+      lost = true;
       if (stream.readyState !== EventSource.CLOSED) return;
       // Random, so the desks do not all come back at the same moment.
       const longest = Math.min(RETRY_LAST_MS, RETRY_FIRST_MS * 2 ** refused++);
