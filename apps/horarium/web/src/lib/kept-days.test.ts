@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { afterEach, beforeEach, mock, test } from "node:test";
 import { api, type Appointment } from "./api.ts";
-import { AHEAD_GAP_MS, fetchAhead, forgetKept, KEEP_MAX, KEEP_MS, keptData, RENEW_MS, SETTLE_MS, signalUp, startKeeping, type CalendarData } from "./kept-days.ts";
+import { CALM_MS, fetchAhead, forgetKept, KEEP_MAX, KEEP_MS, keptData, RENEW_MS, SETTLE_MS, signalUp, startKeeping, type CalendarData } from "./kept-days.ts";
 
 const globals = ["document", "navigator", "requestIdleCallback", "fetch", "window"] as const;
 const saved = new Map(globals.map((name) => [name, Object.getOwnPropertyDescriptor(globalThis, name)]));
@@ -10,8 +10,16 @@ const set = (name: (typeof globals)[number], value: unknown) => Object.definePro
 const tab = { visibilityState: "visible" };
 const browser: { onLine: boolean; connection?: { saveData?: boolean; effectiveType?: string } } = { onLine: true };
 
+let clock = 0;
+let controllers: AbortController[] = [];
+const controller = () => {
+  controllers.push(new AbortController());
+  return controllers.at(-1)!;
+};
 beforeEach(() => {
-  mock.timers.enable({ apis: ["setTimeout", "Date"], now: 1_000_000 });
+  // Each test later than the one before: the module remembers the last change.
+  clock += 1_000_000;
+  mock.timers.enable({ apis: ["setTimeout", "Date"], now: clock });
   tab.visibilityState = "visible";
   browser.onLine = true;
   delete browser.connection;
@@ -21,8 +29,10 @@ beforeEach(() => {
   signalUp(true);
 });
 afterEach(() => {
+  controllers.forEach((c) => c.abort());
+  controllers = [];
   signalUp(false);
-  mock.timers.tick(AHEAD_GAP_MS * 10);
+  mock.timers.tick(CALM_MS * 10);
   mock.timers.reset();
   for (const [name, was] of saved) {
     if (was) Object.defineProperty(globalThis, name, was);
@@ -106,7 +116,7 @@ test("saving anything, logging in or out and a session's end empty it, and answe
 
 test("the neighbours are fetched one after another, and again only once they are getting old", async () => {
   const { calls, list } = neighbours();
-  void fetchAhead(list, new AbortController().signal);
+  void fetchAhead(list, controller().signal);
   await tick(SETTLE_MS);
   assert.deepEqual(calls.map((c) => c.key), [list[0].key]);
   calls[0].ok();
@@ -117,18 +127,18 @@ test("the neighbours are fetched one after another, and again only once they are
   assert.deepEqual(keptData(list[0].key), day(0));
   assert.deepEqual(keptData(list[1].key), day(1));
   await tick(RENEW_MS - SETTLE_MS - 1);
-  void fetchAhead(list, new AbortController().signal);
+  void fetchAhead(list, controller().signal);
   await tick(SETTLE_MS);
   assert.equal(calls.length, 2);
   await tick(1);
-  void fetchAhead(list, new AbortController().signal);
+  void fetchAhead(list, controller().signal);
   await tick(SETTLE_MS);
   assert.equal(calls.length, 3);
 });
 
 test("moving on stops it: the request is cancelled, its answer dropped, no other one starts", async () => {
   const { calls, list } = neighbours();
-  const moved = new AbortController();
+  const moved = controller();
   void fetchAhead(list, moved.signal);
   await tick(SETTLE_MS);
   moved.abort();
@@ -139,7 +149,7 @@ test("moving on stops it: the request is cancelled, its answer dropped, no other
   assert.equal(keptData(list[0].key), null);
 });
 
-test("a change every second asks for each neighbour at most every 10 s", async () => {
+test("frequent changes stop it until it is calm again; a single one does not", async () => {
   const asked: string[] = [];
   unique++;
   const list = [`next ${unique}`, `previous ${unique}`].map((key) => ({
@@ -149,25 +159,33 @@ test("a change every second asks for each neighbour at most every 10 s", async (
       return day(1);
     },
   }));
-  let moved = new AbortController();
-  for (let s = 0; s < 60; s++) {
+  let moved = controller();
+  // As the calendar does: a change drops what is kept, the open day loads again and the neighbours follow.
+  const change = async (wait: number) => {
     forgetKept();
     moved.abort();
-    moved = new AbortController();
+    moved = controller();
     void fetchAhead(list, moved.signal);
-    await tick(1_000);
-  }
+    for (let ms = 0; ms < wait; ms += 100) await tick(100);
+  };
+  await tick(CALM_MS);
+  await change(200);
+  await change(CALM_MS);
+  assert.equal(asked.length, 2, "a save and its own signal are one change");
+  for (let i = 0; i < 30; i++) await change(1_000);
+  assert.ok(asked.length <= 4, `${asked.length} in half a minute of a change every second`);
+  const before = asked.length;
+  for (let ms = 0; ms < CALM_MS + SETTLE_MS; ms += 100) await tick(100);
+  assert.equal(asked.length, before + 2, "calm again");
+  await change(CALM_MS * 3);
+  assert.equal(asked.length, before + 4);
   moved.abort();
-  for (const { key } of list) {
-    const n = asked.filter((k) => k === key).length;
-    assert.ok(n >= 5 && n <= 7, `${key}: ${n} in a minute`);
-  }
 });
 
 test("clicking quickly through the days asks for nothing ahead", async () => {
   const { calls, list } = neighbours();
   for (let i = 0; i < 5; i++) {
-    const moved = new AbortController();
+    const moved = controller();
     void fetchAhead(list, moved.signal);
     await tick(SETTLE_MS - 1);
     moved.abort();
@@ -179,7 +197,7 @@ test("clicking quickly through the days asks for nothing ahead", async () => {
 test("the neighbours wait until the stream of changes is up", async () => {
   const { calls, list } = neighbours();
   signalUp(false);
-  void fetchAhead(list, new AbortController().signal);
+  void fetchAhead(list, controller().signal);
   await tick(SETTLE_MS);
   await tick(SETTLE_MS);
   assert.equal(calls.length, 0);
@@ -190,7 +208,7 @@ test("the neighbours wait until the stream of changes is up", async () => {
 
 test("a failure ends it quietly", async () => {
   const { calls, list } = neighbours();
-  const done = fetchAhead(list, new AbortController().signal);
+  const done = fetchAhead(list, controller().signal);
   await tick(SETTLE_MS);
   calls[0].fail();
   await done;
@@ -200,7 +218,7 @@ test("a failure ends it quietly", async () => {
 test("nothing ahead in a hidden tab, offline, with the data saver or on 2G", async () => {
   const { calls, list } = neighbours();
   const none = async () => {
-    const done = fetchAhead(list, new AbortController().signal);
+    const done = fetchAhead(list, controller().signal);
     await tick(SETTLE_MS);
     await done;
     assert.equal(calls.length, 0);
@@ -216,7 +234,7 @@ test("nothing ahead in a hidden tab, offline, with the data saver or on 2G", asy
   browser.connection = { saveData: false, effectiveType: "slow-2g" };
   await none();
   browser.connection = { saveData: false, effectiveType: "3g" };
-  void fetchAhead(list, new AbortController().signal);
+  void fetchAhead(list, controller().signal);
   await tick(SETTLE_MS);
   assert.equal(calls.length, 1);
 });
