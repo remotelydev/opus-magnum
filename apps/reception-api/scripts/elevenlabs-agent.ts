@@ -270,6 +270,8 @@ const agent = {
       prompt: {
         prompt: agentPrompt(config, toVoiceLocation(location), { transfer }),
         llm,
+        // Gives the agent today's date (system__time_date in the prompt); without it that is UTC.
+        timezone: config.timezone,
         tool_ids: [state.hoursToolId, state.availabilityToolId, state.ticketToolId, state.visitsToolId, state.cancelToolId],
         built_in_tools: {
           transfer_to_number: transfer
