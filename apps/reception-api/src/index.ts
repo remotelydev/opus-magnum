@@ -2,6 +2,7 @@ import Fastify from "fastify";
 import { createClinicHours } from "./clinic-hours.js";
 import { findLocation, loadConfig } from "./config.js";
 import { loadLocalEnv } from "./env.js";
+import { LOG_SERIALIZERS } from "./request-log.js";
 import { toVoiceLocation } from "./script.js";
 import { agentAvailabilityQuery, agentCancelBody, agentTicketBody, callerName, callerPhone, hoursAnswer, isValidToolSecret } from "./agent.js";
 import {
@@ -35,7 +36,7 @@ const store = createTranscriptStore({
 });
 
 const app = Fastify({
-  logger: true,
+  logger: { serializers: LOG_SERIALIZERS },
 });
 
 try {
