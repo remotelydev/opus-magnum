@@ -68,11 +68,12 @@ if [[ -n "${HORARIUM_DOMAIN:-}" && -n "${CLOUDFLARE_API_TOKEN:-}" ]]; then
   fi
 fi
 if [[ " ${COMPOSE[*]} " == *" docker-compose.tunnel.yml "* ]]; then
+  # Not a pipe: grep -q stops reading at the first match, and with pipefail that reads as "not found".
   for _ in $(seq 1 30); do
-    "${COMPOSE[@]}" logs cloudflared 2>&1 | grep -q "Registered tunnel connection" && break
+    grep -q "Registered tunnel connection" <("${COMPOSE[@]}" logs cloudflared 2>&1) && break
     sleep 2
   done
-  if "${COMPOSE[@]}" logs cloudflared 2>&1 | grep -q "Registered tunnel connection"; then
+  if grep -q "Registered tunnel connection" <("${COMPOSE[@]}" logs cloudflared 2>&1); then
     echo "Tunnel is connected: Horarium answers at its public hostname from Cloudflare Zero Trust."
   else
     echo "The tunnel has not connected yet. Last lines:" >&2
