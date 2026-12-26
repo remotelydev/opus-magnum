@@ -36,6 +36,8 @@ services:
       TG200_SPAN: ${TG200_SPAN:-}
       TG200_SITE_SPANS: ${TG200_SITE_SPANS:-}
       TG200_ONLY_TO: ${TG200_ONLY_TO:-}
+      # "off": moving a visit with a text waits until the gateway confirms it, as before December 2026.
+      SMS_BACKGROUND: ${SMS_BACKGROUND:-}
     volumes:
       # Versum export files for the import commands, read-only inside the container.
       - ./import:/import:ro

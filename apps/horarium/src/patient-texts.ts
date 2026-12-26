@@ -3,7 +3,7 @@
 // waits for it briefly and the rest happens in the background. The text is in sms_outbox before it goes to the
 // gateway, so a restart in the middle leaves a trace. Nothing here ever sends a text a second time.
 import { audit, type Db } from "./db.js";
-import { GATEWAY_TIMEOUT, type SendSms, type SmsResult } from "./sms.js";
+import { CONNECTION_LOST, GATEWAY_TIMEOUT, type SendSms, type SmsResult } from "./sms.js";
 import type { SmsTextKey } from "./sms-texts.js";
 
 /** How long a request waits for the gateway: enough for "no connection" or "login refused" to be told at once. */
@@ -25,10 +25,12 @@ export const repeatedText = (state: "sent" | "sending", phone: string) =>
     : `Taki sam SMS do pacjenta (${phone}) jest już wysyłany, więc drugi nie wyjdzie.`;
 
 const NOT_STARTED = "serwer Horarium został wyłączony przed wysłaniem";
+/** Kept with a text that has no result yet: true whenever it is read, also after going back to an older version. */
+const NO_RESULT_YET = "bramka SMS jeszcze nie potwierdziła, nie wiadomo, czy SMS wyszedł";
 export const INTERRUPTED = "serwer Horarium uruchomił się ponownie w trakcie wysyłania";
 
 /** The text may have gone out although no confirmation came: reception should ask before sending it again. */
-export const mayHaveGone = (sent: boolean | null, reason: string | null) => sent === null || reason === INTERRUPTED || reason === GATEWAY_TIMEOUT;
+export const mayHaveGone = (sending: boolean, reason: string | null) => sending || [INTERRUPTED, GATEWAY_TIMEOUT, CONNECTION_LOST].includes(reason ?? "");
 
 /** What a text is about, as sms_outbox keeps it. */
 export interface TextMeta {
@@ -127,28 +129,28 @@ export function createPatientTexts(
   }
 
   /** Stores the text, or finds the identical one just stored for the same visit or patient. */
-  async function store(r: PatientTextRequest): Promise<{ id: number; earlier?: { sent: boolean | null } }> {
+  async function store(r: PatientTextRequest): Promise<{ id: number; earlier?: "sent" | "sending" }> {
     const client = await db.connect();
     try {
       await client.query("BEGIN");
       await client.query("SELECT pg_advisory_xact_lock(hashtext('sms_outbox ' || $1))", [r.to]);
       // Only the newest one counts: moved to 10:00, to 11:00 and back to 10:00 is three texts.
-      const { rows: last } = await client.query<{ id: number; body: string; sent: boolean | null; recent: boolean }>(
-        `SELECT id, body, sent, created_at > now() - make_interval(secs => CASE WHEN sent IS NULL THEN ${STUCK_MINUTES * 60} ELSE $5::int END) AS recent
+      const { rows: last } = await client.query<{ id: number; body: string; sent: boolean; sending: boolean; recent: boolean }>(
+        `SELECT id, body, sent, sending, created_at > now() - make_interval(secs => CASE WHEN sending THEN ${STUCK_MINUTES * 60} ELSE $5::int END) AS recent
            FROM sms_outbox
           WHERE created_at > now() - interval '${STUCK_MINUTES} minutes' AND phone = $1 AND kind = $2
             AND appointment_id IS NOT DISTINCT FROM $3::int AND ($4::int IS NULL OR patient_id = $4)
           ORDER BY id DESC LIMIT 1`,
         [r.to, r.kind, r.appointmentId ?? null, r.patientId ?? null, r.kind === "moved" ? REPEAT_SECONDS.moved : REPEAT_SECONDS.other],
       );
-      if (last[0]?.recent && last[0].body === r.text && last[0].sent !== false) {
+      if (last[0]?.recent && last[0].body === r.text && (last[0].sending || last[0].sent)) {
         await client.query("COMMIT");
-        return { id: last[0].id, earlier: { sent: last[0].sent } };
+        return { id: last[0].id, earlier: last[0].sending ? "sending" : "sent" };
       }
       const { rows } = await client.query<{ id: number }>(
-        `INSERT INTO sms_outbox (phone, body, kind, sent, needs_attention, appointment_id, patient_id, user_id)
-         VALUES ($1, $2, $3, NULL, true, $4::int, coalesce($5::int, (SELECT patient_id FROM appointments WHERE id = $4::int)), $6) RETURNING id`,
-        [r.to, r.text, r.kind, r.appointmentId ?? null, r.patientId ?? null, r.userId ?? null],
+        `INSERT INTO sms_outbox (phone, body, kind, sent, sending, reason, needs_attention, appointment_id, patient_id, user_id)
+         VALUES ($1, $2, $3, false, true, $7, true, $4::int, coalesce($5::int, (SELECT patient_id FROM appointments WHERE id = $4::int)), $6) RETURNING id`,
+        [r.to, r.text, r.kind, r.appointmentId ?? null, r.patientId ?? null, r.userId ?? null, NO_RESULT_YET],
       );
       await client.query("COMMIT");
       return { id: rows[0].id };
@@ -166,7 +168,7 @@ export function createPatientTexts(
       const { id, earlier } = await store(r);
       if (earlier) {
         const same = open.get(id);
-        return { ...(same ? await answer(same) : { state: earlier.sent ? "sent" : "sending" }), repeated: true };
+        return { ...(same ? await answer(same) : { state: earlier }), repeated: true };
       }
 
       let started = false;
@@ -189,7 +191,7 @@ export function createPatientTexts(
       };
 
       const record = async (result: SmsResult) => {
-        await db.query("UPDATE sms_outbox SET sent = $2, reason = $3, needs_attention = $4 WHERE id = $1", [
+        await db.query("UPDATE sms_outbox SET sending = false, sent = $2, reason = $3, needs_attention = $4 WHERE id = $1", [
           id,
           result.sent,
           result.sent ? null : (result.reason ?? null),
@@ -227,7 +229,7 @@ export function createPatientTexts(
  */
 export async function recordInterruptedTexts(db: Db): Promise<number> {
   const { rows } = await db.query<{ kind: string; appointment_id: number | null; patient_id: number | null; user_id: number | null }>(
-    "UPDATE sms_outbox SET sent = false, reason = $1 WHERE needs_attention AND sent IS NULL RETURNING kind, appointment_id, patient_id, user_id",
+    "UPDATE sms_outbox SET sending = false, reason = $1 WHERE needs_attention AND sending RETURNING kind, appointment_id, patient_id, user_id",
     [INTERRUPTED],
   );
   for (const r of rows) {

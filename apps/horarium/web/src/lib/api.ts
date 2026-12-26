@@ -619,8 +619,9 @@ export interface SmsLogEntry {
   phone: string;
   body: string;
   kind: SmsTextKey | "custom" | null;
-  /** For a text to a patient: null while the gateway has not confirmed it yet. */
   sent: boolean | null;
+  /** The gateway has not confirmed it yet (sent is false until it does). */
+  sending?: true;
   reason: string | null;
   outcome: "confirmed" | "cancelled" | "unclear" | "unmatched" | null;
   patientId: number | null;

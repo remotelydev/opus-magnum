@@ -73,9 +73,9 @@ describe("texts sent in the background", { skip: TEST_DATABASE_URL ? false : "TE
     return { status: res.statusCode, body: res.body ? res.json() : null, ms: performance.now() - from };
   }
   const move = (hour: number, notifyPatient = true) => call("PATCH", `/api/appointments/${visit}`, { startsAt: at(hour), ...(notifyPatient ? { notifyPatient } : {}) });
-  const outbox = async () => (await db.query("SELECT kind, sent, reason, needs_attention FROM sms_outbox ORDER BY id")).rows;
+  const outbox = async () => (await db.query("SELECT kind, sent, sending, reason, needs_attention FROM sms_outbox ORDER BY id")).rows;
   const age = (seconds: number) => db.query("UPDATE sms_outbox SET created_at = created_at - make_interval(secs => $1)", [seconds]);
-  const settled = () => until(async () => !(await db.query("SELECT 1 FROM sms_outbox WHERE sent IS NULL")).rowCount);
+  const settled = () => until(async () => !(await db.query("SELECT 1 FROM sms_outbox WHERE sending")).rowCount);
   const list = async () => (await call("GET", "/api/sms-reminders")).body.failedTexts;
   const badge = async () => (await call("GET", "/api/sms-reminders/count")).body.open;
   const history = async () => (await call("GET", `/api/appointments/${visit}/history`)).body.events.filter((e: { kind: string }) => e.kind === "notified").map((e: { note: string }) => e.note);
@@ -107,7 +107,7 @@ describe("texts sent in the background", { skip: TEST_DATABASE_URL ? false : "TE
     gateway.instant = true;
     const moved = await move(9);
     assert.equal(moved.body.sms, "Wysłano SMS do pacjenta (+48600100200).");
-    assert.deepEqual(await outbox(), [{ kind: "moved", sent: true, reason: null, needs_attention: false }]);
+    assert.deepEqual(await outbox(), [{ kind: "moved", sent: true, sending: false, reason: null, needs_attention: false }]);
     assert.deepEqual(await history(), ["Wysłano pacjentowi SMS z nowym terminem"]);
   });
 
@@ -122,12 +122,12 @@ describe("texts sent in the background", { skip: TEST_DATABASE_URL ? false : "TE
     const moved = await move(9);
     assert.ok(moved.ms < 2_000, `answered after ${moved.ms} ms`);
     assert.match(moved.body.sms, /^SMS do pacjenta \(\+48600100200\) jest wysyłany\./);
-    assert.deepEqual((await outbox()).map((o) => o.sent), [null], "stored before the answer");
-    assert.equal((await call("GET", `/api/sms-log?patient=${patient}`)).body[0].sent, null);
+    assert.deepEqual((await outbox()).map((o) => o.sending), [true], "stored before the answer");
+    assert.equal((await call("GET", `/api/sms-log?patient=${patient}`)).body[0].sending, true);
     assert.deepEqual(await history(), [], "nothing claimed yet");
     await gateway.confirm();
     await until(async () => (await history()).length === 1);
-    assert.deepEqual(await outbox(), [{ kind: "moved", sent: true, reason: null, needs_attention: false }]);
+    assert.deepEqual(await outbox(), [{ kind: "moved", sent: true, sending: false, reason: null, needs_attention: false }]);
     assert.deepEqual(await history(), ["Wysłano pacjentowi SMS z nowym terminem"]);
     assert.equal(await badge(), 0);
   });
@@ -189,7 +189,7 @@ describe("texts sent in the background", { skip: TEST_DATABASE_URL ? false : "TE
   });
 
   test("moved again while its text waits: only the newest time goes out", async () => {
-    await call("POST", `/api/patients/${patient}/sms`, { text: "Zajmuje bramkę." });
+    void gateway.send("+48600999888", "Zajmuje bramkę.");
     await move(9);
     await move(10);
     gateway.instant = true;
@@ -202,7 +202,7 @@ describe("texts sent in the background", { skip: TEST_DATABASE_URL ? false : "TE
   });
 
   test("moved without a text, or cancelled, while its text waits: it does not go out and reception sees it", async () => {
-    await call("POST", `/api/patients/${patient}/sms`, { text: "Zajmuje bramkę." });
+    void gateway.send("+48600999888", "Zajmuje bramkę.");
     await move(9);
     await move(10, false);
     gateway.instant = true;
@@ -212,7 +212,7 @@ describe("texts sent in the background", { skip: TEST_DATABASE_URL ? false : "TE
     assert.match((await list())[0].reason, /zmieniono lub odwołano/);
 
     gateway.instant = false;
-    await call("POST", `/api/patients/${patient}/sms`, { text: "Znów zajmuje." });
+    void gateway.send("+48600999888", "Znów zajmuje.");
     await move(11);
     await call("PATCH", `/api/appointments/${visit}`, { status: "cancelled" });
     gateway.instant = true;
@@ -232,7 +232,7 @@ describe("texts sent in the background", { skip: TEST_DATABASE_URL ? false : "TE
   });
 
   test("a visit the bot cancelled and reception restored: the patient does not hear it is cancelled", async () => {
-    await call("POST", `/api/patients/${patient}/sms`, { text: "Zajmuje bramkę." });
+    void gateway.send("+48600999888", "Zajmuje bramkę.");
     await call("POST", `/api/bot/visits/${visit}/cancel`, { phone: "600100200", name: "Testowa" }, { "x-bot-key": KEY });
     await call("PATCH", `/api/appointments/${visit}`, { status: "booked" });
     await gateway.confirm();
@@ -262,13 +262,99 @@ describe("texts sent in the background", { skip: TEST_DATABASE_URL ? false : "TE
       await copy.close();
     };
     await start({ SMS_REMINDERS: "off" });
-    assert.equal((await outbox())[0].sent, null);
+    assert.equal((await outbox())[0].sending, true);
     assert.equal(await badge(), 0);
     await age(11 * 60);
     assert.deepEqual((await list()).map((t: { mayHaveGone: boolean }) => t.mayHaveGone), [true]);
     await start({});
-    assert.deepEqual([(await outbox())[0].sent, (await outbox())[0].reason], [false, INTERRUPTED]);
+    assert.deepEqual([(await outbox())[0].sending, (await outbox())[0].reason], [false, INTERRUPTED]);
   });
+
+  test("SMS_BACKGROUND=off: the request waits for the gateway to the end, as before", async () => {
+    const waiting = buildApp(db, { twoFactor: false, sendSms: gateway.send, smsBackground: false });
+    const asked = waiting.inject({ method: "PATCH", url: `/api/appointments/${visit}`, payload: { startsAt: at(9), notifyPatient: true }, headers: { authorization: `Bearer ${token}` } });
+    let answered = false;
+    void asked.then(() => (answered = true));
+    await new Promise((r) => setTimeout(r, 1_500));
+    assert.equal(answered, false);
+    await gateway.confirm();
+    assert.equal((await asked).json().sms, "Wysłano SMS do pacjenta (+48600100200).");
+    assert.deepEqual(await outbox(), [{ kind: "moved", sent: true, sending: false, reason: null, needs_attention: false }]);
+    assert.deepEqual(await history(), ["Wysłano pacjentowi SMS z nowym terminem"]);
+    await waiting.close();
+  });
+
+  // What the TG200 is known to do (src/sms.ts) and what a network does to it. `told`: the answer to the request;
+  // `listed`: what reception finds later when that answer was "jest wysyłany".
+  const report = (id: string, status: number, event = "UpdateSMSSend", key = "ID") =>
+    `Event: ${event}\r\nPrivilege: all,smscommand\r\n${key}: ${id}\r\nSmsc: +48000\r\nStatus: ${status}\r\n--END SMS EVENT--\r\n\r\n`;
+  const later = (ms: number, then: () => void) => void setTimeout(then, ms);
+  const cases: { name: string; onLogin?: (s: net.Socket) => void; onText?: (s: net.Socket, id: string) => void; told: RegExp; listed?: { mayHaveGone: boolean } }[] = [
+    {
+      name: "other texts' reports and incoming texts in between, the own report in pieces",
+      onText: (s, id) => {
+        s.write(`Response: Follows\r\nPrivilege: Command\r\n--END COMMAND--\r\n\r\n${report("999", 0)}Event: ReceivedSMS\r\nSender: +48600000000\r\nContent: Tak\r\n\r\n`);
+        const own = report(id, 1);
+        s.write(own.slice(0, 40));
+        later(50, () => s.write(own.slice(40)));
+      },
+      told: /^Wysłano SMS/,
+    },
+    { name: "older firmware's event", onText: (s, id) => s.write(report(id, 1, "UpdateSMS", "Id")), told: /^Wysłano SMS/ },
+    { name: "two results, sent first", onText: (s, id) => s.write(report(id, 1) + report(id, 0)), told: /^Wysłano SMS/ },
+    { name: "two results, failed first", onText: (s, id) => (s.write(report(id, 0)), later(30, () => s.write(report(id, 1)))), told: /^SMS nie został wysłany: .*status 0/ },
+    { name: "busy SIM", onText: (s) => s.write("Response: Error\r\nMessage: Span is busy\r\n\r\n"), told: /^SMS nie został wysłany: .*Span is busy/ },
+    { name: "a failure after the answer", onText: (s, id) => later(1_200, () => s.write(report(id, 0))), told: /jest wysyłany/, listed: { mayHaveGone: false } },
+    { name: "a confirmation after the wait is over", onText: (s, id) => later(2_300, () => s.write(report(id, 1))), told: /jest wysyłany/, listed: { mayHaveGone: true } },
+    { name: "only another text's report", onText: (s) => s.write(report("999", 1)), told: /jest wysyłany/, listed: { mayHaveGone: true } },
+    { name: "connection broken at login", onLogin: (s) => s.resetAndDestroy(), told: /^SMS nie został wysłany: brak połączenia/ },
+    { name: "connection closed at login", onLogin: (s) => s.end(), told: /jest wysyłany/, listed: { mayHaveGone: true } },
+    { name: "connection broken with the text at the gateway", onText: (s) => s.resetAndDestroy(), told: /^Nie wiadomo, czy SMS wyszedł/ },
+    { name: "the same after the answer", onText: (s) => later(1_200, () => s.resetAndDestroy()), told: /jest wysyłany/, listed: { mayHaveGone: true } },
+    { name: "connection closed with the text at the gateway", onText: (s) => s.end(), told: /jest wysyłany/, listed: { mayHaveGone: true } },
+  ];
+  for (const c of cases) {
+    test(`gateway: ${c.name}`, async () => {
+      const got: string[] = [];
+      let first = true;
+      const server = net.createServer((socket) => {
+        const scripted = first;
+        first = false;
+        socket.setEncoding("utf8");
+        socket.on("error", () => {});
+        socket.on("data", (chunk: string) => {
+          if (chunk.startsWith("Action: Login")) {
+            if (scripted && c.onLogin) return c.onLogin(socket);
+            socket.write("Response: Success\r\nMessage: Authentication accepted\r\n\r\n");
+          }
+          const command = chunk.match(/gsm send sms \d+ \S+ "(.*)" (\d+)/);
+          if (!command) return;
+          got.push(command[1]);
+          if (scripted) c.onText?.(socket, command[2]);
+          else socket.write(report(command[2], 1));
+        });
+      });
+      await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
+      const { port } = server.address() as net.AddressInfo;
+      const send = createTg200Sender({ host: "127.0.0.1", port, username: "api", secret: "pw", span: 2, siteSpans: {}, onlyTo: null, requireAllowlist: false, timeoutMs: 1_800 });
+      const other = buildApp(db, { twoFactor: false, sendSms: send });
+      const ask = async (hour: number) =>
+        (await other.inject({ method: "PATCH", url: `/api/appointments/${visit}`, payload: { startsAt: at(hour), notifyPatient: true }, headers: { authorization: `Bearer ${token}` } })).json().sms;
+      try {
+        assert.match(await ask(9), c.told);
+        await settled();
+        assert.deepEqual((await list()).map((t: { mayHaveGone: boolean }) => ({ mayHaveGone: t.mayHaveGone })), c.listed ? [c.listed] : []);
+        await until(async () => (await history()).length === 1);
+        await new Promise((r) => setTimeout(r, c.name.includes("wait is over") ? 700 : 50));
+        assert.equal(got.length, c.onLogin ? 0 : 1, "at most once at the gateway");
+        // The next text is not held up by it.
+        assert.match(await ask(10), /^Wysłano SMS/);
+      } finally {
+        await other.close();
+        server.close();
+      }
+    });
+  }
 
   test("shutdown lets the text at the gateway finish and does not start the next one", async () => {
     await move(9);
@@ -286,7 +372,7 @@ describe("texts sent in the background", { skip: TEST_DATABASE_URL ? false : "TE
     const from = performance.now();
     await app.close();
     assert.ok(performance.now() - from < 7_000);
-    assert.equal((await outbox())[0].sent, null);
+    assert.equal((await outbox())[0].sending, true);
 
     app = buildApp(db, { twoFactor: false, sendSms: gateway.send });
     assert.equal(await recordInterruptedTexts(db), 1);

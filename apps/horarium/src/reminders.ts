@@ -6,7 +6,7 @@
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { audit, type Db } from "./db.js";
 import { answerCallCheck, callChecksTick } from "./call-checks.js";
-import { mayHaveGone, STUCK_MINUTES, textSite, type TextMeta } from "./patient-texts.js";
+import { mayHaveGone, STUCK_MINUTES, textSite, type PatientTexts, type TextMeta } from "./patient-texts.js";
 import { normalizePhone } from "./phone.js";
 import { GATEWAY_TIMEOUT, movedVisitText, type IncomingSms, type SendSms } from "./sms.js";
 import {
@@ -183,6 +183,18 @@ export async function sendLogged(
     [to, text, meta.kind, result.sent, result.sent ? null : (result.reason ?? null), meta.appointmentId ?? null, meta.patientId ?? null, meta.userId ?? null, meta.now ?? null],
   );
   return result;
+}
+
+/** Texts as before patient-texts.ts, for SMS_BACKGROUND=off: every request waits for the gateway to the end. */
+export function waitingTexts(db: Db, send: SendSms): PatientTexts {
+  return {
+    async send({ to, text, onResult, stillWanted: _, ...meta }) {
+      const result = await sendLogged(db, send, to, text, meta);
+      await onResult?.(result);
+      return result.sent ? { state: "sent" } : { state: "failed", reason: result.reason };
+    },
+    close: async () => {},
+  };
 }
 
 /** SQL: `clock` (a time parameter) on the clinic-local day before the visit `startsAt`, as a timestamptz. */
@@ -500,7 +512,7 @@ const UNREAD_INBOX_WHERE = `i.received_at > now() - interval '14 days' AND i.han
 
 // Texts reception was told are being sent, and that failed or have no result ("o" is sms_outbox).
 const TEXTS_WHERE = `o.needs_attention AND o.handled_at IS NULL AND o.created_at > now() - interval '14 days'
-          AND (o.sent = false OR o.created_at < now() - interval '${STUCK_MINUTES} minutes')`;
+          AND (NOT o.sending OR o.created_at < now() - interval '${STUCK_MINUTES} minutes')`;
 
 /** Settings page and reception's lists: reminders to call about, and answers Horarium could not act on. */
 export function registerReminders(
@@ -538,7 +550,7 @@ export function registerReminders(
         LIMIT 200`,
     );
     const { rows: texted } = await db.query(
-      `SELECT o.id, o.kind, o.phone, o.sent, o.reason, o.created_at, o.appointment_id, o.patient_id, a.starts_at, a.site_id,
+      `SELECT o.id, o.kind, o.phone, o.sending, o.reason, o.created_at, o.appointment_id, o.patient_id, a.starts_at, a.site_id,
               p.first_name || ' ' || p.last_name AS patient_name
          FROM sms_outbox o
          LEFT JOIN appointments a ON a.id = o.appointment_id
@@ -571,7 +583,7 @@ export function registerReminders(
         id: o.id,
         kind: o.kind,
         phone: o.phone,
-        mayHaveGone: mayHaveGone(o.sent, o.reason),
+        mayHaveGone: mayHaveGone(o.sending, o.reason),
         reason: o.reason,
         at: o.created_at.toISOString(),
         appointmentId: o.appointment_id,
@@ -628,14 +640,14 @@ export function registerReminders(
       const { rows } = await db.query(
         `WITH me AS (SELECT nullif(right(regexp_replace(coalesce(phone, ''), '\\D', '', 'g'), 9), '') AS tail FROM patients WHERE id = $1)
          SELECT * FROM (
-           SELECT 'out' AS direction, o.id, o.created_at AS at, o.phone, o.body, o.kind, o.sent, o.reason, NULL AS outcome,
+           SELECT 'out' AS direction, o.id, o.created_at AS at, o.phone, o.body, o.kind, o.sent, o.sending, o.reason, NULL AS outcome,
                   o.patient_id, u.name AS user_name, a.starts_at, a.site_id, o.appointment_id
              FROM sms_outbox o
              LEFT JOIN users u ON u.id = o.user_id
              LEFT JOIN appointments a ON a.id = o.appointment_id
             WHERE ($1::int IS NULL AND o.created_at > now() - interval '30 days') OR o.patient_id = $1
            UNION ALL
-           SELECT 'in', i.id, i.received_at, i.phone, i.body, NULL, NULL, NULL, i.outcome,
+           SELECT 'in', i.id, i.received_at, i.phone, i.body, NULL, NULL, NULL, NULL, i.outcome,
                   a.patient_id, NULL, a.starts_at, a.site_id, a.id
              FROM sms_inbox i
              LEFT JOIN sms_reminders r ON r.id = i.reminder_id
@@ -657,6 +669,7 @@ export function registerReminders(
         body: r.body,
         kind: r.kind,
         sent: r.sent,
+        ...(r.sending ? { sending: true } : {}),
         reason: r.reason,
         outcome: r.outcome,
         patientId: r.patient_id,

@@ -17,6 +17,7 @@ export function createServer(db: Db, env: NodeJS.ProcessEnv, webDist: string): F
     logger: true,
     webRoot: existsSync(webDist) ? webDist : undefined,
     sendSms,
+    smsBackground: env.SMS_BACKGROUND !== "off",
     smsGateway: () => ({ sending: Boolean(sendSms), receiving: listener?.connected() ?? false }),
     publicOrigins: (env.PUBLIC_ORIGINS ?? "").split(",").map((o) => o.trim()).filter(Boolean),
     twoFactor,

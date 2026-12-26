@@ -112,6 +112,9 @@ export function parseBlocks(buffer: string): { blocks: Record<string, string>[];
  */
 export const GATEWAY_TIMEOUT = "bramka SMS nie odpowiedziała na czas";
 
+/** The connection broke after the text was handed over: it may have gone out. */
+export const CONNECTION_LOST = "połączenie z bramką SMS zerwało się w trakcie wysyłania";
+
 export function createTg200Sender(config: Tg200Config): SendSms {
   const sendOne = createTg200SendOne(config);
   let queue: Promise<unknown> = Promise.resolve();
@@ -158,7 +161,7 @@ function createTg200SendOne(config: Tg200Config): SendSms {
       };
       const timer = setTimeout(() => finish({ sent: false, reason: GATEWAY_TIMEOUT }), config.timeoutMs);
       socket.setEncoding("utf8");
-      socket.on("error", () => finish({ sent: false, reason: "brak połączenia z bramką SMS" }));
+      socket.on("error", () => finish({ sent: false, reason: stage === "report" ? CONNECTION_LOST : "brak połączenia z bramką SMS" }));
       socket.on("connect", () => {
         socket.write(`Action: Login\r\nUsername: ${config.username}\r\nSecret: ${config.secret}\r\n\r\n`);
       });
