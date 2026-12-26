@@ -4,6 +4,7 @@ import { after, before, describe, test } from "node:test";
 import { demoVersumPatients } from "../scripts/versum/demo-patients.js";
 import type { Db } from "./db.js";
 import { freshDb, TEST_DATABASE_URL } from "./test-db.js";
+import { oneChangeEach } from "./test-variants.js";
 import { importVersumPatients, mapVersumPatient, versumDateTime, type VersumPatientRecord } from "./versum-patients.js";
 
 // The shape scripts/versum/extract-patients.js writes, with made-up values.
@@ -178,6 +179,86 @@ describe("Versum patient import", { skip: TEST_DATABASE_URL ? false : "TEST_DATA
     const undated = { ...record({}, "2003"), shown: {} };
     await run(undated);
     assert.equal((await run(undated)).updated, 1);
+  });
+
+  test("any stored value the import would overwrite counts as a change, in every column", async () => {
+    // The import with force is the reference: a column it writes but the check does not compare fails here.
+    const near: Record<string, string[]> = {
+      text: ["NULL", "''", "' '", "%c || ' '", "' ' || %c", "%c || U&'\\00A0'", "upper(%c)", "'01-01'", "'male'"],
+      boolean: ["NOT %c"],
+      date: ["NULL", "%c + 1", "%c - 1", "'2000-01-01'"],
+      "timestamp with time zone": ["%c + interval '1 microsecond'", "%c - interval '1 hour'", "now()"],
+      ARRAY: ["NULL", "'{}'", "'{\"\"}'", "'{NULL}'", "array_append(%c, 'x')", "array_append(%c, '')", "'{b,a}'"],
+      integer: ["NULL", "id"],
+      jsonb: ["NULL", "'{}'", "%c || '{\"extra\":null}'", "%c - 'labels'", "jsonb_set(%c, '{fields,card}', '3465')", "jsonb_set(%c, '{fields,pesel}', 'null')"],
+    };
+    const columns = (
+      await db.query<{ name: string; type: string }>(
+        "SELECT column_name AS name, data_type AS type FROM information_schema.columns WHERE table_schema = 'public' AND table_name = 'patients' AND column_name <> 'id'",
+      )
+    ).rows;
+    const full = record({ recommendation_customer_id: "3003", "customer_group_ids[]": ["11", "12"] }, "3001");
+    full.labels!["customer_group_ids[]"] = ["a", "b"];
+    const empty: VersumPatientRecord = { id: "3002", fields: { lastname: "Pusta", send_reminder_sms: false }, shown: full.shown };
+    const cards = [full, empty];
+    await importVersumPatients(db, [...cards, record({}, "3003")]);
+
+    const overwritten = new Set<string>();
+    const client = await db.connect();
+    try {
+      for (const card of cards) {
+        const row = async () =>
+          (await client.query("SELECT to_jsonb(p) AS p FROM patients p JOIN import_refs r ON r.entity = 'patient' AND r.entity_id = p.id WHERE r.source_id = $1", [card.id])).rows[0].p;
+        const { id } = await row();
+        for (const { name, type } of columns) {
+          assert.ok(near[type], `add near misses for ${name}: ${type}`);
+          for (const value of near[type]) {
+            // One transaction, so both runs start from the same card and see the same now().
+            await client.query("BEGIN");
+            try {
+              await client.query(`UPDATE patients SET ${name} = ${value.replaceAll("%c", name)} WHERE id = $1`, [id]);
+              await client.query("SAVEPOINT edited");
+            } catch (error) {
+              await client.query("ROLLBACK");
+              if (/^23/.test((error as { code?: string }).code ?? "")) continue; // the column does not allow this value
+              throw error;
+            }
+            const edited = await row();
+            await importVersumPatients(client, [card], { force: true });
+            const expected = await row();
+            await client.query("ROLLBACK TO SAVEPOINT edited");
+            await importVersumPatients(client, [card]);
+            assert.deepEqual(await row(), expected, `card ${card.id}: ${name} = ${value}`);
+            await client.query("ROLLBACK");
+            if (JSON.stringify(edited[name]) !== JSON.stringify(expected[name])) overwritten.add(name);
+          }
+        }
+      }
+    } finally {
+      await client.query("ROLLBACK");
+      client.release();
+    }
+    const written = Object.keys(mapVersumPatient(full));
+    assert.deepEqual([...overwritten].sort(), [...written, "import_data", "referred_by_patient_id"].sort(), "each was really put to the test");
+  });
+
+  test("any change in the Versum record is written, and force writes a card without one", async () => {
+    const card = record({}, "3004");
+    await importVersumPatients(db, [card]);
+    assert.equal((await importVersumPatients(db, [card])).unchanged, 1);
+    let changes = 0;
+    for (const { change, record: changed } of oneChangeEach(card)) {
+      const result = await importVersumPatients(db, [changed]).catch(() => null); // a value the mapping cannot read
+      assert.notEqual(result?.unchanged, 1, change);
+      if (!result?.updated) continue;
+      changes++;
+      const { rows } = await db.query("SELECT import_data AS d FROM patients p JOIN import_refs r ON r.entity = 'patient' AND r.entity_id = p.id WHERE r.source_id = '3004'");
+      assert.deepEqual(rows[0].d, changed, change);
+      assert.equal((await importVersumPatients(db, [card])).updated, 1, `back from ${change}`);
+    }
+    assert.ok(changes > 300, String(changes));
+    const forced = await importVersumPatients(db, [card], { force: true });
+    assert.deepEqual([forced.updated, forced.unchanged], [1, 0]);
   });
 
   test("migration 018 marks cards imported earlier with reminders off in Versum, and nobody else", async () => {

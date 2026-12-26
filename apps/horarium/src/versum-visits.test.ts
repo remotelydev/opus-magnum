@@ -4,6 +4,7 @@ import { after, before, describe, test } from "node:test";
 import type { Db } from "./db.js";
 import { analyzeAfterImport } from "./import-batches.js";
 import { freshDb, TEST_DATABASE_URL } from "./test-db.js";
+import { oneChangeEach } from "./test-variants.js";
 import { importVisits, normalizeVisit, splitStaffName, type ExportedVisit } from "./versum-visits.js";
 
 const STAFF = [
@@ -194,6 +195,27 @@ describe("importVisits", { skip: !TEST_DATABASE_URL }, () => {
       /koniec pliku/,
     );
     assert.equal(await notes(2002), "opis");
+  });
+
+  test("any change in the Versum record is written", async () => {
+    const at = { start: "2025-06-02T10:00:00.000+02:00", end: "2025-06-02T10:30:00.000+02:00" };
+    const visit = { ...calendarVisit(3000, at), versions: "<p>1</p>" };
+    const deleted = deletedVisit(3001);
+    await importVisits(db, [visit, deleted], STAFF);
+    assert.equal((await importVisits(db, [visit, deleted], STAFF)).unchanged, 2);
+    let changes = 0;
+    for (const original of [visit, deleted]) {
+      for (const { change, record: changed } of oneChangeEach<ExportedVisit>(original)) {
+        const report = await importVisits(db, [changed], STAFF).catch(() => null); // a value the mapping cannot read
+        assert.notEqual(report?.unchanged, 1, change);
+        if (!report?.updated) continue;
+        changes++;
+        const { rows } = await db.query("SELECT data FROM import_raw WHERE entity = 'appointment' AND source_id = $1", [original.id]);
+        assert.deepEqual(rows[0].data, changed, change);
+        assert.equal((await importVisits(db, [original], STAFF)).updated, 1, `back from ${change}`);
+      }
+    }
+    assert.ok(changes > 300, String(changes));
   });
 
   test("ANALYZE after an import refreshes the statistics and never fails it", async () => {

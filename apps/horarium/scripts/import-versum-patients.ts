@@ -1,18 +1,22 @@
 // Import patients from the Versum export (NDJSON from scripts/versum/extract-patients.js).
 //
 //   pnpm --filter horarium import:versum-patients /path/to/versum-pacjenci-2026-11-22.ndjson
+//   pnpm --filter horarium import:versum-patients --force /path/to/versum-pacjenci-2026-11-22.ndjson
 //
 // Runs in one transaction: either every patient goes in or none does. Safe to run again (updates the
-// patients from the earlier run). Prints counts only, never patient data.
+// patients from the earlier run). Cards the import would not change are not rewritten; --force rewrites them too.
+// Prints counts only, never patient data.
 import { createReadStream } from "node:fs";
 import { createInterface } from "node:readline";
 import { createPool } from "../src/db.js";
 import { analyzeAfterImport } from "../src/import-batches.js";
 import { importVersumPatients, type VersumPatientRecord } from "../src/versum-patients.js";
 
-const file = process.argv[2];
+const args = process.argv.slice(2);
+const force = args.includes("--force");
+const file = args.find((a) => !a.startsWith("--"));
 if (!file) {
-  console.error("usage: import-versum-patients <versum-pacjenci-….ndjson>");
+  console.error("usage: import-versum-patients [--force] <versum-pacjenci-….ndjson>");
   process.exit(2);
 }
 
@@ -34,7 +38,7 @@ const pool = createPool();
 const client = await pool.connect();
 try {
   await client.query("BEGIN");
-  const result = await importVersumPatients(client, records(file));
+  const result = await importVersumPatients(client, records(file), { force });
   await client.query("COMMIT");
   // Not import_refs: statistics taken before it has any visits make Postgres look visits up by the wrong index,
   // and the visit import, which comes next, then slows down with every visit.

@@ -98,6 +98,8 @@ Copy the export files into `deploy/import/` (it is mounted read-only at `/import
 docker compose exec app ./node_modules/.bin/tsx scripts/import-versum-patients.ts /import/versum-pacjenci-YYYY-MM-DD.ndjson
 ```
 
+A repeated patient import writes only the cards that differ from Versum. `--force` rewrites every card.
+
 ```bash
 docker compose exec app ./node_modules/.bin/tsx scripts/import-versum-visits.ts /import
 ```

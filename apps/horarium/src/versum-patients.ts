@@ -212,11 +212,12 @@ async function unchangedCards(db: Queryable, cards: ReadCard[]): Promise<Map<num
 /**
  * Write the records. Re-running updates the patients imported earlier (Versum stays the source until
  * the switch), so run the final import before reception starts editing cards in Horarium.
- * A card that already holds these values is left alone, without a change-log entry.
+ * A card that already holds these values is left alone, without a change-log entry; with force it is rewritten too.
  */
 export async function importVersumPatients(
   db: Queryable,
   records: Iterable<VersumPatientRecord> | AsyncIterable<VersumPatientRecord>,
+  opts: { force?: boolean } = {},
 ): Promise<ImportResult> {
   const result: ImportResult = { created: 0, updated: 0, unchanged: 0, skipped: 0, referrals: 0, problems: [] };
   const referrals: [string, string][] = [];
@@ -230,7 +231,7 @@ export async function importVersumPatients(
       if (!rec?.id || rec.missing || !rec.fields) result.skipped++;
       else cards.push({ id: String(rec.id), rec, p: mapVersumPatient(rec) });
     }
-    const unchanged = await unchangedCards(db, cards);
+    const unchanged = opts.force ? new Map<number, number>() : await unchangedCards(db, cards);
     // Cards written since the check above: a patient listed twice in the file is compared too early.
     const written = new Set<number>();
     for (const [i, { id, rec, p }] of cards.entries()) {
@@ -301,7 +302,7 @@ export async function importVersumPatients(
       continue;
     }
     result.referrals++;
-    if (linked.get(patientId) === referrerId) continue;
+    if (!opts.force && linked.get(patientId) === referrerId) continue;
     await db.query("UPDATE patients SET referred_by_patient_id = $2 WHERE id = $1", [patientId, referrerId]);
     linked.set(patientId, referrerId);
   }
