@@ -19,8 +19,13 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - run: pnpm turbo run lint
 
+  # Horarium's tests are most of the time, so they are split across three runners. The other packages run on the first.
   test:
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3]
     services:
       postgres:
         image: postgres:16
@@ -45,4 +50,8 @@ jobs:
           node-version: 24.24.0
           cache: pnpm
       - run: pnpm install --frozen-lockfile
-      - run: pnpm turbo run test
+      - run: pnpm turbo run test --filter=horarium
+        env:
+          TEST_SHARD: ${{ matrix.shard }}/${{ strategy.job-total }}
+      - if: matrix.shard == 1
+        run: pnpm turbo run test --filter='!horarium'
