@@ -7,7 +7,7 @@ import type { FastifyInstance } from "fastify";
 import { buildApp } from "./app.js";
 import { createUser } from "./auth.js";
 import { createLoginLimiter } from "./login-limit.js";
-import type { Db } from "./db.js";
+import { visitOverlaps, type Db } from "./db.js";
 import { freshDb, TEST_DATABASE_URL } from "./test-db.js";
 
 const PASSWORD = "correct-horse-battery";
@@ -408,6 +408,74 @@ describe("horarium API", { skip: TEST_DATABASE_URL ? false : "TEST_DATABASE_URL 
     const day = await call("GET", "/api/appointments?site=turek&from=2026-12-03T00:00:00Z&to=2026-12-04T00:00:00Z", "recepcja.turek");
     const flag = (id: number) => day.body.find((v: { id: number }) => v.id === id).overlapAllowed;
     assert.deepEqual([flag(a.body.id), flag(b.body.id), flag(c.body.id)], [false, true, true]);
+  });
+
+  test("calendar range: only what overlaps it, long entries included, same start in order of id, any order of from and to", async () => {
+    const [{ id: staffId }] = (await db.query<{ id: number }>("INSERT INTO staff (name) VALUES ('Dr Zakres') RETURNING id")).rows;
+    const add = async (start: string, end: string, status = "booked") =>
+      (
+        await db.query<{ id: number }>(
+          `INSERT INTO appointments (site_id, staff_id, title, starts_at, ends_at, status, overlap_allowed)
+           VALUES ('turek', $1, 'Zakres', $2, $3, $4, true) RETURNING id`,
+          [staffId, `2027-02-${start}:00Z`, `2027-02-${end}:00Z`, status],
+        )
+      ).rows[0].id;
+    const long = await add("01T08:00", "04T08:00");
+    const before = await add("03T08:30", "03T09:00");
+    const first = await add("03T09:00", "03T10:00");
+    const second = await add("03T09:00", "03T09:30");
+    const cancelled = await add("03T09:00", "03T09:30", "cancelled");
+    await add("03T09:00", "03T09:30", "deleted");
+    const next = await add("03T10:00", "03T11:00");
+    // Rewritten rows move in the table; the order must not follow them.
+    await db.query("UPDATE appointments SET notes = 'x' WHERE id = $1", [first]);
+    const ids = async (from: string, to: string) => {
+      const res = await call("GET", `/api/appointments?site=all&staffId=${staffId}&from=2027-02-${from}:00Z&to=2027-02-${to}:00Z`, "recepcja.turek");
+      assert.equal(res.status, 200);
+      return res.body.map((a: { id: number }) => a.id);
+    };
+    assert.deepEqual(await ids("03T00:00", "04T00:00"), [long, before, first, second, cancelled, next]);
+    // A visit that ends when the range starts, or starts when it ends, is outside.
+    assert.deepEqual(await ids("03T09:00", "03T10:00"), [long, first, second, cancelled]);
+    // An empty or reversed range answers with the visits lasting through all of it.
+    assert.deepEqual(await ids("03T09:15", "03T09:15"), [long, first, second, cancelled]);
+    assert.deepEqual(await ids("03T09:45", "03T09:15"), [long, first]);
+    assert.deepEqual(await ids("03T09:00", "03T09:00"), [long]);
+    // The long entry holds its slot on its last day too.
+    const clash = await call("POST", "/api/appointments", "recepcja.turek", { siteId: "turek", staffId, startsAt: "2027-02-04T07:00:00Z", endsAt: "2027-02-04T07:30:00Z" });
+    assert.deepEqual([clash.status, clash.body.code], [409, "overlap"]);
+  });
+
+  test("visits in a time range are found through the index, not by reading them all", async () => {
+    const client = await db.connect();
+    try {
+      await client.query("BEGIN");
+      await client.query(
+        `INSERT INTO appointments (site_id, staff_id, title, starts_at, ends_at, overlap_allowed)
+         SELECT 'turek', (SELECT min(id) FROM staff), 'Indeks', t, t + interval '30 minutes', true
+           FROM generate_series('2020-01-01T08:00Z'::timestamptz, '2025-12-31T08:00Z', interval '8 hours') t`,
+      );
+      const { rows } = await client.query(`EXPLAIN SELECT 1 FROM appointments a WHERE ${visitOverlaps("$1", "$2")}`, ["2025-12-01T00:00Z", "2025-12-02T00:00Z"]);
+      assert.match(rows.map((r) => r["QUERY PLAN"]).join("\n"), /appointments_time_idx/);
+    } finally {
+      await client.query("ROLLBACK");
+      client.release();
+    }
+  });
+
+  test("one slot booked by many at once: exactly one gets it", async () => {
+    const [{ id: staffId }] = (await db.query<{ id: number }>("INSERT INTO staff (name) VALUES ('Dr Tłok') RETURNING id")).rows;
+    for (let round = 0; round < 5; round++) {
+      const startsAt = `2027-03-0${round + 1}T09:00:00Z`;
+      const endsAt = `2027-03-0${round + 1}T09:30:00Z`;
+      const answers = await Promise.all(
+        Array.from({ length: 3 }, () => call("POST", "/api/appointments", "recepcja.turek", { siteId: "turek", staffId, startsAt, endsAt })),
+      );
+      // Not "the others get 409": Postgres may end two inserts waiting for each other as a deadlock, which is a 500.
+      assert.equal(answers.filter((a) => a.status === 201).length, 1);
+      const { rowCount } = await db.query("SELECT 1 FROM appointments WHERE staff_id = $1 AND starts_at = $2", [staffId, startsAt]);
+      assert.equal(rowCount, 1);
+    }
   });
 
   test("doctors book and edit visits, add a patient while booking, still cannot manage the schedule", async () => {
