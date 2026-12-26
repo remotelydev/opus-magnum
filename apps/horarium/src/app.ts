@@ -373,8 +373,11 @@ export function buildApp(db: Db, opts: AppOptions = {}): FastifyInstance {
         reply.header("cache-control", path.startsWith(assets) ? "public, max-age=31536000, immutable" : "no-cache");
       },
     });
+    // The app's own addresses (/, /pacjenci, /kalendarz: no dot, not the API, not assets/) get the page at once.
+    // Asking for a file that isn't there and falling back makes Node warn about leaked listeners on every load.
+    const pagePath = /^(?!api\/|assets(\/|$))[^.]*$/;
     app.get<{ Params: { "*": string } }>("/*", { config: { access: "public" } }, (req, reply) =>
-      reply.sendFile(req.params["*"] || "index.html"),
+      reply.sendFile(pagePath.test(req.params["*"]) ? "index.html" : req.params["*"]),
     );
     app.setNotFoundHandler((req, reply) => {
       const asset = req.url.startsWith("/assets/");
