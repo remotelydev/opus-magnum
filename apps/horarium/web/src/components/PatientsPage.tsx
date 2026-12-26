@@ -3,7 +3,7 @@ import { Button } from "@opus-magnum/dentaplus-ui/components/button";
 import { StatusBadge } from "@opus-magnum/dentaplus-ui/components/status";
 import { Input, Label } from "@opus-magnum/dentaplus-ui/components/field";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
-import { api, ApiError, type Appointment, type Patient, type PatientCardDetails, type PatientListView, type PatientPage, type Service, type Site, type Staff } from "../lib/api.ts";
+import { api, ApiError, type Appointment, type Patient, type PatientCardDetails, type PatientCounts, type PatientListView, type PatientPage, type Service, type Site, type Staff } from "../lib/api.ts";
 import { ALL_SITES } from "../lib/sites.ts";
 import { formatMinutes, toClinicTime, todayInClinic } from "../lib/time.ts";
 import { BookingDialog } from "./BookingDialog.tsx";
@@ -108,6 +108,7 @@ export function PatientsPage({
   const [query, setQuery] = useState("");
   const [page, setPage] = useState(1);
   const [result, setResult] = useState<PatientPage | null>(null);
+  const [counts, setCounts] = useState<PatientCounts | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [reloadKey, setReloadKey] = useState(0);
@@ -136,7 +137,13 @@ export function PatientsPage({
     return () => clearTimeout(timer);
   }, [q]);
 
+  // A card opened straight away (from a visit or a link) does not load the list nobody sees. Once shown, the list
+  // stays and follows changes made on a card, so coming back to it shows it at once.
+  const [listShown, setListShown] = useState(selected === null);
+  if (selected === null && !listShown) setListShown(true);
+
   useEffect(() => {
+    if (!listShown) return;
     let current = true;
     setLoading(true);
     api
@@ -151,7 +158,21 @@ export function PatientsPage({
     return () => {
       current = false;
     };
-  }, [query, page, view, reloadKey]);
+  }, [listShown, query, page, view, reloadKey]);
+
+  // The numbers on the tabs: the same for every search and page, and slower than the list, so they come on their own.
+  // If they fail, the tabs simply go without (the list reports its own errors).
+  useEffect(() => {
+    if (!listShown) return;
+    let current = true;
+    api
+      .patientCounts()
+      .then((c) => current && setCounts(c))
+      .catch(() => {});
+    return () => {
+      current = false;
+    };
+  }, [listShown, view, reloadKey]);
 
   // The list and the card share one scroll area: a card opens at its top, and the list comes back where it was.
   const scroller = useRef<HTMLDivElement>(null);
@@ -240,7 +261,6 @@ export function PatientsPage({
 
         <div className={SEGMENTED} role="tablist" aria-label="Lista pacjentów">
           {LIST_TABS.map((t) => {
-            const n = t.view === "suspect" ? result?.counts.suspect : t.view === "archived" ? result?.counts.archived : undefined;
             return (
               <button
                 key={t.view}
@@ -254,7 +274,8 @@ export function PatientsPage({
                 className={segment(view === t.view)}
               >
                 {t.label}
-                {n !== undefined ? ` (${n})` : ""}
+                {/* Keeps its room while the number is on its way, so the tabs do not move. */}
+                {t.view !== "all" && <span className="min-w-[6ch] text-left tabular-nums">{counts && ` (${counts[t.view]})`}</span>}
               </button>
             );
           })}

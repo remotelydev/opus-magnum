@@ -314,6 +314,8 @@ export interface Attachment {
   /** Who added it in Horarium; null for files imported from Versum (those cannot be deleted). */
   addedById: number | null;
   addedByName: string | null;
+  /** The tile shows a small picture (`?thumbnail`) instead of the original. */
+  hasThumbnail?: boolean;
 }
 /** Largest file that can be added to a card (the server says the same). */
 export const MAX_ATTACHMENT_MB = 20;
@@ -395,8 +397,11 @@ export interface PatientPage {
   total: number;
   page: number;
   pageSize: number;
-  /** Sizes of the "Do archiwizacji" and "Zarchiwizowani" tabs, whatever the search. */
-  counts: { suspect: number; archived: number };
+}
+/** Sizes of the "Do archiwizacji" and "Zarchiwizowani" tabs, whatever the search. */
+export interface PatientCounts {
+  suspect: number;
+  archived: number;
 }
 export interface HistoryEntry {
   id: number;
@@ -857,7 +862,9 @@ export const api = {
   lookupPatients: (q: string) => request<PatientLookup[]>("GET", `/api/patients/lookup?${qs({ q })}`),
   searchPatients: (q: string) => request<PatientSummary[]>("GET", `/api/patients?${qs({ q, limit: 15 })}`),
   listPatients: (q: string, page: number, pageSize: number, view: PatientListView = "all") =>
-    request<PatientPage>("GET", `/api/patients/list?${qs({ q, page, pageSize, view })}`),
+    request<PatientPage>("GET", `/api/patients/list?${qs({ q, page, pageSize, view, counts: "false" })}`),
+  /** Slower than a page of the list, so the list does not wait for them. */
+  patientCounts: () => request<PatientCounts>("GET", "/api/patients/list/counts"),
   /** Admins: off the patient list ("Archiwizuj"), or back on it ("Przywróć"). Nothing is deleted. */
   archivePatient: (id: number) => request<{ ok: true }>("POST", `/api/patients/${id}/archive`),
   restorePatient: (id: number) => request<{ ok: true }>("DELETE", `/api/patients/${id}/archive`),
@@ -872,6 +879,9 @@ export const api = {
       `/api/patients/${patientId}/attachments?${qs({ name: file.name, type: file.type || undefined, description: description?.trim() || undefined })}`,
       file,
     ),
+  /** The small picture for the card's tile, kept beside the photo (JPEG). */
+  addThumbnail: (patientId: number, attachmentId: number, thumbnail: Blob) =>
+    request<{ ok: true }>("PUT", `/api/patients/${patientId}/attachments/${attachmentId}/thumbnail`, thumbnail),
   deleteAttachment: (patientId: number, attachmentId: number) =>
     request<{ ok: true }>("DELETE", `/api/patients/${patientId}/attachments/${attachmentId}`),
   addPhoneConsultation: (patientId: number, body: PhoneConsultationBody) =>
@@ -1010,8 +1020,12 @@ export const api = {
   treatmentPlanPrint: (planId: number) =>
     request<{ plan: TreatmentPlan; patient: PlanPrintPatient; dentalEntries: DentalEntry[] }>("GET", `/api/treatment-plans/${planId}/print`),
   treatmentPlan: (id: number) => request<TreatmentPlan>("GET", `/api/treatment-plans/${id}`),
+  /** One tab of "Plany leczenia", with how many active plans stand where (the numbers on the tabs). */
   treatmentPlanList: (state: PlanListState, days?: number) =>
-    request<TreatmentPlanRow[]>("GET", `/api/treatment-plans?${qs({ state, days })}`),
+    request<{ rows: TreatmentPlanRow[]; counts: Partial<Record<PlanListState, number>> }>(
+      "GET",
+      `/api/treatment-plans?${qs({ state, days, counts: "true" })}`,
+    ),
   createTreatmentPlan: (patientId: number, body: { title: string; staffId?: number | null; notes?: string | null; stages?: PlanStageInput[] }) =>
     request<{ id: number }>("POST", `/api/patients/${patientId}/treatment-plans`, body),
   updateTreatmentPlan: (id: number, body: { title?: string; staffId?: number | null; notes?: string | null; status?: PlanStatus; statusNote?: string | null }) =>

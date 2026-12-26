@@ -281,6 +281,53 @@ describe("treatment plans API", { skip: TEST_DATABASE_URL ? false : "TEST_DATABA
     assert.equal((await call("GET", "/api/treatment-plans?state=in_progress", "recepcja")).body[0].patientId, patientId);
   });
 
+  test("each plan gets its own stages, procedures and contacts, in order; counts come with any tab", async () => {
+    const add = async (title: string) =>
+      (await db.query("INSERT INTO treatment_plans (patient_id, title, created_at) VALUES ($1, $2, now() - interval '200 days') RETURNING id", [second, title]))
+        .rows[0].id as number;
+    const [a, empty, b] = [await add("A"), await add("Bez etapów"), await add("B")];
+    // Written interleaved and against their positions, so neither the ids nor the order of writing give the answer.
+    for (const position of [1, 0]) {
+      for (const plan of [b, a]) {
+        const stage = (
+          await db.query("INSERT INTO treatment_plan_stages (plan_id, position, name) VALUES ($1, $2, $3) RETURNING id", [plan, position, `${plan}-${position}`])
+        ).rows[0].id;
+        if (position === 1) continue; // the second stage stays empty
+        for (const i of [1, 0]) {
+          await db.query("INSERT INTO treatment_plan_items (stage_id, position, name) VALUES ($1, $2, $3)", [stage, i, `${plan}-${position}-${i}`]);
+        }
+      }
+    }
+    for (const [plan, note, ago] of [[a, "a stary", 2], [b, "b", 1], [a, "a nowy", 0]] as const) {
+      await db.query(
+        "INSERT INTO treatment_plan_contacts (plan_id, channel, outcome, note, at) VALUES ($1, 'phone', 'no_answer', $2, now() - make_interval(days => $3))",
+        [plan, note, ago],
+      );
+    }
+    const shape = async (id: number) => {
+      const p = (await call("GET", `/api/patients/${second}/treatment-plans`, "recepcja")).body.find((x: { id: number }) => x.id === id);
+      return {
+        stages: p.stages.map((s: { name: string; items: { name: string }[] }) => [s.name, s.items.map((i) => i.name)]),
+        contacts: p.contacts.map((c: { note: string }) => c.note),
+      };
+    };
+    for (const [id, contacts] of [[a, ["a nowy", "a stary"]], [b, ["b"]]] as const) {
+      assert.deepEqual(await shape(id), { stages: [[`${id}-0`, [`${id}-0-0`, `${id}-0-1`]], [`${id}-1`, []]], contacts });
+    }
+    assert.deepEqual(await shape(empty), { stages: [], contacts: [] });
+
+    // The tabs' numbers are the same from an open and a closed tab, and match the lists.
+    const active = (await call("GET", "/api/treatment-plans?state=active", "recepcja")).body as { state: string }[];
+    const expected: Record<string, number> = {};
+    for (const p of active) expected[p.state] = (expected[p.state] ?? 0) + 1;
+    for (const state of ["scheduled", "completed"]) {
+      const bare = (await call("GET", `/api/treatment-plans?state=${state}`, "recepcja")).body;
+      assert.ok(Array.isArray(bare), "without counts: the bare list, for pages opened before the update");
+      assert.deepEqual((await call("GET", `/api/treatment-plans?state=${state}&counts=true`, "recepcja")).body, { rows: bare, counts: expected });
+    }
+    await db.query("DELETE FROM treatment_plans WHERE id = ANY($1)", [[a, empty, b]]);
+  });
+
   test("a plan with history is cancelled, not deleted; every change is in the log", async () => {
     const [used] = (await call("GET", `/api/patients/${second}/treatment-plans`, "admin")).body;
     assert.equal((await call("DELETE", `/api/treatment-plans/${used.id}`, "lekarz")).status, 409);

@@ -45,18 +45,17 @@ export function decodeTrackPayload(buf: Buffer): TrackPayload {
     flights.push({ id, sampleOffset, sampleCount: sampleCountF, tStart, tEnd });
   }
 
-  const time = new Float32Array(sampleCount);
-  const lon = new Float32Array(sampleCount);
-  const lat = new Float32Array(sampleCount);
-  const alt = new Float32Array(sampleCount);
-
-  for (let i = 0; i < sampleCount; i++) time[i] = buf.readFloatLE(o + i * 4);
-  o += sampleCount * 4;
-  for (let i = 0; i < sampleCount; i++) lon[i] = buf.readFloatLE(o + i * 4);
-  o += sampleCount * 4;
-  for (let i = 0; i < sampleCount; i++) lat[i] = buf.readFloatLE(o + i * 4);
-  o += sampleCount * 4;
-  for (let i = 0; i < sampleCount; i++) alt[i] = buf.readFloatLE(o + i * 4);
+  // Copied, not viewed: `buf` may sit at any alignment and may be reused by its owner.
+  // The bytes go over as they are, so this needs a little-endian machine, like the format.
+  const readColumn = () => {
+    const column = new Float32Array(sampleCount);
+    o += buf.copy(new Uint8Array(column.buffer), 0, o, o + sampleCount * 4);
+    return column;
+  };
+  const time = readColumn();
+  const lon = readColumn();
+  const lat = readColumn();
+  const alt = readColumn();
 
   return { windowOrigin, flights, time, lon, lat, alt };
 }

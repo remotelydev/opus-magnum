@@ -8,12 +8,12 @@ import {
   EMPTY_PATIENT_FIELDS,
   isOverlap,
   type Patient,
-  type PatientLookup,
   type ScheduleBlock,
   type Service,
   type Site,
   type Staff,
 } from "../lib/api.ts";
+import { usePatientLookup } from "../lib/patient-lookup.ts";
 import { ALL_SITES, suggestSite } from "../lib/sites.ts";
 import { addDays, formatMinutes, fromClinicTime, parseHhmm, toClinicTime } from "../lib/time.ts";
 import { Modal } from "@opus-magnum/dentaplus-ui/components/modal";
@@ -469,23 +469,9 @@ export function PatientPicker({
   label?: string;
 }) {
   const [q, setQ] = useState("");
-  // null while searching; the same lookup as the calendar search, so people with the same name can be told apart.
-  const [results, setResults] = useState<PatientLookup[] | null>([]);
-
-  useEffect(() => {
-    if (q.trim().length < 2) {
-      setResults([]);
-      return;
-    }
-    setResults(null);
-    const timer = setTimeout(() => {
-      api
-        .lookupPatients(q.trim())
-        .then(setResults)
-        .catch(() => setResults([]));
-    }, 250);
-    return () => clearTimeout(timer);
-  }, [q]);
+  // The same lookup as the calendar search, so people with the same name can be told apart.
+  const { answer, stale } = usePatientLookup(q);
+  const results = answer?.rows;
 
   if (patient) {
     return (
@@ -523,12 +509,16 @@ export function PatientPicker({
         autoFocus
         autoComplete="off"
       />
-      {results === null && <p className="px-1 text-xs text-muted-foreground">Szukam…</p>}
-      {results?.length === 0 && q.trim().length >= 2 && (
+      {stale && !results?.length && q.trim().length >= 2 && <p className="px-1 text-xs text-muted-foreground">Szukam…</p>}
+      {!stale && answer?.error && <p className="px-1 text-xs text-destructive">Nie udało się wyszukać pacjentów.</p>}
+      {!stale && !answer?.error && results?.length === 0 && (
         <p className="px-1 text-xs text-muted-foreground">Nie ma takiego pacjenta.</p>
       )}
       {results && results.length > 0 && (
-        <ul className="max-h-64 divide-y divide-border overflow-auto rounded-md border border-border text-sm">
+        <ul
+          className="max-h-64 divide-y divide-border overflow-auto rounded-md border border-border text-sm transition-opacity inert:opacity-60 inert:delay-200"
+          inert={stale}
+        >
           {results.map((p) => (
             <li key={p.id}>
               <button

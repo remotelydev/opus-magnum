@@ -91,6 +91,30 @@ describe("podejrzani pacjenci i archiwizacja", { skip: TEST_DATABASE_URL ? false
     assert.equal((await list("&view=suspect&q=dudek")).total, 1);
   });
 
+  test("pages line up where the clean cards end and the suspicious ones begin", async () => {
+    // Three clean cards, then six suspicious: with 2 on a page the second one holds some of each.
+    const whole = (await list()).items;
+    for (const size of [1, 2, 3, 4]) {
+      const paged = [];
+      for (let page = 1; page <= Math.ceil(whole.length / size) + 1; page++) {
+        const { items, total } = (await call("recepcja", "GET", `/api/patients/list?pageSize=${size}&page=${page}`)).json();
+        assert.equal(total, 9);
+        paged.push(...items);
+      }
+      assert.deepEqual(paged, whole, `${size} on a page`);
+    }
+  });
+
+  test("the tab counts come on their own, and with the list for a browser tab left open from before", async () => {
+    const counts = await call("recepcja", "GET", "/api/patients/list/counts");
+    assert.deepEqual(counts.json(), { suspect: 6, archived: 0 });
+    assert.equal((await app.inject({ method: "GET", url: "/api/patients/list/counts" })).statusCode, 401);
+
+    const { counts: old, ...rest } = await list();
+    assert.deepEqual(old, counts.json());
+    assert.deepEqual(await list("&counts=false"), rest);
+  });
+
   test("only an admin archives; the patient leaves the list, keeps the card and can come back", async () => {
     assert.equal((await call("recepcja", "POST", `/api/patients/${ids.noVisit}/archive`)).statusCode, 403);
     assert.equal((await call("admin", "POST", `/api/patients/${ids.noVisit}/archive`)).statusCode, 200);
@@ -100,6 +124,7 @@ describe("podejrzani pacjenci i archiwizacja", { skip: TEST_DATABASE_URL ? false
     assert.equal(all.total, 8);
     assert.ok(!all.items.some((p: { id: number }) => p.id === ids.noVisit));
     assert.deepEqual(all.counts, { suspect: 5, archived: 1 });
+    assert.deepEqual((await call("recepcja", "GET", "/api/patients/list/counts")).json(), all.counts);
     const archived = await list("&view=archived");
     assert.deepEqual(archived.items.map((p: { id: number }) => p.id), [ids.noVisit]);
     assert.ok(archived.items[0].archivedAt);
