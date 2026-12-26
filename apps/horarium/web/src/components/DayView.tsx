@@ -2,7 +2,7 @@ import { Button } from "@opus-magnum/dentaplus-ui/components/button";
 import { CloseIcon } from "@opus-magnum/dentaplus-ui/components/close-icon";
 import { statusClasses } from "@opus-magnum/dentaplus-ui/components/status";
 import { calendar } from "@opus-magnum/dentaplus-ui/tokens";
-import { useEffect, useMemo, useRef, useState, type CSSProperties, type DragEvent } from "react";
+import { useEffect, useMemo, useRef, useState, type ComponentProps, type CSSProperties, type DragEvent } from "react";
 import { useOnChange } from "../lib/useOnChange.ts";
 import { useRestoredScroll } from "../lib/view-memory.ts";
 import { api, isOverlap, type Appointment, type ScheduleBlock, type Service, type Site, type Staff } from "../lib/api.ts";
@@ -93,9 +93,61 @@ interface Props {
 
 type Booking = { staffId: number; startMin: number; siteId: string | null; double?: boolean };
 /** `double`: the mouse is beside a visit, so a click books a second visit at that time. */
-type Hover = { key: string; startMin: number; double: boolean };
+type Hover = { startMin: number; double: boolean };
 /** `endMin`: only the end changes (the bottom edge dragged); the visit keeps its start, doctor and clinic. */
 type Move = { appt: Appointment; staffId: number; siteId: string; startMin: number; endMin?: number };
+
+// The click and the hover label use the same maths, so the time shown is the slot that opens.
+const minutesFromEvent = (e: { clientY: number; currentTarget: HTMLElement }) =>
+  slotAt(e.clientY - e.currentTarget.getBoundingClientRect().top, PX_PER_MIN);
+
+/**
+ * One column's box with the free slot under the mouse, as in Versum: its start time shows in the slot's top-left
+ * corner. Mouse only: touch screens have no hover and keep the plain tap-to-book. The slot is kept here and not in
+ * DayView, so a mouse move draws only this label again, not every visit of the day.
+ */
+function HoverColumn({
+  canEdit,
+  items,
+  gutter,
+  children,
+  ...box
+}: ComponentProps<"div"> & { canEdit: boolean; items: Parameters<typeof liveVisitAt>[0]; gutter: number }) {
+  const [hover, setHover] = useState<Hover | null>(null);
+  return (
+    <div
+      {...box}
+      onPointerMove={(e) => {
+        if (!canEdit || e.pointerType !== "mouse" || e.target !== e.currentTarget || e.buttons) {
+          if (hover) setHover(null);
+          return;
+        }
+        const startMin = minutesFromEvent(e);
+        const double = liveVisitAt(items, startMin);
+        if (hover?.startMin !== startMin || hover.double !== double) setHover({ startMin, double });
+      }}
+      onPointerLeave={() => setHover(null)}
+    >
+      {children}
+      {hover && (
+        <div
+          className="pointer-events-none absolute inset-x-0 rounded-sm bg-primary/10 px-1 text-[11px] font-medium leading-4 text-foreground ring-1 ring-inset ring-primary/40"
+          style={{ top: (hover.startMin - DAY_START_MIN) * PX_PER_MIN, height: SLOT_MIN * PX_PER_MIN }}
+          data-testid="hover-slot"
+        >
+          {hover.double ? (
+            // Beside a visit only the gutter shows: "+" there means a second visit at that time.
+            <span className="absolute inset-y-0 right-0 flex items-center justify-center text-primary" style={{ width: gutter }} title={`${formatMinutes(hover.startMin)}: druga wizyta w tym czasie`}>
+              +
+            </span>
+          ) : (
+            formatMinutes(hover.startMin)
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
 
 export function DayView({
   site,
@@ -133,9 +185,6 @@ export function DayView({
   const [moveBusy, setMoveBusy] = useState(false);
   const [moveError, setMoveError] = useState<string | null>(null);
   const [moveConflict, setMoveConflict] = useState(false);
-  /** The free slot under the mouse, as in Versum: its start time shows in the slot's top-left corner.
-   *  Mouse only: touch screens have no hover and keep the plain tap-to-book. */
-  const [hover, setHover] = useState<Hover | null>(null);
   const dragOffsetMin = useRef(0);
   // The bottom edge of a visit dragged: the same question as after a move, with the new end.
   const resize = useVisitResize(PX_PER_MIN, (appt, endMin) => {
@@ -143,7 +192,7 @@ export function DayView({
     setMoveConflict(false);
     setMove({ appt, staffId: appt.staffId, siteId: appt.siteId, startMin: toClinicTime(appt.startsAt).minutes, endMin });
   });
-  const { peek, bind: peekAt, hide: hidePeek } = useVisitPeek();
+  const { card: peekCard, bind: peekAt, hide: hidePeek } = useVisitPeek();
   const scroller = useRef<HTMLDivElement>(null);
   // Back from the patient card ("Powróć"): the calendar scrolled where it was.
   const restored = useRestoredScroll(scroller, "calendar-day", columns.length > 0);
@@ -198,10 +247,6 @@ export function DayView({
     return map;
   }, [columns, appointments, schedules, showCancelled]);
 
-
-  // The click and the hover label use the same maths, so the time shown is the slot that opens.
-  const minutesFromEvent = (e: { clientY: number; currentTarget: HTMLElement }) =>
-    slotAt(e.clientY - e.currentTarget.getBoundingClientRect().top, PX_PER_MIN);
 
   // A drop only proposes the move; the dialog asks before anything changes.
   const onDrop = (e: DragEvent<HTMLDivElement>, column: CalendarColumn) => {
@@ -443,8 +488,11 @@ export function DayView({
               // plain (the header says "bez grafiku"), since nothing is known to be outside the hours.
               const hasHours = col.blocks.some((b) => b.kind === "work");
               return (
-                <div
+                <HoverColumn
                   key={c.key}
+                  canEdit={canEdit}
+                  items={items}
+                  gutter={gutter}
                   className={`${COLUMN} relative mt-2 border-l border-border ${compact ? "" : "snap-start"} ${hasHours ? "calendar-off-hours" : "bg-calendar-on"}`}
                   // The hatching outside the hours in the doctor's colour, as the clinic asked (not grey).
                   style={{ "--staff-color": color } as CSSProperties}
@@ -453,16 +501,6 @@ export function DayView({
                     const startMin = minutesFromEvent(e);
                     setBooking({ staffId: s.id, startMin, siteId: c.siteId ?? (all ? null : site), double: liveVisitAt(items, startMin) });
                   }}
-                  onPointerMove={(e) => {
-                    if (!canEdit || e.pointerType !== "mouse" || e.target !== e.currentTarget || e.buttons) {
-                      if (hover) setHover(null);
-                      return;
-                    }
-                    const startMin = minutesFromEvent(e);
-                    const double = liveVisitAt(items, startMin);
-                    if (hover?.key !== c.key || hover.startMin !== startMin || hover.double !== double) setHover({ key: c.key, startMin, double });
-                  }}
-                  onPointerLeave={() => setHover(null)}
                   onDragOver={(e) => canEdit && e.preventDefault()}
                   onDrop={(e) => onDrop(e, c)}
                   data-testid={`column-${c.key}`}
@@ -497,22 +535,6 @@ export function DayView({
                   })}
                   <GridLines pxPerMinute={PX_PER_MIN} />
                   <NowLine date={date} pxPerMinute={PX_PER_MIN} />
-                  {hover?.key === c.key && (
-                    <div
-                      className="pointer-events-none absolute inset-x-0 rounded-sm bg-primary/10 px-1 text-[11px] font-medium leading-4 text-foreground ring-1 ring-inset ring-primary/40"
-                      style={{ top: (hover.startMin - DAY_START_MIN) * PX_PER_MIN, height: SLOT_MIN * PX_PER_MIN }}
-                      data-testid="hover-slot"
-                    >
-                      {hover.double ? (
-                        // Beside a visit only the gutter shows: "+" there means a second visit at that time.
-                        <span className="absolute inset-y-0 right-0 flex items-center justify-center text-primary" style={{ width: gutter }} title={`${formatMinutes(hover.startMin)}: druga wizyta w tym czasie`}>
-                          +
-                        </span>
-                      ) : (
-                        formatMinutes(hover.startMin)
-                      )}
-                    </div>
-                  )}
                   {placed.map(({ item: { a, startMin, endMin, live }, top, height, left, width }) => (
                     <button
                       key={a.id}
@@ -580,14 +602,14 @@ export function DayView({
                       )}
                     </button>
                   ))}
-                </div>
+                </HoverColumn>
               );
             })}
           </div>
         </div>
       </div>
       <VisitPeekCard
-        peek={peek}
+        ref={peekCard}
         staffName={columns.length > 1 ? staffName : undefined}
         siteName={all ? (id) => siteName(sites, id) : undefined}
       />

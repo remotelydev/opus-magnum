@@ -124,7 +124,7 @@ export function WeekView({
     setMoveConflict(false);
     setMove({ appt, date: start.date, startMin: start.minutes, siteId: appt.siteId, endMin });
   });
-  const { peek, bind: peekAt, hide: hidePeek } = useVisitPeek();
+  const { card: peekCard, bind: peekAt, hide: hidePeek } = useVisitPeek();
   const scroller = useRef<HTMLDivElement>(null);
   // Back from the patient card ("Powróć"): the calendar scrolled where it was.
   const restored = useRestoredScroll(scroller, "calendar-week");
@@ -468,7 +468,7 @@ export function WeekView({
           </div>
         </div>
       </div>
-      <VisitPeekCard peek={peek} siteName={(id) => siteName(sites, id)} />
+      <VisitPeekCard ref={peekCard} siteName={(id) => siteName(sites, id)} />
       {selectedAppt && (
         <AppointmentPanel
           // A new term refreshes the panel's time and length fields too.
