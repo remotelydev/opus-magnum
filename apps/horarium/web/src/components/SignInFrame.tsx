@@ -7,7 +7,7 @@ import { ThemeToggle } from "./ThemeToggle.tsx";
  * Every screen before the app itself: signing in, the code, a new account. The form on one side; on a wide
  * screen the dial of hours the app is named after on the other.
  */
-export function SignInFrame({ children, onSubmit, wide }: { children: ReactNode; onSubmit?: (e: FormEvent) => void; wide?: boolean }) {
+export function SignInFrame({ children, onSubmit, wide }: { children: ReactNode; onSubmit?: (e: FormEvent<HTMLFormElement>) => void; wide?: boolean }) {
   return (
     <main className="relative flex h-full bg-surface">
       <div className="relative hidden flex-1 items-center justify-center overflow-hidden bg-brand p-12 text-brand-foreground lg:flex print:hidden">
