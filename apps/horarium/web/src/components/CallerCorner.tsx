@@ -58,6 +58,7 @@ export function watchCalls(onCalls: (calls: LiveCall[], demo?: boolean) => void)
       if (stream.readyState !== EventSource.CLOSED) return;
       // Random, so the desks do not all come back at the same moment.
       const longest = Math.min(RETRY_LAST_MS, RETRY_FIRST_MS * 2 ** refused++);
+      clearTimeout(retry); // One retry at a time, also when a stream reports its end twice.
       retry = setTimeout(open, longest * (0.4 + 0.6 * Math.random()));
     };
   };
