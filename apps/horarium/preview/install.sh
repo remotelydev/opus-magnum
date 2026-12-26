@@ -60,4 +60,4 @@ launchctl bootstrap "gui/$(id -u)" "$PLIST"
 
 echo "Installed. The first build takes a few minutes; a notification appears when it is ready."
 echo "Address:  http://127.0.0.1:8791"
-echo "Logins:   recepcja / admin, $(cat "$STATE/.env")"
+echo "Logins:   recepcja / admin, password: CLINIC_PASSWORD in $STATE/.env"
