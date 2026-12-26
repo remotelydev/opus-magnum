@@ -33,18 +33,18 @@ describe("visit changes (stream)", { skip: TEST_DATABASE_URL ? false : "TEST_DAT
   const text: Record<string, string> = {};
   const open: ReturnType<typeof request>[] = [];
 
-  const signals = (role: string) => text[role].split("event: visits\ndata: changed\n\n").length - 1;
+  const signals = (role: string, event = "visits") => text[role].split(`event: ${event}\ndata: changed\n\n`).length - 1;
   const until = async (what: () => boolean | Promise<boolean>, ms = 5000) => {
     for (const end = Date.now() + ms; Date.now() < end; await new Promise((r) => setTimeout(r, 10))) if (await what()) return;
     assert.fail("did not happen in time");
   };
   /** Runs `write` and returns how many signals each role got, once a possible merged one has had its time too. */
-  const during = async (write: () => Promise<unknown>) => {
+  const during = async (write: () => Promise<unknown>, event = "visits") => {
     await new Promise((r) => setTimeout(r, MERGE_MS + 100));
-    const was = ROLES.map(signals);
+    const was = ROLES.map((role) => signals(role, event));
     await write();
     await new Promise((r) => setTimeout(r, MERGE_MS + 200));
-    return ROLES.map((role, i) => signals(role) - was[i]);
+    return ROLES.map((role, i) => signals(role, event) - was[i]);
   };
   const insert = (hour: number) =>
     db.query(
@@ -108,6 +108,33 @@ describe("visit changes (stream)", { skip: TEST_DATABASE_URL ? false : "TEST_DAT
     );
   });
 
+  test("a request or a patient's text tells those who may read them, never doctors, and reloads no calendar", async () => {
+    const desk = ROLES.map((role) => (role === "doctor" ? 0 : 1));
+    const none = ROLES.map(() => 0);
+    const writes = [
+      "INSERT INTO bot_requests (site_id, category, name, phone) SELECT 'turek', 'callback', 'Nieodebrane', '+48600111222' FROM generate_series(1, 20)",
+      "UPDATE bot_requests SET handled_at = now(), outcome = 'called'",
+      "INSERT INTO sms_inbox (phone, body, received_at, outcome) VALUES ('+48600111222', 'Kiedy?', now(), 'unmatched')",
+      "UPDATE sms_inbox SET handled_at = now()",
+    ];
+    const visits = ROLES.map((role) => signals(role));
+    for (const sql of writes) assert.deepEqual(await during(() => db.query(sql), "requests"), desk, sql);
+    assert.deepEqual(ROLES.map((role) => signals(role)), visits);
+    assert.equal(text.doctor.includes("requests"), false);
+    // What each edit of a visit runs, mostly in vain.
+    assert.deepEqual(await during(() => db.query("UPDATE bot_requests SET outcome = 'booked' WHERE id = -1"), "requests"), none);
+    assert.deepEqual(await during(() => insert(12), "requests"), none);
+    await db.query("DELETE FROM appointments");
+    // Whoever hears of a request may read it, and the other way round.
+    for (const role of ROLES) {
+      const token = (await app.inject({ method: "POST", url: "/api/auth/login", payload: { login: role, password: PASSWORD } })).json().token;
+      const headers = { authorization: `Bearer ${token}` };
+      for (const url of ["/api/bot-requests", "/api/bot-requests/count", "/api/sms-reminders/count"]) {
+        assert.equal((await app.inject({ url, headers })).statusCode, role === "doctor" ? 403 : 200, `${role} ${url}`);
+      }
+    }
+  });
+
   test("nothing before the commit, nothing after a rollback", async () => {
     const none = ROLES.map(() => 0);
     const client = await db.connect();
@@ -133,10 +160,11 @@ describe("visit changes (stream)", { skip: TEST_DATABASE_URL ? false : "TEST_DAT
   test("a lost listening connection comes back, tells what may have been missed, and writes go on meanwhile", async () => {
     const [pid] = await listening();
     const was = signals("doctor");
+    const requests = signals("reception", "requests");
     await db.query("SELECT pg_terminate_backend($1)", [pid]);
     await insert(9);
     await until(async () => (await listening()).some((p) => p !== pid));
-    await until(() => signals("doctor") > was);
+    await until(() => signals("doctor") > was && signals("reception", "requests") > requests);
     assert.deepEqual(await during(() => insert(10)), ROLES.map(() => 1));
   });
 });

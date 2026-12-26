@@ -4,7 +4,7 @@ import { api, STATUS_LABEL, type PatientLookup, type Site } from "../lib/api.ts"
 import { formatCaller, formatDuration, lookupDigits, ringKey, shownCalls, type LiveCall } from "../lib/live-calls.ts";
 import { ALL_SITES, siteColor, siteName } from "../lib/sites.ts";
 import { toClinicTime } from "../lib/time.ts";
-import { visitsChanged } from "../lib/visit-changes.ts";
+import { requestsChanged, visitsChanged } from "../lib/visit-changes.ts";
 
 const visitFmt = new Intl.DateTimeFormat("pl-PL", {
   timeZone: "Europe/Warsaw",
@@ -28,7 +28,8 @@ export const FORGET_MS = 60_000;
  * a call anyway, and the server sends the current calls as soon as the stream opens. The browser reconnects a
  * dropped stream by itself, but not a refused one (session ended, server restarting).
  *
- * The same stream says when visits changed, to every role; the server sends calls to reception only.
+ * The same stream says when visits changed, to every role; the server sends calls to reception only, and
+ * "requests changed" to all but doctors.
  */
 export function watchCalls(onCalls: (calls: LiveCall[], demo?: boolean) => void): () => void {
   let source: EventSource | undefined;
@@ -45,6 +46,7 @@ export function watchCalls(onCalls: (calls: LiveCall[], demo?: boolean) => void)
     source = stream;
     stream.onopen = () => (refused = 0);
     stream.addEventListener("visits", visitsChanged);
+    stream.addEventListener("requests", requestsChanged);
     stream.onmessage = (e) => {
       clearTimeout(forget);
       try {

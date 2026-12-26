@@ -7,7 +7,7 @@
 // the card is looked up by the browser with the user's own session.
 //
 // The same stream tells every signed-in browser that visits changed (src/visit-changes.ts), so a tab holds one
-// request, not two. Calls go to reception only.
+// request, not two. Calls go to reception only, "requests changed" to those who may read the requests.
 import type { FastifyInstance, FastifyReply, FastifyRequest, preHandlerAsyncHookHandler } from "fastify";
 import { sameSecret } from "./bot.js";
 import type { Db } from "./db.js";
@@ -101,7 +101,9 @@ export interface LiveCallOptions {
   staff: preHandlerAsyncHookHandler;
   /** Whether this login's stream carries the calls; the same roles as `desk`. */
   seesCalls: (req: FastifyRequest) => boolean;
-  /** false: no "visits changed" signals, the calendars only refresh every 30 s. */
+  /** Whether this login may read the bot's requests and patients' texts, so its stream says when they changed. */
+  seesRequests: (req: FastifyRequest) => boolean;
+  /** false: no "visits changed" or "requests changed" signals, the screens only refresh every 20-30 s. */
   liveCalendar?: boolean;
   /** The Mac preview only: a button that plays a made-up call, as there is no phone system there. */
   demo?: boolean;
@@ -109,9 +111,10 @@ export interface LiveCallOptions {
 
 export function registerLiveCalls(app: FastifyInstance, db: Db, calls: LiveCalls, opts: LiveCallOptions) {
   const visits = new VisitChanges();
+  const requests = new VisitChanges();
   let stopListening: (() => void) | undefined;
   app.addHook("onListen", async () => {
-    if (opts.liveCalendar !== false) stopListening = listenForVisitChanges(db, visits, app.log);
+    if (opts.liveCalendar !== false) stopListening = listenForVisitChanges(db, visits, requests, app.log);
   });
   app.addHook("onClose", async () => stopListening?.());
 
@@ -146,7 +149,7 @@ export function registerLiveCalls(app: FastifyInstance, db: Db, calls: LiveCalls
     },
   );
 
-  // The browser's stream: every change of a call sends the whole (short) list; "visits" only says they changed.
+  // The browser's stream: every change of a call sends the whole (short) list; "visits" and "requests" only say they changed.
   app.get("/api/calls/stream", { config: { access: "staff" }, preHandler: opts.staff }, async (req: FastifyRequest, reply: FastifyReply) => {
     reply.hijack();
     const res = reply.raw;
@@ -161,6 +164,7 @@ export function registerLiveCalls(app: FastifyInstance, db: Db, calls: LiveCalls
     const send = (list: LiveCall[]) => res.write(`data: ${JSON.stringify({ calls: list, demo: Boolean(opts.demo) })}\n\n`);
     res.write("retry: 2000\n\n");
     const unsubscribe = [visits.subscribe(() => res.write("event: visits\ndata: changed\n\n"))];
+    if (opts.seesRequests(req)) unsubscribe.push(requests.subscribe(() => res.write("event: requests\ndata: changed\n\n")));
     if (opts.seesCalls(req)) {
       send(calls.list());
       unsubscribe.push(calls.subscribe(send));
