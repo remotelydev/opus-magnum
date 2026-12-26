@@ -1,4 +1,5 @@
 import { join, sep } from "node:path";
+import { OneLinePerRequest } from "./request-log.js";
 import { policedFastify, tagGuard } from "./route-policy.js";
 import fastifyStatic from "@fastify/static";
 import { type FastifyInstance, type FastifyReply, type FastifyRequest } from "fastify";
@@ -351,6 +352,7 @@ const LOG_SERIALIZERS = {
 export function buildApp(db: Db, opts: AppOptions = {}): FastifyInstance {
   const app = policedFastify({
     logger: opts.logger ? { serializers: LOG_SERIALIZERS, stream: opts.logStream } : false,
+    logController: new OneLinePerRequest(),
     ...(opts.trustProxy ? { trustProxy: opts.trustProxy } : {}),
   });
   const limiter = opts.loginLimiter ?? createLoginLimiter();
