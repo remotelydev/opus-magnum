@@ -320,12 +320,17 @@ function LoggedIn({ user, logout }: { user: User; logout: () => Promise<void> })
     const refresh = () => {
       refreshBotCount();
       refreshSmsCount();
-      refreshFeedbackCount();
     };
     refresh();
     if (!desk) return;
     return poll(refresh, 30_000);
-  }, [desk, view, refreshBotCount, refreshSmsCount, refreshFeedbackCount]);
+  }, [desk, view, refreshBotCount, refreshSmsCount]);
+  // Posts and replies are rare, so this count is asked for less often than the two above.
+  useEffect(() => {
+    refreshFeedbackCount();
+    if (!desk) return;
+    return poll(refreshFeedbackCount, 5 * 60_000);
+  }, [desk, view, refreshFeedbackCount]);
 
   useEffect(() => {
     if (!menuOpen) return;
