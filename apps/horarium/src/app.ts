@@ -333,7 +333,7 @@ export interface AppOptions {
   trustProxy?: string;
   /** Calls ringing at reception ("Kto dzwoni"); tests pass their own. */
   liveCalls?: LiveCalls;
-  /** Open calendars learn at once that visits changed; false (LIVE_CALENDAR=off): only every 30 s. */
+  /** Open calendars and reception's lists learn at once of a change; false (LIVE_CALENDAR=off): only every 20-30 s. */
   liveCalendar?: boolean;
   /** The Mac preview: a button plays a made-up call (PHONE_DEMO=on). */
   callDemo?: boolean;
@@ -526,6 +526,7 @@ export function buildApp(db: Db, opts: AppOptions = {}): FastifyInstance {
     key: opts.botKey ?? null,
     desk: guard(["reception"]),
     staff: guard(ALL),
+    seesRequests: (req) => WRITE_ROLES.includes(req.user!.role),
     demo: opts.callDemo,
     liveCalendar: opts.liveCalendar,
   });

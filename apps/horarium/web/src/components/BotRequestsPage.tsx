@@ -1,8 +1,9 @@
 import { Button } from "@opus-magnum/dentaplus-ui/components/button";
 import { StatusBadge } from "@opus-magnum/dentaplus-ui/components/status";
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { api, type BotRequest, type Site } from "../lib/api.ts";
 import { toClinicTime } from "../lib/time.ts";
+import { useRequestsChanged } from "../lib/visit-changes.ts";
 
 const timeFmt = new Intl.DateTimeFormat("pl-PL", { timeZone: "Europe/Warsaw", weekday: "short", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
 const when = (iso: string) => timeFmt.format(new Date(iso));
@@ -29,31 +30,34 @@ export function BotRequestsPage({
   const [data, setData] = useState<{ open: BotRequest[]; handled: BotRequest[] } | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState<number | null>(null);
-  const [reloadKey, setReloadKey] = useState(0);
+  const asked = useRef(0);
 
-  useEffect(() => {
-    let current = true;
-    api
+  /** Only the newest answer counts: an older one can come back later. */
+  const load = useCallback(() => {
+    const own = ++asked.current;
+    return api
       .botRequests()
-      .then((r) => current && (setData(r), setError(null)))
-      .catch((e: Error) => current && setError(e.message));
-    return () => {
-      current = false;
-    };
-  }, [reloadKey]);
-
-  // New calls show up without a reload while the list is open.
-  useEffect(() => {
-    const timer = setInterval(() => setReloadKey((k) => k + 1), 20_000);
-    return () => clearInterval(timer);
+      .then((r) => own === asked.current && (setData(r), setError(null)))
+      .catch((e: Error) => own === asked.current && setError(e.message));
   }, []);
+
+  // New calls show up without a reload while the list is open: at once when the server says so, else in 20 s.
+  useEffect(() => {
+    void load();
+    const timer = setInterval(load, 20_000);
+    return () => {
+      clearInterval(timer);
+      asked.current++;
+    };
+  }, [load]);
+  useRequestsChanged(load);
 
   const handle = async (r: BotRequest, outcome: "called" | "dismissed" | "open") => {
     setBusy(r.id);
     setError(null);
     try {
       await api.handleBotRequest(r.id, outcome);
-      setReloadKey((k) => k + 1);
+      void load();
       onCountChanged?.();
     } catch (e) {
       setError((e as Error).message);

@@ -18,7 +18,7 @@ The first run creates `deploy/.env` with a random database password and a backup
 
 `install.sh` also adds `HORARIUM_TOTP_KEY` (encrypts the authenticator-app secrets) to `deploy/.env` when it is missing. Keep a copy of the key next to `RESTIC_PASSWORD`: it is not in the database backups, and without it everyone has to set up the app again.
 
-Calendars show a change made elsewhere at once. To go back to a refresh every 30 s only, put `LIVE_CALENDAR=off` in `deploy/.env` and run `deploy/install.sh --no-pull` (restarts the installed version).
+Calendars show a change made elsewhere at once, and reception's lists a missed call, a bot's request or a patient's text. To go back to a refresh every 20-30 s only, put `LIVE_CALENDAR=off` in `deploy/.env` and run `deploy/install.sh --no-pull` (restarts the installed version).
 
 From another computer with ssh access, one command does the update and returns when it is over (no polling; the exit code tells whether it worked):
 

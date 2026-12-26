@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { afterEach, beforeEach, mock, test } from "node:test";
-import { onVisitsChanged, SPREAD_MS, visitsChanged } from "./visit-changes.ts";
+import { onVisitsChanged, requestsChanged, SPREAD_MS, visitsChanged } from "./visit-changes.ts";
 
 beforeEach(() => mock.timers.enable({ apis: ["setTimeout"] }));
 afterEach(() => mock.timers.reset());
@@ -48,4 +48,13 @@ test("a failed reload does not stop the next one; nothing after stop", async () 
   visitsChanged();
   mock.timers.tick(SPREAD_MS);
   assert.equal(n, 2);
+});
+
+test("a request reloads no calendar", () => {
+  let n = 0;
+  const stop = onVisitsChanged(() => n++);
+  requestsChanged();
+  mock.timers.tick(SPREAD_MS);
+  assert.equal(n, 0);
+  stop();
 });

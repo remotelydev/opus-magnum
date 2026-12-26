@@ -5,6 +5,7 @@ import { useRemembered, useRestoredScroll } from "../lib/view-memory.ts";
 import { renderSmsText, smsLength, type SmsTextKey } from "../../../src/sms-texts.ts";
 import { api, SMS_REMINDER_LABEL, type Site, type SmsReminderSettings, type SmsRemindersOverview, type SmsTextEntry } from "../lib/api.ts";
 import { toClinicTime } from "../lib/time.ts";
+import { useRequestsChanged } from "../lib/visit-changes.ts";
 import { TimeInput } from "./SizedInput.tsx";
 import { SmsLog } from "./SmsLog.tsx";
 
@@ -64,17 +65,21 @@ export function SmsRemindersPage({
   }, []);
   useEffect(load, [load]);
   // New answers and unanswered reminders arrive while the page is open: refresh the lists every half
-  // minute, like the number in the menu, so reception does not have to reload. Settings and texts keep
+  // minute and at once after a patient's text, like the number in the menu, so reception does not have to reload. Settings and texts keep
   // their objects, so an admin's unsaved edits in those forms are not reset.
-  useEffect(() => {
-    const timer = setInterval(() => {
+  const refresh = useCallback(
+    () =>
       api
         .smsReminders()
         .then((fresh) => setData((prev) => (prev ? { ...fresh, settings: prev.settings, texts: prev.texts, preview: prev.preview } : fresh)))
-        .catch(() => {});
-    }, 30_000);
+        .catch(() => {}),
+    [],
+  );
+  useEffect(() => {
+    const timer = setInterval(refresh, 30_000);
     return () => clearInterval(timer);
-  }, []);
+  }, [refresh]);
+  useRequestsChanged(refresh);
 
   const siteName = (id: string) => sites.find((s) => s.id === id)?.name ?? id;
   const open = (siteId: string, startsAt: string, id: number) => onOpenVisit(siteId, toClinicTime(startsAt).date, id);

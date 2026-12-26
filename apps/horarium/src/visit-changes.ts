@@ -1,6 +1,7 @@
 // Tells the open calendars that visits or working hours changed, so they fetch them again at once. The signal
 // comes from Postgres (migration 044) and says nothing else: what changed is read through the usual guarded
 // routes. When it fails in any way, the calendars still refresh every 30 s.
+// The same goes for reception's requests: missed calls, the phone bot's requests, patients' texts (migration 045).
 import type { FastifyBaseLogger } from "fastify";
 import pg from "pg";
 import type { Db } from "./db.js";
@@ -41,7 +42,7 @@ export class VisitChanges {
  * Listens on a connection of its own (not one of the pool's, which requests need) and opens it again when it
  * drops. Returns the way to stop.
  */
-export function listenForVisitChanges(db: Db, changes: VisitChanges, log: FastifyBaseLogger): () => void {
+export function listenForVisitChanges(db: Db, visits: VisitChanges, requests: VisitChanges, log: FastifyBaseLogger): () => void {
   let client: pg.Client;
   let retry: ReturnType<typeof setTimeout> | undefined;
   let stopped = false;
@@ -56,19 +57,22 @@ export function listenForVisitChanges(db: Db, changes: VisitChanges, log: Fastif
       lost = true;
       missed = true;
       const delay = Math.min(RETRY_LAST_MS, RETRY_FIRST_MS * 2 ** failures++);
-      log.warn({ err, delay }, "visit changes: connection lost, calendars refresh every 30 s until it is back");
+      log.warn({ err, delay }, "visit changes: connection lost, screens refresh every 20-30 s until it is back");
       own.end().catch(() => {});
       retry = setTimeout(connect, delay);
     };
     own.on("error", again);
     own.on("end", () => again());
-    own.on("notification", () => changes.changed());
+    own.on("notification", ({ payload }) => (payload === "requests" ? requests : visits).changed());
     try {
       await own.connect();
       await own.query("LISTEN visits_changed");
       failures = 0;
       // Something may have changed while nobody listened.
-      if (missed) changes.changed();
+      if (missed) {
+        visits.changed();
+        requests.changed();
+      }
       missed = false;
     } catch (error) {
       again(error as Error);

@@ -9,7 +9,8 @@
 //
 // The same stream tells reception's browsers that visits changed (src/visit-changes.ts), so a tab holds one
 // request, not two. No other role may open it: a doctor must get nothing about callers, not even the stream.
-// The other roles hold /api/visits/stream instead, which says only that visits changed.
+// The other roles hold /api/visits/stream instead, which says nothing about calls.
+// Both also say "requests changed" to the roles that may read the requests: a doctor hears of visits only.
 import type { FastifyInstance, FastifyReply, FastifyRequest, preHandlerAsyncHookHandler } from "fastify";
 import { sameSecret } from "./bot.js";
 import type { Db } from "./db.js";
@@ -101,7 +102,9 @@ export interface LiveCallOptions {
   desk: preHandlerAsyncHookHandler;
   /** Everyone signed in: who may hear that visits changed. */
   staff: preHandlerAsyncHookHandler;
-  /** false: no "visits changed" signals, the calendars only refresh every 30 s. */
+  /** Whether this login may read the bot's requests and patients' texts, so its stream says when they changed. */
+  seesRequests: (req: FastifyRequest) => boolean;
+  /** false: no "visits changed" or "requests changed" signals, the screens only refresh every 20-30 s. */
   liveCalendar?: boolean;
   /** The Mac preview only: a button that plays a made-up call, as there is no phone system there. */
   demo?: boolean;
@@ -109,9 +112,10 @@ export interface LiveCallOptions {
 
 export function registerLiveCalls(app: FastifyInstance, db: Db, calls: LiveCalls, opts: LiveCallOptions) {
   const visits = new VisitChanges();
+  const requests = new VisitChanges();
   let stopListening: (() => void) | undefined;
   app.addHook("onListen", async () => {
-    if (opts.liveCalendar !== false) stopListening = listenForVisitChanges(db, visits, app.log);
+    if (opts.liveCalendar !== false) stopListening = listenForVisitChanges(db, visits, requests, app.log);
   });
   app.addHook("onClose", async () => stopListening?.());
 
@@ -175,20 +179,25 @@ export function registerLiveCalls(app: FastifyInstance, db: Db, calls: LiveCalls
     open.add(end);
     req.raw.on("close", done);
   };
-  const tellVisits = (res: FastifyReply["raw"]) => visits.subscribe(() => res.write("event: visits\ndata: changed\n\n"));
+  /** What both streams say: that visits changed and, to a login that may read them, that requests did. */
+  const tellChanges = (req: FastifyRequest, res: FastifyReply["raw"]) => {
+    const stops = [visits.subscribe(() => res.write("event: visits\ndata: changed\n\n"))];
+    if (opts.seesRequests(req)) stops.push(requests.subscribe(() => res.write("event: requests\ndata: changed\n\n")));
+    return stops;
+  };
 
-  // Reception's stream: every change of a call sends the whole (short) list; "visits" only says they changed.
+  // Reception's stream: every change of a call sends the whole (short) list; "visits" and "requests" only say they changed.
   app.get("/api/calls/stream", { config: { access: "staff" }, preHandler: opts.desk }, async (req, reply) => {
     stream(req, reply, (res) => {
       const send = (list: LiveCall[]) => res.write(`data: ${JSON.stringify({ calls: list, demo: Boolean(opts.demo) })}\n\n`);
       send(calls.list());
-      return [calls.subscribe(send), tellVisits(res)];
+      return [calls.subscribe(send), ...tellChanges(req, res)];
     });
   });
 
-  // The other roles' stream: "visits changed" and nothing else.
+  // The other roles' stream: "visits changed", "requests changed" but for doctors, and nothing else.
   app.get("/api/visits/stream", { config: { access: "staff" }, preHandler: opts.staff }, async (req, reply) => {
-    stream(req, reply, (res) => [tellVisits(res)]);
+    stream(req, reply, (res) => tellChanges(req, res));
   });
 
   if (!opts.demo) return;

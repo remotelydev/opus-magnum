@@ -29,7 +29,7 @@ services:
       # remembered (TRUSTED_NETWORKS is deliberately not passed on, so old lines in deploy/.env do nothing).
       # Staff ask for their own account from anywhere; it stays off until an admin approves it.
       OPEN_SIGNUP: "on"
-      # off: calendars refresh only every 30 s, no signal at once when visits change.
+      # off: calendars and reception's lists refresh only every 20-30 s, no signal at once when something changes.
       LIVE_CALENDAR: ${LIVE_CALENDAR:-on}
       TG200_HOST: ${TG200_HOST:-}
       TG200_PORT: ${TG200_PORT:-}
