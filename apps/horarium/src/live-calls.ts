@@ -153,6 +153,8 @@ export function registerLiveCalls(app: FastifyInstance, db: Db, calls: LiveCalls
       "cache-control": "no-cache, no-transform",
       // nginx and similar proxies: pass each event on at once.
       "x-accel-buffering": "no",
+      // Kept open after the stream's end, the connection can hold up a stopping server for seconds.
+      connection: "close",
     });
     const send = (list: LiveCall[]) => res.write(`data: ${JSON.stringify({ calls: list, demo: Boolean(opts.demo) })}\n\n`);
     res.write("retry: 2000\n\n");
