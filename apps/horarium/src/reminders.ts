@@ -185,7 +185,7 @@ export async function sendLogged(
   return result;
 }
 
-/** Texts as before patient-texts.ts, for SMS_BACKGROUND=off: every request waits for the gateway to the end. */
+/** Texts as before patient-texts.ts, unless SMS_BACKGROUND=on: every request waits for the gateway to the end. */
 export function waitingTexts(db: Db, send: SendSms): PatientTexts {
   return {
     async send({ to, text, onResult, stillWanted: _, ...meta }) {

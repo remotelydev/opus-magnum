@@ -17,7 +17,9 @@ async function slowGateway() {
   const texts: string[] = [];
   let working: ((status: "1" | "0") => void) | null = null;
   let instant = false;
+  const sockets = new Set<net.Socket>();
   const server = net.createServer((socket) => {
+    sockets.add(socket);
     socket.setEncoding("utf8");
     socket.on("error", () => {});
     socket.on("data", (chunk: string) => {
@@ -34,6 +36,12 @@ async function slowGateway() {
   const { port } = server.address() as net.AddressInfo;
   return {
     texts,
+    port,
+    /** The connection breaks while the text is at the gateway. */
+    break() {
+      working = null;
+      for (const socket of sockets) socket.resetAndDestroy();
+    },
     send: createTg200Sender({ host: "127.0.0.1", port, username: "api", secret: "pw", span: 2, siteSpans: {}, onlyTo: null, requireAllowlist: false, timeoutMs: 20_000 }),
     set instant(value: boolean) {
       instant = value;
@@ -85,7 +93,7 @@ describe("texts sent in the background", { skip: TEST_DATABASE_URL ? false : "TE
   });
   beforeEach(async () => {
     gateway = await slowGateway();
-    app = buildApp(db, { twoFactor: false, sendSms: gateway.send });
+    app = buildApp(db, { twoFactor: false, sendSms: gateway.send, smsBackground: true });
     token = (await app.inject({ method: "POST", url: "/api/auth/login", payload: { login: "recepcja", password: PASSWORD } })).json().token;
     patient = (await db.query("INSERT INTO patients (first_name, last_name, phone) VALUES ('Anna', 'Testowa', '+48600100200') RETURNING id")).rows[0].id;
     const staff = (await db.query("INSERT INTO staff (name) VALUES ('Dr Nowak') RETURNING id")).rows[0].id;
@@ -217,18 +225,58 @@ describe("texts sent in the background", { skip: TEST_DATABASE_URL ? false : "TE
     assert.deepEqual([(await outbox())[0].sending, (await outbox())[0].reason], [false, INTERRUPTED]);
   });
 
-  test("SMS_BACKGROUND=off: the request waits for the gateway to the end, as before", async () => {
-    const waiting = buildApp(db, { twoFactor: false, sendSms: gateway.send, smsBackground: false });
-    const asked = waiting.inject({ method: "PATCH", url: `/api/appointments/${visit}`, payload: { startsAt: at(9), notifyPatient: true }, headers: { authorization: `Bearer ${token}` } });
-    let answered = false;
-    void asked.then(() => (answered = true));
-    await new Promise((r) => setTimeout(r, 1_500));
-    assert.equal(answered, false);
-    await gateway.confirm();
-    assert.equal((await asked).json().sms, "Wysłano SMS do pacjenta (+48600100200).");
-    assert.deepEqual(await outbox(), [{ kind: "moved", sent: true, sending: false, reason: null, needs_attention: false }]);
-    assert.deepEqual(await history(), ["Wysłano pacjentowi SMS z nowym terminem"]);
+  /** The app as the server runs it, on the fake gateway. */
+  const serverWith = (env: NodeJS.ProcessEnv) =>
+    createServer(db, { TG200_HOST: "127.0.0.1", TG200_PORT: String(gateway.port), TG200_USERNAME: "api", TG200_SECRET: "pw", TG200_TIMEOUT_MS: "20000", ...env }, "/no-such-folder");
+  const moveOn = (server: FastifyInstance, hour: number) =>
+    server.inject({ method: "PATCH", url: `/api/appointments/${visit}`, payload: { startsAt: at(hour), notifyPatient: true }, headers: { authorization: `Bearer ${token}` } });
+
+  for (const value of [undefined, "", "off", "true", "ON"]) {
+    test(`SMS_BACKGROUND ${value === undefined ? "not set" : `"${value}"`}: the request waits for the gateway to the end, as before`, async () => {
+      const waiting = serverWith({ SMS_BACKGROUND: value, SMS_REMINDERS: "off" });
+      const asked = moveOn(waiting, 9);
+      let answered = false;
+      void asked.then(() => (answered = true));
+      await new Promise((r) => setTimeout(r, 1_300));
+      assert.deepEqual([answered, await outbox()], [false, []]);
+      await gateway.confirm();
+      assert.equal((await asked).json().sms, "Wysłano SMS do pacjenta (+48600100200).");
+      assert.deepEqual(await outbox(), [{ kind: "moved", sent: true, sending: false, reason: null, needs_attention: false }]);
+      assert.deepEqual(await history(), ["Wysłano pacjentowi SMS z nowym terminem"]);
+      await waiting.close();
+    });
+  }
+
+  test("not switched on: a connection broken with the text at the gateway is told and kept as before", async () => {
+    const waiting = serverWith({ SMS_REMINDERS: "off" });
+    const asked = moveOn(waiting, 9);
+    asked.catch(() => {});
+    await until(() => gateway.texts.length === 1);
+    gateway.break();
+    const reason = "brak połączenia z bramką SMS";
+    assert.equal((await asked).json().sms, `SMS nie został wysłany: ${reason}.`);
+    assert.deepEqual(await outbox(), [{ kind: "moved", sent: false, sending: false, reason, needs_attention: false }]);
+    const { rows } = await db.query("SELECT changes FROM audit_log WHERE action = 'appointment.notify' ORDER BY id DESC LIMIT 1");
+    assert.deepEqual(rows[0].changes, { channel: "sms", sent: false, reason });
+    assert.equal(await badge(), 0);
     await waiting.close();
+  });
+
+  test("switched on, then off with a text still open: it is listed, can be ticked off and is not sent again", async () => {
+    const on = serverWith({ SMS_BACKGROUND: "on" });
+    assert.match((await moveOn(on, 9)).json().sms, /jest wysyłany/);
+    await on.close();
+
+    const off = serverWith({});
+    await off.ready();
+    const [text] = await list();
+    assert.deepEqual([text.reason, text.mayHaveGone], [INTERRUPTED, true]);
+    assert.equal((await off.inject({ method: "POST", url: `/api/sms-outbox/${text.id}/done`, headers: { authorization: `Bearer ${token}` } })).statusCode, 200);
+    assert.equal(await badge(), 0);
+    gateway.instant = true;
+    assert.match((await moveOn(off, 10)).json().sms, /^Wysłano SMS/);
+    assert.equal(gateway.texts.length, 2, "the open one once, the new one once");
+    await off.close();
   });
 
   // What the TG200 is known to do (src/sms.ts) and what a network does to it. `told`: the answer to the request;
@@ -284,7 +332,7 @@ describe("texts sent in the background", { skip: TEST_DATABASE_URL ? false : "TE
       await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
       const { port } = server.address() as net.AddressInfo;
       const send = createTg200Sender({ host: "127.0.0.1", port, username: "api", secret: "pw", span: 2, siteSpans: {}, onlyTo: null, requireAllowlist: false, timeoutMs: 1_800 });
-      const other = buildApp(db, { twoFactor: false, sendSms: send });
+      const other = buildApp(db, { twoFactor: false, sendSms: send, smsBackground: true });
       const ask = async (hour: number) =>
         (await other.inject({ method: "PATCH", url: `/api/appointments/${visit}`, payload: { startsAt: at(hour), notifyPatient: true }, headers: { authorization: `Bearer ${token}` } })).json().sms;
       try {
@@ -321,7 +369,7 @@ describe("texts sent in the background", { skip: TEST_DATABASE_URL ? false : "TE
     assert.ok(performance.now() - from < 7_000);
     assert.equal((await outbox())[0].sending, true);
 
-    app = buildApp(db, { twoFactor: false, sendSms: gateway.send });
+    app = buildApp(db, { twoFactor: false, sendSms: gateway.send, smsBackground: true });
     assert.equal(await recordInterruptedTexts(db), 1);
     assert.equal(await recordInterruptedTexts(db), 0);
     const [text] = await list();

@@ -12,12 +12,13 @@ export function createServer(db: Db, env: NodeJS.ProcessEnv, webDist: string): F
   const tg200 = tg200FromEnv(env);
   const twoFactor = twoFactorFromEnv(env);
   const sendSms = tg200 ? createTg200Sender(tg200) : undefined;
+  const smsBackground = env.SMS_BACKGROUND === "on";
   let listener: SmsListener | null = null;
   const app = buildApp(db, {
     logger: true,
     webRoot: existsSync(webDist) ? webDist : undefined,
     sendSms,
-    smsBackground: env.SMS_BACKGROUND !== "off",
+    smsBackground,
     smsGateway: () => ({ sending: Boolean(sendSms), receiving: listener?.connected() ?? false }),
     publicOrigins: (env.PUBLIC_ORIGINS ?? "").split(",").map((o) => o.trim()).filter(Boolean),
     twoFactor,
@@ -27,7 +28,7 @@ export function createServer(db: Db, env: NodeJS.ProcessEnv, webDist: string): F
   });
   if (!twoFactor.key) app.log.error("HORARIUM_TOTP_KEY missing or not 64 hex characters: nobody can finish logging in");
   app.log.info({ trustedNetworks: twoFactor.trustedNetworks, trustedExclude: twoFactor.trustedExclude }, "two-factor");
-  app.log.info(tg200 ? { sms: tg200.host, span: tg200.span, siteSpans: tg200.siteSpans, testList: tg200.onlyTo?.length ?? 0 } : { sms: "off" }, "sms gateway");
+  app.log.info(tg200 ? { sms: tg200.host, span: tg200.span, siteSpans: tg200.siteSpans, testList: tg200.onlyTo?.length ?? 0, background: smsBackground } : { sms: "off" }, "sms gateway");
 
   // Not in a second copy on the same database (SMS_REMINDERS=off): the first one's texts are still on their way.
   // Such a copy's own cut-off texts reach reception's list after STUCK_MINUTES.

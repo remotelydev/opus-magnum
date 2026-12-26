@@ -2,7 +2,7 @@
 // waits for it briefly and the rest happens in the background. The text is in sms_outbox before it goes to the
 // gateway, so a restart in the middle leaves a trace. Nothing here ever sends a text a second time.
 import { audit, type Db } from "./db.js";
-import { CONNECTION_LOST, GATEWAY_TIMEOUT, type SendSms, type SmsResult } from "./sms.js";
+import { GATEWAY_TIMEOUT, type SendSms, type SmsResult } from "./sms.js";
 import type { SmsTextKey } from "./sms-texts.js";
 
 /** How long a request waits for the gateway: enough for "no connection" or "login refused" to be told at once. */
@@ -24,6 +24,8 @@ const NOT_STARTED = "serwer Horarium został wyłączony przed wysłaniem";
 /** Kept with a text that has no result yet: true whenever it is read, also after going back to an older version. */
 const NO_RESULT_YET = "bramka SMS jeszcze nie potwierdziła, nie wiadomo, czy SMS wyszedł";
 export const INTERRUPTED = "serwer Horarium uruchomił się ponownie w trakcie wysyłania";
+/** The connection broke after the text was handed over. */
+const CONNECTION_LOST = "połączenie z bramką SMS zerwało się w trakcie wysyłania";
 
 /** The text may have gone out although no confirmation came: reception should ask before sending it again. */
 export const mayHaveGone = (sending: boolean, reason: string | null) => sending || [INTERRUPTED, GATEWAY_TIMEOUT, CONNECTION_LOST].includes(reason ?? "");
@@ -63,18 +65,24 @@ export interface Dropped {
   handled?: boolean;
 }
 
+export interface TextResult extends SmsResult {
+  /** Not confirmed, but it may have gone out. Never set when requests wait for the gateway (SMS_BACKGROUND not "on"). */
+  unknown?: true;
+}
+
 export interface PatientTextRequest extends TextMeta {
   to: string;
   text: string;
   /** Asked when the text's turn at the gateway comes, which may be minutes after the request. */
   stillWanted?: (outboxId: number) => Promise<Dropped | null>;
   /** Records the result where this kind of text records it. Called once, also when the request is long over. */
-  onResult?: (result: SmsResult) => Promise<unknown>;
+  onResult?: (result: TextResult) => Promise<unknown>;
 }
 
 export interface PatientTextAnswer {
   state: "sent" | "failed" | "sending";
   reason?: string;
+  unknown?: true;
   /** The same text was already sent or is on its way: no second one went out. */
   repeated?: true;
 }
@@ -85,7 +93,7 @@ export interface PatientTexts {
 }
 
 interface OpenText {
-  outcome: Promise<SmsResult>;
+  outcome: Promise<TextResult>;
   /** The result is in the database. */
   recorded: Promise<unknown>;
   /** Someone was told "jest wysyłany", so they do not know the result. */
@@ -121,7 +129,7 @@ export function createPatientTexts(
     const quick = await within(text.outcome, wait.answer, () => (text.background = true));
     if (!quick) return { state: "sending" };
     await text.recorded;
-    return quick.sent ? { state: "sent" } : { state: "failed", reason: quick.reason };
+    return quick.sent ? { state: "sent" } : { state: "failed", reason: quick.reason, unknown: quick.unknown };
   }
 
   /** Stores the text, or finds the identical one just stored for the same visit or patient. */
@@ -170,7 +178,12 @@ export function createPatientTexts(
       let started = false;
       let handled = false;
       let finish!: (result: SmsResult) => void;
-      const outcome = new Promise<SmsResult>((resolve) => (finish = resolve));
+      const outcome = new Promise<TextResult>((resolve) => {
+        finish = ({ sent, handedOver, reason: told }) => {
+          const reason = handedOver ? CONNECTION_LOST : told;
+          resolve({ sent, reason, ...(!sent && mayHaveGone(false, reason ?? null) ? { unknown: true } : {}) });
+        };
+      });
       const beforeSend = async (): Promise<string | null> => {
         if (closing) return NOT_STARTED;
         let dropped: Dropped | null = null;
@@ -186,7 +199,7 @@ export function createPatientTexts(
         return dropped?.reason ?? null;
       };
 
-      const record = async (result: SmsResult) => {
+      const record = async (result: TextResult) => {
         await db.query("UPDATE sms_outbox SET sending = false, sent = $2, reason = $3, needs_attention = $4 WHERE id = $1", [
           id,
           result.sent,
