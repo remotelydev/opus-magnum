@@ -50,9 +50,10 @@ export function useCalendarData(key: string, load: Neighbour["load"], neighbours
   useEffect(() => {
     if (!enabled || data.key !== key || !data.confirmed) return;
     const moved = new AbortController();
-    void fetchAhead(neighbours(), moved.signal);
+    // This one too: loaded before the stream of changes was up (the page just opened), it was not kept.
+    void fetchAhead([...neighbours(), { key, load }], moved.signal);
     return () => moved.abort();
-  }, [enabled, data, key, neighbours]);
+  }, [enabled, data, key, load, neighbours]);
 
   const { appointments, schedules } = loaded ? data : (kept ?? NOTHING);
   return { loaded: loaded || kept !== null, confirmed: loaded && data.confirmed, appointments, schedules, error, reload };

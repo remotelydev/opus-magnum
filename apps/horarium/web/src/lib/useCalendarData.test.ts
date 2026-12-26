@@ -4,12 +4,12 @@ import { afterEach, beforeEach, test } from "node:test";
 import { createElement } from "react";
 import type { Root } from "react-dom/client";
 import type { Appointment } from "./api.ts";
-import { keptData, signalUp, startKeeping, type CalendarData } from "./kept-days.ts";
+import { keptData, SETTLE_MS, signalUp, startKeeping, type CalendarData } from "./kept-days.ts";
 import { useCalendarData } from "./useCalendarData.ts";
 import { SPREAD_MS, visitsChanged } from "./visit-changes.ts";
 
 const day = (id: number): CalendarData => ({ appointments: [{ id } as Appointment], schedules: [] });
-const names = ["document", "window"] as const;
+const names = ["document", "window", "navigator"] as const;
 const saved = new Map(names.map((name) => [name, Object.getOwnPropertyDescriptor(globalThis, name)]));
 let root: Root;
 let shown: { ids: number[]; loaded: boolean; confirmed: boolean }[];
@@ -36,6 +36,7 @@ const open = async (key: string, enabled = true) => {
 beforeEach(async () => {
   calls = [];
   const page = Object.assign(new EventTarget(), { nodeType: 9, visibilityState: "visible", activeElement: null });
+  Object.defineProperty(globalThis, "navigator", { value: { onLine: true }, configurable: true });
   Object.defineProperty(globalThis, "document", { value: page, configurable: true });
   Object.defineProperty(globalThis, "window", { value: Object.assign(new EventTarget(), { HTMLIFrameElement: class {} }), configurable: true });
   const { createRoot } = await import("react-dom/client");
@@ -80,6 +81,20 @@ test("the open day loads again when the server says that visits changed", async 
   calls[1].ok(day(2));
   await settle();
   assert.deepEqual(shown.at(-1)?.ids, [2]);
+});
+
+test("a day loaded before the stream was up is fetched once more to be kept", async () => {
+  signalUp(false);
+  await open("tue");
+  calls[0].ok(day(1));
+  await settle();
+  assert.equal(keptData("tue"), null);
+  signalUp(true);
+  await settle(SETTLE_MS * 2 + 300);
+  assert.equal(calls.length, 2);
+  calls[1].ok(day(1));
+  await settle();
+  assert.ok(keptData("tue"));
 });
 
 test("a view that is off takes nothing kept and asks for nothing", async () => {
