@@ -185,6 +185,14 @@ function patientSummary(r: Record<string, unknown>) {
   };
 }
 
+const NO_FIRST_NAME = `btrim(first_name, ' .,-_?*/') = ''`;
+const NO_LAST_NAME = `btrim(last_name, ' .,-_?*/') IN ('', '(brak nazwiska)')`;
+const NO_PHONE = `coalesce(phone, '') !~ '[0-9]'`;
+const HAS_VISIT = `EXISTS (
+      SELECT 1 FROM appointments a
+       WHERE a.patient_id = patients.id AND a.kind IS DISTINCT FROM 'note' AND a.status <> 'deleted'
+    )`;
+
 /**
  * The "podejrzany" marks of a patient (column suspect, text[]): no first name, no surname, no phone number or not a
  * single visit. A name of only dots, dashes or question marks counts as missing (that is how a blank one is filled
@@ -192,14 +200,14 @@ function patientSummary(r: Record<string, unknown>) {
  * calendar notes. Reads the patients table as "patients".
  */
 export const SUSPECT_SQL = `array_remove(ARRAY[
-    CASE WHEN btrim(first_name, ' .,-_?*/') = '' THEN 'firstName' END,
-    CASE WHEN btrim(last_name, ' .,-_?*/') IN ('', '(brak nazwiska)') THEN 'lastName' END,
-    CASE WHEN coalesce(phone, '') !~ '[0-9]' THEN 'phone' END,
-    CASE WHEN NOT EXISTS (
-      SELECT 1 FROM appointments a
-       WHERE a.patient_id = patients.id AND a.kind IS DISTINCT FROM 'note' AND a.status <> 'deleted'
-    ) THEN 'visits' END
+    CASE WHEN ${NO_FIRST_NAME} THEN 'firstName' END,
+    CASE WHEN ${NO_LAST_NAME} THEN 'lastName' END,
+    CASE WHEN ${NO_PHONE} THEN 'phone' END,
+    CASE WHEN NOT ${HAS_VISIT} THEN 'visits' END
   ], NULL::text)`;
+
+/** A patient with none of those marks, as a plain condition: Postgres can stop at the first page of them. */
+const CLEAN_SQL = `NOT (${NO_FIRST_NAME} OR ${NO_LAST_NAME} OR ${NO_PHONE}) AND ${HAS_VISIT}`;
 
 /**
  * WHERE clause for the patient list. Text that is only digits and phone punctuation (3+ digits)
@@ -225,7 +233,8 @@ export function patientFilter(q: string): { where: string; params: string[] } {
     .map((word) => {
       params.push(`${word.replace(/[\\%_]/g, (c) => `\\${c}`)}%`);
       const n = `$${params.length}`;
-      return `(lower(last_name) LIKE ${n} OR lower(first_name) LIKE ${n} OR lower(last_name) LIKE '%-' || ${n})`;
+      // The test for any "-" changes nothing in the result; it lets the small index on double surnames serve.
+      return `(lower(last_name) LIKE ${n} OR lower(first_name) LIKE ${n} OR (last_name LIKE '%-%' AND lower(last_name) LIKE '%-' || ${n}))`;
     });
   return { where: `WHERE ${clauses.join(" AND ")}`, params };
 }
@@ -536,8 +545,22 @@ export function buildApp(db: Db, opts: AppOptions = {}): FastifyInstance {
 
   // Paged list for the Patients view: everyone, or narrowed by name or phone digits. Three views: the list itself
   // (archived patients left out, suspicious cards last, each with its reasons), "Do archiwizacji" (only the
-  // suspicious ones) and "Zarchiwizowani". The counts of the last two, without the search, label their tabs.
-  app.get<{ Querystring: { q?: string; page?: number; pageSize?: number; view?: "all" | "suspect" | "archived" } }>(
+  // suspicious ones) and "Zarchiwizowani". The counts of the last two, without the search, label their tabs. They
+  // look at every patient, so the UI asks for them on their own (and for the list with counts=false). A browser tab
+  // left open from before that sends no counts=false and still gets them with the list.
+  const tabCounts = async () => {
+    const { rows } = await db.query<{ suspect: number; archived: number }>(
+      `SELECT ((SELECT count(*) FROM patients WHERE archived_at IS NULL)
+               - (SELECT count(*) FROM patients WHERE archived_at IS NULL AND ${CLEAN_SQL}))::int AS suspect,
+              (SELECT count(*) FROM patients WHERE archived_at IS NOT NULL)::int AS archived`,
+    );
+    return rows[0]!;
+  };
+  app.get("/api/patients/list/counts", { config: { access: "staff" }, preHandler: guard(ALL) }, tabCounts);
+
+  app.get<{
+    Querystring: { q?: string; page?: number; pageSize?: number; view?: "all" | "suspect" | "archived"; counts?: boolean };
+  }>(
     "/api/patients/list",
     { config: { access: "staff" },
       preHandler: guard(ALL),
@@ -549,6 +572,7 @@ export function buildApp(db: Db, opts: AppOptions = {}): FastifyInstance {
             page: { type: "integer", minimum: 1, default: 1 },
             pageSize: { type: "integer", minimum: 1, maximum: 100, default: 25 },
             view: { type: "string", enum: ["all", "suspect", "archived"], default: "all" },
+            counts: { type: "boolean", default: true },
           },
         },
       },
@@ -558,31 +582,41 @@ export function buildApp(db: Db, opts: AppOptions = {}): FastifyInstance {
       const pageSize = req.query.pageSize ?? 25;
       const view = req.query.view ?? "all";
       const { where, params } = patientFilter(req.query.q ?? "");
-      const search = where ? `(${where.replace(/^WHERE /, "")})` : "TRUE";
-      const from = `(SELECT ${PATIENT_SUMMARY_COLUMNS}, pesel, card_number, archived_at, ${SUSPECT_SQL} AS suspect
-                       FROM patients) p`;
+      // The search runs first and on its own (OFFSET 0): otherwise Postgres walks the name index hoping for a match.
+      const patients = where ? `(SELECT * FROM patients ${where} OFFSET 0) patients` : "patients";
+      const from = `(SELECT ${PATIENT_SUMMARY_COLUMNS}, archived_at, ${SUSPECT_SQL} AS suspect FROM ${patients}) p`;
       const inView = {
         all: "archived_at IS NULL",
         suspect: "archived_at IS NULL AND cardinality(suspect) > 0",
         archived: "archived_at IS NOT NULL",
       }[view];
       const order = view === "all" ? "cardinality(suspect) > 0, " : view === "archived" ? "archived_at DESC, " : "";
-      const [list, count, tabs] = await Promise.all([
-        db.query(
-          `SELECT * FROM ${from} WHERE ${inView} AND ${search}
-            ORDER BY ${order}lower(last_name), lower(first_name), id
+      const pageOf = async (select: string, first = "") => {
+        const { rows } = await db.query(
+          `${select} ORDER BY ${first}lower(last_name), lower(first_name), id
             LIMIT $${params.length + 1} OFFSET $${params.length + 2}`,
           [...params, pageSize, (page - 1) * pageSize],
-        ),
-        db.query(`SELECT count(*)::int AS n FROM ${from} WHERE ${inView} AND ${search}`, params),
-        db.query(
-          `SELECT count(*) FILTER (WHERE archived_at IS NULL AND cardinality(suspect) > 0)::int AS suspect,
-                  count(*) FILTER (WHERE archived_at IS NOT NULL)::int AS archived
-             FROM ${from}`,
-        ),
+        );
+        return rows;
+      };
+      const items = async () => {
+        // The whole list starts with the clean cards by name: a page full of them needs no look at everyone else.
+        if (view === "all" && !where) {
+          const clean = await pageOf(
+            `SELECT ${PATIENT_SUMMARY_COLUMNS}, archived_at, '{}'::text[] AS suspect
+               FROM patients WHERE archived_at IS NULL AND ${CLEAN_SQL}`,
+          );
+          if (clean.length === pageSize) return clean;
+        }
+        return pageOf(`SELECT * FROM ${from} WHERE ${inView}`, order);
+      };
+      const [rows, count, counts] = await Promise.all([
+        items(),
+        db.query(`SELECT count(*)::int AS n FROM ${from} WHERE ${inView}`, params),
+        req.query.counts === false ? undefined : tabCounts(),
       ]);
       return {
-        items: list.rows.map((r) => ({
+        items: rows.map((r) => ({
           ...patientSummary(r),
           suspect: r.suspect as string[],
           archivedAt: r.archived_at instanceof Date ? r.archived_at.toISOString() : null,
@@ -590,7 +624,7 @@ export function buildApp(db: Db, opts: AppOptions = {}): FastifyInstance {
         total: count.rows[0].n,
         page,
         pageSize,
-        counts: tabs.rows[0] as { suspect: number; archived: number },
+        counts,
       };
     },
   );
