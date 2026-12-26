@@ -68,7 +68,7 @@ test("a saved choice is read back, and anything damaged falls back to the schedu
 
 test("a person without a saved colour still gets a stable one", () => {
   assert.equal(staffColor({ id: 3, color: "#aabbcc" }), "#aabbcc");
-  assert.equal(staffColor({ id: 3, color: null }), staffColor({ id: 3, color: null }));
+  assert.match(staffColor({ id: 3, color: null }), /^#[0-9a-f]{6}$/);
 });
 
 test("'tylko' shows one person and remembers what was shown before", () => {

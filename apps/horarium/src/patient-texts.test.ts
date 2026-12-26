@@ -12,6 +12,8 @@ import { freshDb, TEST_DATABASE_URL } from "./test-db.js";
 
 const PASSWORD = "correct-horse-battery";
 const KEY = "test-bot-key-0123456789";
+// The server waits 1 s for an answer and 5 s on shutdown; the same rules are checked here on shorter clocks.
+const WAIT = { answer: 300, close: 1_000 };
 
 /** A gateway that confirms (or refuses) a text only when told to: `confirm()` ends the one it is working on. */
 async function slowGateway() {
@@ -94,7 +96,7 @@ describe("texts sent in the background", { skip: TEST_DATABASE_URL ? false : "TE
   });
   beforeEach(async () => {
     gateway = await slowGateway();
-    app = buildApp(db, { twoFactor: false, botKey: KEY, sendSms: gateway.send, smsBackground: true });
+    app = buildApp(db, { twoFactor: false, botKey: KEY, sendSms: gateway.send, smsBackground: true, smsWait: WAIT });
     token = (await app.inject({ method: "POST", url: "/api/auth/login", payload: { login: "recepcja", password: PASSWORD } })).json().token;
     patient = (await db.query("INSERT INTO patients (first_name, last_name, phone) VALUES ('Anna', 'Testowa', '+48600100200') RETURNING id")).rows[0].id;
     const staff = (await db.query("INSERT INTO staff (name) VALUES ('Dr Nowak') RETURNING id")).rows[0].id;
@@ -281,7 +283,7 @@ describe("texts sent in the background", { skip: TEST_DATABASE_URL ? false : "TE
 
   /** The app as the server runs it, on the fake gateway. */
   const serverWith = (env: NodeJS.ProcessEnv) =>
-    createServer(db, { TG200_HOST: "127.0.0.1", TG200_PORT: String(gateway.port), TG200_USERNAME: "api", TG200_SECRET: "pw", TG200_TIMEOUT_MS: "20000", ...env }, "/no-such-folder");
+    createServer(db, { TG200_HOST: "127.0.0.1", TG200_PORT: String(gateway.port), TG200_USERNAME: "api", TG200_SECRET: "pw", TG200_TIMEOUT_MS: "20000", ...env }, "/no-such-folder", { smsWait: WAIT });
   const moveOn = (server: FastifyInstance, hour: number) =>
     server.inject({ method: "PATCH", url: `/api/appointments/${visit}`, payload: { startsAt: at(hour), notifyPatient: true }, headers: { authorization: `Bearer ${token}` } });
 
@@ -291,7 +293,7 @@ describe("texts sent in the background", { skip: TEST_DATABASE_URL ? false : "TE
       const asked = moveOn(waiting, 9);
       let answered = false;
       void asked.then(() => (answered = true));
-      await new Promise((r) => setTimeout(r, 1_300));
+      await new Promise((r) => setTimeout(r, WAIT.answer + 300));
       assert.deepEqual([answered, await outbox()], [false, []]);
       await gateway.confirm();
       assert.equal((await asked).json().sms, "Wysłano SMS do pacjenta (+48600100200).");
@@ -314,7 +316,7 @@ describe("texts sent in the background", { skip: TEST_DATABASE_URL ? false : "TE
       const asked = waiting.inject({ method: "POST", url, payload, headers });
       let answered = false;
       void asked.then(() => (answered = true));
-      await new Promise((r) => setTimeout(r, 1_300));
+      await new Promise((r) => setTimeout(r, WAIT.answer + 300));
       assert.equal(answered, false, url);
       await gateway.confirm();
       const got = (await asked).json();
@@ -377,13 +379,13 @@ describe("texts sent in the background", { skip: TEST_DATABASE_URL ? false : "TE
     { name: "two results, sent first", onText: (s, id) => s.write(report(id, 1) + report(id, 0)), told: /^Wysłano SMS/ },
     { name: "two results, failed first", onText: (s, id) => (s.write(report(id, 0)), later(30, () => s.write(report(id, 1)))), told: /^SMS nie został wysłany: .*status 0/ },
     { name: "busy SIM", onText: (s) => s.write("Response: Error\r\nMessage: Span is busy\r\n\r\n"), told: /^SMS nie został wysłany: .*Span is busy/ },
-    { name: "a failure after the answer", onText: (s, id) => later(1_200, () => s.write(report(id, 0))), told: /jest wysyłany/, listed: { mayHaveGone: false } },
-    { name: "a confirmation after the wait is over", onText: (s, id) => later(2_300, () => s.write(report(id, 1))), told: /jest wysyłany/, listed: { mayHaveGone: true } },
+    { name: "a failure after the answer", onText: (s, id) => later(500, () => s.write(report(id, 0))), told: /jest wysyłany/, listed: { mayHaveGone: false } },
+    { name: "a confirmation after the wait is over", onText: (s, id) => later(1_100, () => s.write(report(id, 1))), told: /jest wysyłany/, listed: { mayHaveGone: true } },
     { name: "only another text's report", onText: (s) => s.write(report("999", 1)), told: /jest wysyłany/, listed: { mayHaveGone: true } },
     { name: "connection broken at login", onLogin: (s) => s.resetAndDestroy(), told: /^SMS nie został wysłany: brak połączenia/ },
     { name: "connection closed at login", onLogin: (s) => s.end(), told: /jest wysyłany/, listed: { mayHaveGone: true } },
     { name: "connection broken with the text at the gateway", onText: (s) => s.resetAndDestroy(), told: /^Nie wiadomo, czy SMS wyszedł/ },
-    { name: "the same after the answer", onText: (s) => later(1_200, () => s.resetAndDestroy()), told: /jest wysyłany/, listed: { mayHaveGone: true } },
+    { name: "the same after the answer", onText: (s) => later(500, () => s.resetAndDestroy()), told: /jest wysyłany/, listed: { mayHaveGone: true } },
     { name: "connection closed with the text at the gateway", onText: (s) => s.end(), told: /jest wysyłany/, listed: { mayHaveGone: true } },
   ];
   for (const c of cases) {
@@ -409,8 +411,8 @@ describe("texts sent in the background", { skip: TEST_DATABASE_URL ? false : "TE
       });
       await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
       const { port } = server.address() as net.AddressInfo;
-      const send = createTg200Sender({ host: "127.0.0.1", port, username: "api", secret: "pw", span: 2, siteSpans: {}, onlyTo: null, requireAllowlist: false, timeoutMs: 1_800 });
-      const other = buildApp(db, { twoFactor: false, sendSms: send, smsBackground: true });
+      const send = createTg200Sender({ host: "127.0.0.1", port, username: "api", secret: "pw", span: 2, siteSpans: {}, onlyTo: null, requireAllowlist: false, timeoutMs: 800 });
+      const other = buildApp(db, { twoFactor: false, sendSms: send, smsBackground: true, smsWait: WAIT });
       const ask = async (hour: number) =>
         (await other.inject({ method: "PATCH", url: `/api/appointments/${visit}`, payload: { startsAt: at(hour), notifyPatient: true }, headers: { authorization: `Bearer ${token}` } })).json().sms;
       try {
@@ -418,7 +420,7 @@ describe("texts sent in the background", { skip: TEST_DATABASE_URL ? false : "TE
         await settled();
         assert.deepEqual((await list()).map((t: { mayHaveGone: boolean }) => ({ mayHaveGone: t.mayHaveGone })), c.listed ? [c.listed] : []);
         await until(async () => (await history()).length === 1);
-        await new Promise((r) => setTimeout(r, c.name.includes("wait is over") ? 700 : 50));
+        await new Promise((r) => setTimeout(r, c.name.includes("wait is over") ? 500 : 50));
         assert.equal(got.length, c.onLogin ? 0 : 1, "at most once at the gateway");
         // The next text is not held up by it.
         assert.match(await ask(10), /^Wysłano SMS/);
@@ -441,6 +443,9 @@ describe("texts sent in the background", { skip: TEST_DATABASE_URL ? false : "TE
   });
 
   test("shutdown does not wait for a silent gateway; the next start says it is not known, and sends nothing", async () => {
+    // The limits the server really runs with: Docker kills it 10 s after asking it to stop.
+    await app.close();
+    app = buildApp(db, { twoFactor: false, sendSms: gateway.send, smsBackground: true });
     await move(9);
     const from = performance.now();
     await app.close();

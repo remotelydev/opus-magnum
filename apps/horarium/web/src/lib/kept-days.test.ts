@@ -149,6 +149,7 @@ test("moving on stops it: the request is cancelled, its answer dropped, no other
   assert.equal(keptData(list[0].key), null);
 });
 
+// Good test: caught a bug before merge (docs/test-audit.md).
 test("frequent changes stop it until it is calm again; a single one does not", async () => {
   const asked: string[] = [];
   unique++;

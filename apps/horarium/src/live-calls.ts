@@ -106,13 +106,15 @@ export interface LiveCallOptions {
   seesRequests: (req: FastifyRequest) => boolean;
   /** false: no "visits changed" or "requests changed" signals, the screens only refresh every 20-30 s. */
   liveCalendar?: boolean;
+  /** Instead of MERGE_MS; only tests shorten it. */
+  mergeMs?: number;
   /** The Mac preview only: a button that plays a made-up call, as there is no phone system there. */
   demo?: boolean;
 }
 
 export function registerLiveCalls(app: FastifyInstance, db: Db, calls: LiveCalls, opts: LiveCallOptions) {
-  const visits = new VisitChanges();
-  const requests = new VisitChanges();
+  const visits = new VisitChanges(opts.mergeMs);
+  const requests = new VisitChanges(opts.mergeMs);
   let stopListening: (() => void) | undefined;
   app.addHook("onListen", async () => {
     if (opts.liveCalendar !== false) stopListening = listenForVisitChanges(db, visits, requests, app.log);

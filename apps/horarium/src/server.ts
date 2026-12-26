@@ -1,6 +1,6 @@
 import { existsSync } from "node:fs";
 import type { FastifyInstance } from "fastify";
-import { buildApp } from "./app.js";
+import { buildApp, type AppOptions } from "./app.js";
 import { botKeyFromEnv } from "./bot.js";
 import type { Db } from "./db.js";
 import { recordInterruptedTexts } from "./patient-texts.js";
@@ -8,7 +8,7 @@ import { handleIncomingSms, startReminderLoop } from "./reminders.js";
 import { createTg200Listener, createTg200Sender, tg200FromEnv, type SmsListener } from "./sms.js";
 import { twoFactorFromEnv } from "./two-factor.js";
 
-export function createServer(db: Db, env: NodeJS.ProcessEnv, webDist: string): FastifyInstance {
+export function createServer(db: Db, env: NodeJS.ProcessEnv, webDist: string, timing: Pick<AppOptions, "smsWait"> = {}): FastifyInstance {
   const tg200 = tg200FromEnv(env);
   const twoFactor = twoFactorFromEnv(env);
   const sendSms = tg200 ? createTg200Sender(tg200) : undefined;
@@ -19,6 +19,7 @@ export function createServer(db: Db, env: NodeJS.ProcessEnv, webDist: string): F
     webRoot: existsSync(webDist) ? webDist : undefined,
     sendSms,
     smsBackground,
+    ...timing,
     smsGateway: () => ({ sending: Boolean(sendSms), receiving: listener?.connected() ?? false }),
     publicOrigins: (env.PUBLIC_ORIGINS ?? "").split(",").map((o) => o.trim()).filter(Boolean),
     twoFactor,

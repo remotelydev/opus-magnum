@@ -35,9 +35,10 @@ describe("second factor at login", { skip: TEST_DATABASE_URL ? false : "TEST_DAT
     const token = first.body.token as string;
     const setup = await call("POST", "/api/auth/2fa/setup", { token });
     const secret = setup.body.secret as string;
-    const enabled = await call("POST", "/api/auth/2fa/enable", { token, payload: { code: totpCode(secret, currentStep()) } });
+    const step = currentStep();
+    const enabled = await call("POST", "/api/auth/2fa/enable", { token, payload: { code: totpCode(secret, step) } });
     assert.equal(enabled.status, 200);
-    return { secret, backupCodes: enabled.body.backupCodes as string[] };
+    return { secret, step, backupCodes: enabled.body.backupCodes as string[] };
   }
 
   before(async () => {
@@ -92,13 +93,14 @@ describe("second factor at login", { skip: TEST_DATABASE_URL ? false : "TEST_DAT
   });
 
   test("later logins need a fresh code from the app; a code works once", async () => {
-    const { secret } = await enroll("piotr@example.com");
+    // The step the setup really used: the 30 s clock may tick over between two lines here.
+    const { secret, step } = await enroll("piotr@example.com");
     const next = await login("piotr@example.com");
     assert.equal(next.body.twoFactor, "verify");
     const token = next.body.token as string;
-    const used = totpCode(secret, currentStep());
+    const used = totpCode(secret, step);
     assert.equal((await call("POST", "/api/auth/2fa/verify", { token, payload: { code: used } })).status, 400, "the code from setup is spent");
-    const fresh = totpCode(secret, currentStep() + 1);
+    const fresh = totpCode(secret, step + 1);
     const ok = await call("POST", "/api/auth/2fa/verify", { token, payload: { code: fresh } });
     assert.equal(ok.status, 200);
     assert.equal((await call("GET", "/api/me", { token })).status, 200);
