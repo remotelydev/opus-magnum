@@ -56,7 +56,7 @@ cd opus-magnum/apps/horarium/deploy && docker compose logs app | grep "sms gatew
 
 If two texts arrive, or a text that arrived is listed as not sent, or one that did not arrive is shown as sent, go back.
 
-To go back, remove the line (or write `SMS_BACKGROUND=off`) and run `install.sh --no-pull` again. A text that has no result at that moment is not sent again: it is under "Do obsłużenia" as "Nie wiadomo, czy SMS wyszedł". Ask the patient, then tick it off.
+To go back, remove the line (or write `SMS_BACKGROUND=off`) and run `install.sh --no-pull` again. Texts still open at that moment are not sent again; each is under "Do obsłużenia": "SMS nie wyszedł" (it never reached the gateway: text or call the patient) or "Nie wiadomo, czy SMS wyszedł" (ask the patient first). Then tick them off.
 
 ## Recepcja AI (the reception bot) on the same server
 
