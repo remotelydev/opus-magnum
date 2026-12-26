@@ -318,6 +318,10 @@ export interface AppOptions {
   sendSms?: SendSms;
   /** SMS_BACKGROUND=on: requests that text a patient wait for the gateway about a second. Otherwise until it confirms, however long. */
   smsBackground?: boolean;
+  /** How long a request and a shutdown wait for the gateway (SMS_BACKGROUND=on); only tests shorten them. */
+  smsWait?: { answer: number; close: number };
+  /** Changes this close together reach the open screens as one (MERGE_MS); only tests shorten it. */
+  visitMergeMs?: number;
   /** Whether the SMS gateway can send and is listening for answers, for the reminders page. */
   smsGateway?: () => SmsGatewayStatus;
   /** Shared key the reception bot sends to /api/bot/* (BOT_API_KEY); without it the bot is refused. */
@@ -518,7 +522,7 @@ export function buildApp(db: Db, opts: AppOptions = {}): FastifyInstance {
   registerAccounts(app, db, { admin: guard(ADMIN), limiter: signupLimiter, twoFactor });
   // Texts someone asked for just now: with SMS_BACKGROUND=on the request does not wait for the gateway to the end.
   const patientTexts = opts.sendSms && (opts.smsBackground
-    ? createPatientTexts(db, opts.sendSms, (err) => app.log.error({ err }, "sms in the background failed"))
+    ? createPatientTexts(db, opts.sendSms, (err) => app.log.error({ err }, "sms in the background failed"), opts.smsWait)
     : waitingTexts(db, opts.sendSms));
   app.addHook("onClose", async () => patientTexts?.close());
   registerBot(app, db, { key: opts.botKey ?? null, desk: guard(WRITE_ROLES), sendSms: opts.sendSms, patientTexts });
@@ -534,6 +538,7 @@ export function buildApp(db: Db, opts: AppOptions = {}): FastifyInstance {
     seesRequests: (req) => WRITE_ROLES.includes(req.user!.role),
     demo: opts.callDemo,
     liveCalendar: opts.liveCalendar,
+    mergeMs: opts.visitMergeMs,
   });
 
   // --- patients ---------------------------------------------------------------------------

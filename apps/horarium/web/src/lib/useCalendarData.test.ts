@@ -27,6 +27,10 @@ function Calendar({ day: key, enabled }: { day: string; enabled: boolean }) {
   return null;
 }
 const settle = (ms = 20) => new Promise((r) => setTimeout(r, ms));
+/** For what React and the loader do in their own time: a fixed pause is too short on a busy CI machine. */
+const until = async (done: () => boolean) => {
+  for (let i = 0; i < 200 && !done(); i++) await settle(10);
+};
 const open = async (key: string, enabled = true) => {
   shown = [];
   root.render(createElement(Calendar, { day: key, enabled }));
@@ -57,7 +61,8 @@ afterEach(async () => {
 test("a kept day shows from the first drawing, unconfirmed, and is asked for all the same", async () => {
   startKeeping("tue")(day(1));
   await open("tue");
-  assert.ok(shown.every((s) => s.ids[0] === 1 && s.loaded && !s.confirmed));
+  await until(() => calls.length > 0);
+  assert.ok(shown.length > 0 && shown.every((s) => s.ids[0] === 1 && s.loaded && !s.confirmed));
   assert.deepEqual(calls.map((c) => c.key), ["tue"]);
   signalUp(false);
   await open("tue");

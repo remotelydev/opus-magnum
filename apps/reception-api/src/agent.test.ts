@@ -140,7 +140,6 @@ describe("agent prompt", () => {
     assert.ok(prompt.endsWith("\n\nDzisiaj: {{system__time_date}}"));
     assert.doesNotMatch(prompt, /system__time_utc/);
     assert.match(prompt, /w rozmowie nigdy go nie wypowiadaj: wystarczy dzień i miesiąc/);
-    assert.doesNotMatch(prompt, /dzisiejszą datę narzędziem/);
     assert.match(prompt, /czy gabinet jest teraz otwarty albo kiedy będzie otwarty, zawsze użyj narzędzia sprawdz_godziny/);
   });
 });

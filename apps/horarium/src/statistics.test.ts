@@ -253,6 +253,7 @@ describe("statistics, closing visits and the cash register", { skip: TEST_DATABA
     assert.deepEqual(byStaff[drB], { staffId: drB, served: 1, new: 1, backToClinic: 1, backToStaff: 0 });
   });
 
+  // Good test: caught a wrong query before merge (docs/test-audit.md).
   test("returning clients: first visit by time and then by number, whole clinic days, only closed visits", async () => {
     // A year of its own (2031), so the other tests' ranges do not see these visits.
     const patients = await db.query<{ id: number }>(

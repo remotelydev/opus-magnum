@@ -6,7 +6,20 @@ on:
     branches: [main]
 
 jobs:
-  check:
+  # Two jobs side by side: the type check needs no database and would otherwise take cores from the tests.
+  lint:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24.24.0
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm turbo run lint
+
+  test:
     runs-on: ubuntu-latest
     services:
       postgres:
@@ -32,5 +45,4 @@ jobs:
           node-version: 24.24.0
           cache: pnpm
       - run: pnpm install --frozen-lockfile
-      # Lint and tests side by side.
-      - run: pnpm turbo run lint test
+      - run: pnpm turbo run test

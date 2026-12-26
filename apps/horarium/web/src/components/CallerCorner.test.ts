@@ -112,6 +112,7 @@ test("a refused stream is tried again after 2 to 5 s, a dropped one is left to t
   assert.equal(FakeSource.all.length, 2, "a hidden tab does not retry");
 });
 
+// Good test: failed in CI and the code was fixed (docs/test-audit.md).
 test("a long refusal is asked about less and less, at most about every half minute", () => {
   start();
   let at = 0;

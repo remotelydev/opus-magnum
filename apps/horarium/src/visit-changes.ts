@@ -16,7 +16,9 @@ export class VisitChanges {
   private merging: ReturnType<typeof setTimeout> | undefined;
   private again = false;
 
-  /** The first change goes out at once, those within the next MERGE_MS together at its end. */
+  constructor(private mergeMs = MERGE_MS) {}
+
+  /** The first change goes out at once, those within the next mergeMs together at its end. */
   changed() {
     if (this.merging) {
       this.again = true;
@@ -27,7 +29,7 @@ export class VisitChanges {
       if (!this.again) return;
       this.again = false;
       this.changed();
-    }, MERGE_MS);
+    }, this.mergeMs);
     this.merging.unref();
     for (const listener of this.listeners) listener();
   }

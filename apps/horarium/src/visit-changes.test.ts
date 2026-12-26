@@ -12,6 +12,8 @@ import { freshDb, TEST_DATABASE_URL } from "./test-db.js";
 import { MERGE_MS, VisitChanges } from "./visit-changes.js";
 
 const PASSWORD = "correct-horse-battery";
+/** The app's merge window here: the rule itself is tested below at MERGE_MS, on a mocked clock. */
+const WINDOW = 50;
 
 test("a burst goes out as the first change at once and then at most one a second", (t) => {
   t.mock.timers.enable({ apis: ["setTimeout", "Date"] });
@@ -41,10 +43,10 @@ describe("visit changes (stream)", { skip: TEST_DATABASE_URL ? false : "TEST_DAT
   };
   /** Runs `write` and returns how many signals reception got, once a possible merged one has had its time too. */
   const during = async (write: () => Promise<unknown>, event = "visits") => {
-    await new Promise((r) => setTimeout(r, MERGE_MS + 100));
+    await new Promise((r) => setTimeout(r, WINDOW + 100));
     const was = signals("reception", event);
     await write();
-    await new Promise((r) => setTimeout(r, MERGE_MS + 200));
+    await new Promise((r) => setTimeout(r, WINDOW + 200));
     return signals("reception", event) - was;
   };
   const insert = (hour: number) =>
@@ -62,7 +64,7 @@ describe("visit changes (stream)", { skip: TEST_DATABASE_URL ? false : "TEST_DAT
 
   before(async () => {
     db = await freshDb();
-    app = buildApp(db, { twoFactor: false, liveCalls: calls });
+    app = buildApp(db, { twoFactor: false, liveCalls: calls, visitMergeMs: WINDOW });
     staffId = (await db.query("INSERT INTO staff (name, kind) VALUES ('Test', 'person') RETURNING id")).rows[0].id;
     await app.listen({ port: 0, host: "127.0.0.1" });
     const { port } = app.server.address() as AddressInfo;

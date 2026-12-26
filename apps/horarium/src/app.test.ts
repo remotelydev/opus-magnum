@@ -47,6 +47,7 @@ describe("horarium API", { skip: TEST_DATABASE_URL ? false : "TEST_DATABASE_URL 
     await db.end();
   });
 
+  // Good test: caught a change that stopped the app from booting (docs/test-audit.md).
   test("boots with the built reception UI and serves it without a login", async () => {
     const webRoot = mkdtempSync(join(tmpdir(), "horarium-web-"));
     writeFileSync(join(webRoot, "index.html"), "<title>Horarium</title>");
@@ -513,6 +514,7 @@ describe("horarium API", { skip: TEST_DATABASE_URL ? false : "TEST_DATABASE_URL 
     }
   });
 
+  // Good test: exposed a deadlock that was already on main (docs/test-audit.md).
   test("one slot booked by many at once: exactly one gets it", async () => {
     const [{ id: staffId }] = (await db.query<{ id: number }>("INSERT INTO staff (name) VALUES ('Dr Tłok') RETURNING id")).rows;
     for (let round = 0; round < 5; round++) {
@@ -692,6 +694,7 @@ describe("horarium API", { skip: TEST_DATABASE_URL ? false : "TEST_DATABASE_URL 
     assert.equal(res.body.find((v: { id: number }) => v.id === block.body.id).firstVisit, false);
   });
 
+  // Good test: caught a broken access rule (docs/test-audit.md).
   test("patient history: edits, card views and visit changes, admin only", async () => {
     const patientId = (await call("GET", "/api/patients?q=testowy", "admin")).body[0].id;
     assert.equal((await call("GET", `/api/patients/${patientId}/history`, "recepcja.turek")).status, 403);
