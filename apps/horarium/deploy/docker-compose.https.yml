@@ -1,5 +1,11 @@
 # HTTPS for Horarium: added by install.sh when deploy/.env has HORARIUM_DOMAIN and CLOUDFLARE_API_TOKEN.
 # Set them with deploy/https.sh.
+# Docker's json-file log grows without bound unless limited: at most 5 files of 50 MB per container.
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: "50m"
+    max-file: "5"
 services:
   app:
     environment:
@@ -11,6 +17,7 @@ services:
   caddy:
     build: ./caddy
     restart: always
+    logging: *logging
     environment:
       HORARIUM_DOMAIN: ${HORARIUM_DOMAIN:?HORARIUM_DOMAIN missing in deploy/.env}
       CLOUDFLARE_API_TOKEN: ${CLOUDFLARE_API_TOKEN:?CLOUDFLARE_API_TOKEN missing in deploy/.env}

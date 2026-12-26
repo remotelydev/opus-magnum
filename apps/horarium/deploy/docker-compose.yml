@@ -1,10 +1,17 @@
 # Horarium on the clinic server: real patient data. Started and updated by deploy/install.sh.
 # Never seeds demo data (deploy/start.sh only migrates and serves). Secrets live in deploy/.env (not in git).
 name: horarium
+# Docker's json-file log grows without bound unless limited: at most 5 files of 50 MB per container.
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: "50m"
+    max-file: "5"
 services:
   db:
     image: postgres:16
     restart: always
+    logging: *logging
     environment:
       POSTGRES_USER: horarium
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD missing in deploy/.env}
@@ -25,6 +32,7 @@ services:
       dockerfile: apps/horarium/Dockerfile
     command: ["sh", "deploy/start.sh"]
     restart: always
+    logging: *logging
     environment:
       DATABASE_URL: postgres://horarium:${POSTGRES_PASSWORD}@db:5432/horarium
       # Encrypts the authenticator-app secrets; not in the database, so a database copy alone cannot make codes.

@@ -1,6 +1,12 @@
 # Access from outside the clinic through a Cloudflare Tunnel: added by install.sh when deploy/.env has
 # TUNNEL_TOKEN (set with deploy/tunnel.sh) and HTTPS is on. The tunnel connects out to Cloudflare, so
 # nothing is opened on the router. In Cloudflare the public hostname points at http://caddy:8080.
+# Docker's json-file log grows without bound unless limited: at most 5 files of 50 MB per container.
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: "50m"
+    max-file: "5"
 services:
   caddy:
     command: ["caddy", "run", "--config", "/etc/caddy/Caddyfile.tunnel", "--adapter", "caddyfile"]
@@ -9,6 +15,7 @@ services:
   cloudflared:
     image: cloudflare/cloudflared:2026.12.2
     restart: always
+    logging: *logging
     command: ["tunnel", "--no-autoupdate", "run"]
     environment:
       TUNNEL_TOKEN: ${TUNNEL_TOKEN:?TUNNEL_TOKEN missing in deploy/.env}

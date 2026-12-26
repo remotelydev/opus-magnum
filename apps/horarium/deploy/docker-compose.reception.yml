@@ -3,6 +3,12 @@
 # (http://app:8790, /api/bot/*, BOT_API_KEY), so nothing about the bot goes through Horarium's tunnel.
 # ElevenLabs reaches it at agent.dentaplus.pl through its own Cloudflare Tunnel (RECEPTION_TUNNEL_TOKEN):
 # in Cloudflare that hostname points at http://reception:8788.
+# Docker's json-file log grows without bound unless limited: at most 5 files of 50 MB per container.
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: "50m"
+    max-file: "5"
 services:
   app:
     environment:
@@ -12,6 +18,7 @@ services:
       context: ../../..
       dockerfile: apps/reception-api/Dockerfile
     restart: always
+    logging: *logging
     environment:
       HORARIUM_URL: http://app:8790
       BOT_API_KEY: ${BOT_API_KEY}
@@ -32,6 +39,7 @@ services:
   reception-tunnel:
     image: cloudflare/cloudflared:2026.12.2
     restart: always
+    logging: *logging
     command: ["tunnel", "--no-autoupdate", "run"]
     environment:
       TUNNEL_TOKEN: ${RECEPTION_TUNNEL_TOKEN:?RECEPTION_TUNNEL_TOKEN missing in deploy/.env}

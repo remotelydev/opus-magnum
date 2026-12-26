@@ -2,12 +2,19 @@
 # phone, plus local transcripts of reception calls (whisper.cpp + a small Node watcher). Separate from
 # Horarium's compose project, so installing or restarting it never touches Horarium. See README.md.
 name: phone
+# Docker's json-file log grows without bound unless limited: at most 5 files of 50 MB per container.
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: "50m"
+    max-file: "5"
 services:
   asterisk:
     build: ./asterisk
     # SIP and RTP straight on the server's LAN address: no Docker NAT in the audio path.
     network_mode: host
     restart: always
+    logging: *logging
     env_file: .env
     volumes:
       - recordings:/recordings
@@ -17,6 +24,7 @@ services:
     image: ghcr.io/ggml-org/whisper.cpp:main
     network_mode: host
     restart: always
+    logging: *logging
     entrypoint: ["/bin/sh", "/whisper-start.sh"]
     # Leave the rest of the CPU to Horarium and the database.
     cpus: 8
@@ -31,6 +39,7 @@ services:
     command: ["node_modules/.bin/tsx", "src/phone-transcriber.ts"]
     network_mode: host
     restart: always
+    logging: *logging
     environment:
       PHONE_API_KEY: ${PHONE_API_KEY}
       PHONE_API: http://127.0.0.1:8788
