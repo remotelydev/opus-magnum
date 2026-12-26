@@ -16,6 +16,8 @@ const visitFmt = new Intl.DateTimeFormat("pl-PL", {
 });
 const dayFmt = new Intl.DateTimeFormat("pl-PL", { timeZone: "Europe/Warsaw", day: "numeric", month: "short", year: "numeric" });
 
+const CALLS_URL = "/api/calls/stream";
+export const VISITS_URL = "/api/visits/stream";
 /** Longest wait before opening a refused stream again: doubles from the first to the last while refused. */
 const RETRY_FIRST_MS = 5_000;
 const RETRY_LAST_MS = 30_000;
@@ -28,10 +30,10 @@ export const FORGET_MS = 60_000;
  * a call anyway, and the server sends the current calls as soon as the stream opens. The browser reconnects a
  * dropped stream by itself, but not a refused one (session ended, server restarting).
  *
- * The same stream says when visits changed, to every role; the server sends calls to reception only, and
- * "requests changed" to all but doctors.
+ * The same stream says when visits changed. Only reception opens it (the server refuses the other roles);
+ * they pass VISITS_URL, a stream without the calls. Both also say when requests changed, to all but doctors.
  */
-export function watchCalls(onCalls: (calls: LiveCall[], demo?: boolean) => void): () => void {
+export function watchCalls(onCalls: (calls: LiveCall[], demo?: boolean) => void, url = CALLS_URL): () => void {
   let source: EventSource | undefined;
   let retry: ReturnType<typeof setTimeout> | undefined;
   let forget: ReturnType<typeof setTimeout> | undefined;
@@ -43,7 +45,7 @@ export function watchCalls(onCalls: (calls: LiveCall[], demo?: boolean) => void)
   };
   const open = () => {
     close();
-    const stream = new EventSource("/api/calls/stream");
+    const stream = new EventSource(url);
     source = stream;
     stream.onopen = () => {
       refused = 0;
@@ -92,13 +94,13 @@ export function watchCalls(onCalls: (calls: LiveCall[], demo?: boolean) => void)
   };
 }
 
-/** The calls ringing at reception, as the phone system reports them; none for the other roles. */
-export function useLiveCalls(): { calls: LiveCall[]; demo: boolean } {
+/** The calls ringing at reception, as the phone system reports them; other roles only hear of changed visits. */
+export function useLiveCalls(reception: boolean): { calls: LiveCall[]; demo: boolean } {
   const [state, setState] = useState<{ calls: LiveCall[]; demo: boolean }>({ calls: [], demo: false });
   useEffect(() => {
     if (typeof EventSource === "undefined") return;
-    return watchCalls((calls, demo) => setState((was) => ({ calls, demo: demo ?? was.demo })));
-  }, []);
+    return watchCalls((calls, demo) => setState((was) => ({ calls, demo: demo ?? was.demo })), reception ? CALLS_URL : VISITS_URL);
+  }, [reception]);
   return state;
 }
 

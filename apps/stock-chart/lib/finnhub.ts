@@ -55,16 +55,19 @@ export async function fetchFinnhubCandles(
   }
 
   const ticker = symbol.toUpperCase();
-  const to = Math.floor(Date.now() / 1000);
+  // The URL is Next's cache key: rounding `to` keeps it the same for 15 minutes.
+  const now = Math.floor(Date.now() / 1000);
+  const to = now - (now % REVALIDATE_SECONDS);
   const from = to - lookbackDays * 24 * 60 * 60;
   const url = new URL(`${FINNHUB_BASE}/stock/candle`);
   url.searchParams.set("symbol", ticker);
   url.searchParams.set("resolution", "D");
   url.searchParams.set("from", String(from));
   url.searchParams.set("to", String(to));
-  url.searchParams.set("token", apiKey);
 
   const response = await fetch(url.toString(), {
+    // A header, not a URL parameter: Next writes the URL into its cache files.
+    headers: { "X-Finnhub-Token": apiKey },
     ...(process.env.NEXT_RUNTIME
       ? { next: { revalidate: REVALIDATE_SECONDS } }
       : { cache: "no-store" }),

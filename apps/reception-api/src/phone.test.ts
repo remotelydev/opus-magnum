@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { describe, it } from "node:test";
 import { loadConfig } from "./config.js";
 import { callStateUpdate, checkPhoneAuth, MISSED_CALL_NAME, missedCallTicket, phoneTranscript, siteState } from "./phone.js";
@@ -85,5 +86,27 @@ describe("call state (Kto dzwoni)", () => {
     assert.throws(() => callStateUpdate(config, { id: "1.2", site: "nowhere", state: "ringing" }), /unknown_site/);
     assert.throws(() => callStateUpdate(config, { id: "1.2", site: "turek", state: "dialling" }), /invalid_state/);
     assert.throws(() => callStateUpdate(config, { id: "a b", site: "turek", state: "ringing" }), /invalid_call_id/);
+  });
+});
+
+describe("dialplan: a call to reception", () => {
+  const conf = readFileSync(new URL("../phone/asterisk/conf/extensions.conf", import.meta.url), "utf8");
+  const desk = conf.split("\n[desk]\n")[1].split("\n[")[0].split("\n").filter((line) => !line.trim().startsWith(";"));
+  const at = (text: string) => {
+    const lines = desk.flatMap((line, i) => (line.includes(text) ? [i] : []));
+    assert.equal(lines.length, 1, `${text}: once in [desk]`);
+    return lines[0];
+  };
+
+  it("is on reception's screen before the notice, once", () => {
+    assert.ok(at("call-state,s,1(ringing)") > at("?none)"));
+    assert.ok(at("call-state,s,1(ringing)") < at("?record)"));
+    assert.ok(at("call-state,s,1(ringing)") < at("Answer()"));
+  });
+
+  it("is recorded, and rings the desk, only after the notice was played", () => {
+    assert.ok(at("Playback(custom/zapis-") < at(",MixMonitor("));
+    const dial = desk.slice(at("n(record)")).findIndex((line) => line.includes("Dial(")) + at("n(record)");
+    assert.ok(dial > at(",MixMonitor("));
   });
 });

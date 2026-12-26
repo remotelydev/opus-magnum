@@ -26,6 +26,13 @@ const OUTCOME_LABEL: Record<SmsRemindersOverview["inbox"][number]["outcome"], st
   unmatched: "bez wizyty",
 };
 
+const TEXT_LABEL: Partial<Record<SmsRemindersOverview["failedTexts"][number]["kind"], string>> = {
+  moved: "SMS o przeniesieniu wizyty",
+  cancelled: "SMS o odwołaniu wizyty",
+  planReminder: "SMS o kontynuacji leczenia",
+  custom: "SMS o własnej treści",
+};
+
 /**
  * Reminders: reception's list of visits to call about (no answer, unclear answer, text not sent), the
  * texts patients sent, and for admins the reminder settings.
@@ -87,6 +94,8 @@ export function SmsRemindersPage({
   };
 
   const inbox = data?.inbox ?? [];
+  const failedTexts = data?.failedTexts ?? [];
+  const waiting = (data?.attention.length ?? 0) + failedTexts.length;
   const toRead = inbox.filter((m) => !m.handled && (m.outcome === "unclear" || m.outcome === "unmatched"));
   const rest = inbox.filter((m) => !toRead.includes(m));
 
@@ -101,12 +110,35 @@ export function SmsRemindersPage({
 
             <section className="rounded-lg border border-border bg-surface">
               <h2 className="border-b border-border px-4 py-3 text-[15px] font-semibold">
-                Do obsłużenia {data.attention.length > 0 && <span className="text-muted-foreground">({data.attention.length})</span>}
+                Do obsłużenia {waiting > 0 && <span className="text-muted-foreground">({waiting})</span>}
               </h2>
-              {data.attention.length === 0 ? (
+              {waiting === 0 ? (
                 <p className="px-4 py-3 text-sm text-muted-foreground">Nic nie czeka. Tu trafiają wizyty bez odpowiedzi, z niejasną odpowiedzią i te, do których SMS nie wyszedł.</p>
               ) : (
                 <ul className="divide-y divide-border">
+                  {failedTexts.map((t) => (
+                    <li key={`text-${t.id}`} className="flex flex-wrap items-center gap-x-3 gap-y-1 px-4 py-2 text-sm" data-testid="failed-text">
+                      <button
+                        type="button"
+                        className="min-w-0 flex-1 text-left enabled:hover:underline"
+                        disabled={!t.appointmentId && !t.patientId}
+                        onClick={() => (t.appointmentId && t.siteId && t.startsAt ? open(t.siteId, t.startsAt, t.appointmentId) : t.patientId && onOpenPatient(t.patientId))}
+                      >
+                        <span className="font-medium">{t.patientName ?? "Pacjent"}</span>{" "}
+                        <span className="text-muted-foreground">
+                          · {TEXT_LABEL[t.kind] ?? "SMS"} ({when(t.at)})
+                          {t.startsAt && ` · wizyta ${when(t.startsAt)}`} · {t.phone}
+                        </span>
+                      </button>
+                      <span className={t.mayHaveGone ? "text-amber-700 dark:text-amber-400" : "text-destructive"}>
+                        {t.mayHaveGone ? "Nie wiadomo, czy SMS wyszedł" : "SMS nie wyszedł"}
+                        {t.reason ? `: ${t.reason}` : ""}
+                      </span>
+                      <Button size="sm" variant="outline" onClick={() => done(() => api.smsOutboxDone(t.id))}>
+                        Obsłużone
+                      </Button>
+                    </li>
+                  ))}
                   {data.attention.map((r) => (
                     <li key={r.reminderId} className="flex flex-wrap items-center gap-x-3 gap-y-1 px-4 py-2 text-sm">
                       <button type="button" className="min-w-0 flex-1 text-left hover:underline" onClick={() => open(r.siteId, r.startsAt, r.appointmentId)}>

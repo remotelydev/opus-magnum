@@ -33,7 +33,7 @@ export function onVisitsChanged(reload: () => unknown, listeners = visits): () =
     try {
       await reload();
     } catch {
-      // The screen shows its own errors; its regular refresh tries again.
+      // The calendar shows its own errors; the 30 s refresh tries again.
     }
     busy = false;
     if (!again || stopped) return;

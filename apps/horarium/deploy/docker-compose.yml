@@ -38,6 +38,8 @@ services:
       TG200_SPAN: ${TG200_SPAN:-}
       TG200_SITE_SPANS: ${TG200_SITE_SPANS:-}
       TG200_ONLY_TO: ${TG200_ONLY_TO:-}
+      # "on": a request that texts a patient no longer waits for the gateway to confirm it (see README.md here). Anything else: it waits.
+      SMS_BACKGROUND: ${SMS_BACKGROUND:-}
     volumes:
       # Versum export files for the import commands, read-only inside the container.
       - ./import:/import:ro
