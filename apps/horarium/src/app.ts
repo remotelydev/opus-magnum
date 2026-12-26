@@ -318,6 +318,8 @@ export interface AppOptions {
   trustProxy?: string;
   /** Calls ringing at reception ("Kto dzwoni"); tests pass their own. */
   liveCalls?: LiveCalls;
+  /** Open calendars learn at once that visits changed; false (LIVE_CALENDAR=off): only every 30 s. */
+  liveCalendar?: boolean;
   /** The Mac preview: a button plays a made-up call (PHONE_DEMO=on). */
   callDemo?: boolean;
 }
@@ -487,7 +489,12 @@ export function buildApp(db: Db, opts: AppOptions = {}): FastifyInstance {
   // "Pomysły i uwagi": everyone writes and reads; an admin answers.
   registerFeedback(app, db, { all: guard(ALL), admin: guard(ADMIN) });
   // "Kto dzwoni": reception (and admins) see who is calling in the corner of the screen.
-  registerLiveCalls(app, db, opts.liveCalls ?? new LiveCalls(), { key: opts.botKey ?? null, desk: guard(["reception"]), demo: opts.callDemo });
+  registerLiveCalls(app, db, opts.liveCalls ?? new LiveCalls(), {
+    key: opts.botKey ?? null,
+    desk: guard(["reception"]),
+    demo: opts.callDemo,
+    liveCalendar: opts.liveCalendar,
+  });
 
   // --- patients ---------------------------------------------------------------------------
   app.get<{ Querystring: { q?: string; limit?: number } }>(

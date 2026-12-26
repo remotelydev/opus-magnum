@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api, type Appointment, type ScheduleBlock } from "./api.ts";
 import { ALL_SITES } from "./sites.ts";
 import { addDays, fromClinicTime } from "./time.ts";
+import { useVisitsChanged } from "./visit-changes.ts";
 
 const REFRESH_MS = 30_000;
 
@@ -47,6 +48,8 @@ export function useWeekData(staffId: number | null, monday: string, enabled = tr
     const timer = setInterval(reload, REFRESH_MS);
     return () => clearInterval(timer);
   }, [reload, enabled, staffId]);
+
+  useVisitsChanged(reload, enabled);
 
   const loaded = data.key === key;
   return {

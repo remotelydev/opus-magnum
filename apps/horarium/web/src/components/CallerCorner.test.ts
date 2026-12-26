@@ -1,6 +1,7 @@
 // "Kto dzwoni": when a tab holds the calls' stream open.
 import assert from "node:assert/strict";
 import { afterEach, beforeEach, mock, test } from "node:test";
+import { onVisitsChanged, SPREAD_MS } from "../lib/visit-changes.ts";
 import { FORGET_MS, watchCalls } from "./CallerCorner.tsx";
 
 class FakeSource {
@@ -8,7 +9,12 @@ class FakeSource {
   static all: FakeSource[] = [];
   readyState = 1;
   onmessage?: (e: { data: string }) => void;
+  onopen?: () => void;
   onerror?: () => void;
+  visits?: () => void;
+  addEventListener(_name: "visits", fn: () => void) {
+    this.visits = fn;
+  }
   constructor(readonly url: string) {
     FakeSource.all.push(this);
   }
@@ -121,7 +127,7 @@ test("a long refusal is asked about less and less, at most about every half minu
   FakeSource.all.at(-1)?.fail(2);
   show("visible");
   const n = FakeSource.all.length;
-  send([]);
+  FakeSource.all.at(-1)?.onopen?.();
   FakeSource.all.at(-1)?.fail(2);
   mock.timers.tick(5_000);
   assert.equal(FakeSource.all.length, n + 1, "once it worked, the first wait is short again");
@@ -138,4 +144,31 @@ test("back online the stream opens anew, and nothing is left after the page lets
   mock.timers.tick(60_000);
   assert.equal(FakeSource.all.length, 2);
   assert.equal(openStreams(), 0);
+});
+
+test("the calendars hear on the same stream that visits changed", () => {
+  start();
+  let loads = 0;
+  const off = onVisitsChanged(async () => void loads++);
+  FakeSource.all[0].visits?.();
+  mock.timers.tick(SPREAD_MS);
+  assert.equal(loads, 1);
+  assert.deepEqual(seen, [], "nothing about calls");
+  off();
+});
+
+test("a stream that was lost and is back makes the calendars load once; a first one does not", () => {
+  start();
+  let loads = 0;
+  const off = onVisitsChanged(async () => void loads++);
+  const stream = FakeSource.all[0];
+  stream.onopen?.();
+  mock.timers.tick(SPREAD_MS);
+  assert.equal(loads, 0);
+  stream.fail(0);
+  stream.fail(0);
+  stream.onopen?.();
+  mock.timers.tick(SPREAD_MS);
+  assert.equal(loads, 1);
+  off();
 });

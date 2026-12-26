@@ -291,7 +291,7 @@ function LoggedIn({ user, logout }: { user: User; logout: () => Promise<void> })
   // A green "NEW" on the item until this login first opens the page (remembered on the server, per login).
   const [feedbackNew, setFeedbackNew] = useState(false);
   const desk = worksAtDesk(user.role);
-  // "Kto dzwoni": who is calling reception right now, for reception and admins.
+  // "Kto dzwoni": who is calling reception right now, for reception only.
   const live = useLiveCalls(user.role === "reception");
   const refreshBotCount = useCallback(() => {
     if (desk) api.botRequestCount().then((c) => setBotCount(c.open)).catch(() => {});
