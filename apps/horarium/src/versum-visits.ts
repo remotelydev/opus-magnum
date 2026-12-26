@@ -18,6 +18,7 @@
 // - Payments → appointment_payments (admins only).
 import type pg from "pg";
 import type { Db } from "./db.js";
+import { inBatches } from "./import-batches.js";
 import { STAFF_PALETTE } from "./settings.js";
 
 export const SOURCE = "versum";
@@ -232,6 +233,18 @@ async function staffFor(
   return id!;
 }
 
+/** Which of these records are the same as at their last import, by position. */
+async function unchangedVisits(db: pg.PoolClient, records: ExportedVisit[]): Promise<Set<number>> {
+  const { rows } = await db.query<{ i: number }>(
+    `SELECT v.i FROM json_to_recordset($2::json) v (i int, source_id text, data jsonb)
+       JOIN import_raw r ON r.source = $1 AND r.entity = 'appointment' AND r.source_id = v.source_id
+       JOIN import_refs f ON f.source = r.source AND f.entity = r.entity AND f.source_id = r.source_id
+      WHERE r.data = v.data`,
+    [SOURCE, JSON.stringify(records.map((data, i) => ({ i, source_id: String(data.id), data })))],
+  );
+  return new Set(rows.map((r) => r.i));
+}
+
 export async function importVisits(
   pool: Db,
   records: AsyncIterable<ExportedVisit> | Iterable<ExportedVisit>,
@@ -246,7 +259,7 @@ export async function importVisits(
     historyOnly?: boolean;
     /**
      * Rewrite every visit. Without it, a visit whose Versum record is the same as at its last import is left
-     * alone, so a repeated run costs one query per visit. Needed after the mapping itself has changed (this
+     * alone, so a repeated run costs one query per 500 visits. Needed after the mapping itself has changed (this
      * file, the price list's names, the staff names in the export).
      */
     force?: boolean;
@@ -273,138 +286,142 @@ export async function importVisits(
 
   const client = await pool.connect();
   try {
-    for await (const rec of records) {
-      report.read++;
-      if (report.read % 1000 === 0) opts.onProgress?.(report);
-      if (opts.historyOnly) {
-        const raw = await client.query(
-          `INSERT INTO import_raw (source, entity, source_id, data)
-           SELECT $1, 'appointment', $2, $3 WHERE EXISTS
-             (SELECT 1 FROM import_refs WHERE source = $1 AND entity = 'appointment' AND source_id = $2)
-           ON CONFLICT (source, entity, source_id) DO UPDATE SET data = $3, imported_at = now()`,
-          [SOURCE, String(rec.id), JSON.stringify(rec)],
-        );
-        if (raw.rowCount) report.historyUpdated = (report.historyUpdated ?? 0) + 1;
-        else skip("wizyty nie ma w Horarium (tryb tylko historia)");
-        continue;
-      }
-      if (!opts.force) {
-        const same = await client.query(
-          `SELECT 1 FROM import_raw r JOIN import_refs f USING (source, entity, source_id)
-            WHERE r.source = $1 AND r.entity = 'appointment' AND r.source_id = $2 AND r.data = $3::jsonb`,
-          [SOURCE, String(rec.id), JSON.stringify(rec)],
-        );
-        if (same.rowCount) {
-          report.unchanged++;
+    for await (const batch of inBatches(records)) {
+      // One unreadable record fails the whole check: then each visit is checked on its own, as it comes up.
+      const unchanged = opts.historyOnly || opts.force ? null : await unchangedVisits(client, batch).catch(() => null);
+      // Visits handled since that check: one listed twice in the file has to be compared again.
+      const handled = new Set<string>();
+      for (const [i, rec] of batch.entries()) {
+        report.read++;
+        if (report.read % 1000 === 0) opts.onProgress?.(report);
+        if (opts.historyOnly) {
+          const raw = await client.query(
+            `INSERT INTO import_raw (source, entity, source_id, data)
+             SELECT $1, 'appointment', $2, $3 WHERE EXISTS
+               (SELECT 1 FROM import_refs WHERE source = $1 AND entity = 'appointment' AND source_id = $2)
+             ON CONFLICT (source, entity, source_id) DO UPDATE SET data = $3, imported_at = now()`,
+            [SOURCE, String(rec.id), JSON.stringify(rec)],
+          );
+          if (raw.rowCount) report.historyUpdated = (report.historyUpdated ?? 0) + 1;
+          else skip("wizyty nie ma w Horarium (tryb tylko historia)");
           continue;
         }
-      }
-      const v = normalizeVisit(rec, staffNames);
-      if (!v) {
-        skip("brak danych wizyty");
-        continue;
-      }
-      if (!v.staff.length) {
-        skip("brak pracownika");
-        continue;
-      }
-      if (v.staff.length > 1) report.multiStaff++;
-      const first = v.staff[0];
-      const rawName = first.name ?? staffNames.get(first.versumId) ?? "";
-      const split = splitStaffName(rawName);
-      if (!split) {
-        const label = rawName || `id ${first.versumId}`;
-        report.staffWithoutSite[label] = (report.staffWithoutSite[label] ?? 0) + 1;
-        skip("pracownik bez kliniki w nazwie");
-        continue;
-      }
-
-      await client.query("BEGIN");
-      try {
-        let patientId: number | null = null;
-        if (v.patientVersumId) {
-          const p = await client.query("SELECT entity_id FROM import_refs WHERE source = $1 AND entity = 'patient' AND source_id = $2", [
-            SOURCE,
-            v.patientVersumId,
-          ]);
-          patientId = p.rows[0]?.entity_id ?? null;
-          if (!patientId) {
-            report.missingPatients++;
-            skip("pacjent jeszcze nie zaimportowany");
-            await client.query("ROLLBACK");
+        if (!opts.force) {
+          const id = String(rec.id);
+          const same = unchanged && !handled.has(id) ? unchanged.has(i) : (await unchangedVisits(client, [rec])).has(0);
+          if (same) {
+            report.unchanged++;
             continue;
           }
+          handled.add(id);
         }
-        const staffId = await staffFor(client, staffCache, report, first.versumId, split.siteId, split.name);
-        const serviceName = v.services[0] ?? null;
-        const serviceId = serviceName ? (services.get(serviceName.toLowerCase()) ?? null) : null;
-        const title = serviceId ? null : v.services.join(", ") || null;
-        const treatment = patientId ? v.description : null;
-        const notes = [patientId ? null : v.description, v.infoFromCustomer ? `Od pacjenta: ${v.infoFromCustomer}` : null]
-          .filter(Boolean)
-          .join("\n") || null;
-        const endsAt = new Date(v.endsAt) > new Date(v.startsAt) ? v.endsAt : new Date(new Date(v.startsAt).getTime() + 15 * 60000).toISOString();
+        const v = normalizeVisit(rec, staffNames);
+        if (!v) {
+          skip("brak danych wizyty");
+          continue;
+        }
+        if (!v.staff.length) {
+          skip("brak pracownika");
+          continue;
+        }
+        if (v.staff.length > 1) report.multiStaff++;
+        const first = v.staff[0];
+        const rawName = first.name ?? staffNames.get(first.versumId) ?? "";
+        const split = splitStaffName(rawName);
+        if (!split) {
+          const label = rawName || `id ${first.versumId}`;
+          report.staffWithoutSite[label] = (report.staffWithoutSite[label] ?? 0) + 1;
+          skip("pracownik bez kliniki w nazwie");
+          continue;
+        }
 
-        const ref = await client.query("SELECT entity_id FROM import_refs WHERE source = $1 AND entity = 'appointment' AND source_id = $2", [
-          SOURCE,
-          v.versumId,
-        ]);
-        let appointmentId: number = ref.rows[0]?.entity_id;
-        const values = [split.siteId, staffId, patientId, serviceId, title, v.startsAt, endsAt, v.status, notes, treatment, v.tags];
-        // Versum allowed double bookings; such a visit is kept and marked (overlap_allowed), never dropped.
-        const write = async (overlapAllowed: boolean) => {
-          if (appointmentId) {
-            await client.query(
-              `UPDATE appointments SET site_id = $2, staff_id = $3, patient_id = $4, service_id = $5, title = $6, starts_at = $7,
-                      ends_at = $8, status = $9, notes = $10, treatment_notes = $11, tags = $12, overlap_allowed = $13, updated_at = now()
-                WHERE id = $1`,
-              [appointmentId, ...values, overlapAllowed],
-            );
-            return false;
+        await client.query("BEGIN");
+        try {
+          let patientId: number | null = null;
+          if (v.patientVersumId) {
+            const p = await client.query("SELECT entity_id FROM import_refs WHERE source = $1 AND entity = 'patient' AND source_id = $2", [
+              SOURCE,
+              v.patientVersumId,
+            ]);
+            patientId = p.rows[0]?.entity_id ?? null;
+            if (!patientId) {
+              report.missingPatients++;
+              skip("pacjent jeszcze nie zaimportowany");
+              await client.query("ROLLBACK");
+              continue;
+            }
           }
-          appointmentId = (
-            await client.query(
-              `INSERT INTO appointments (site_id, staff_id, patient_id, service_id, title, starts_at, ends_at, status, notes,
-                                         treatment_notes, tags, overlap_allowed, source)
-               VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, 'import') RETURNING id`,
-              [...values, overlapAllowed],
-            )
-          ).rows[0].id;
-          await client.query("INSERT INTO import_refs (source, entity, source_id, entity_id) VALUES ($1, 'appointment', $2, $3)", [
+          const staffId = await staffFor(client, staffCache, report, first.versumId, split.siteId, split.name);
+          const serviceName = v.services[0] ?? null;
+          const serviceId = serviceName ? (services.get(serviceName.toLowerCase()) ?? null) : null;
+          const title = serviceId ? null : v.services.join(", ") || null;
+          const treatment = patientId ? v.description : null;
+          const notes = [patientId ? null : v.description, v.infoFromCustomer ? `Od pacjenta: ${v.infoFromCustomer}` : null]
+            .filter(Boolean)
+            .join("\n") || null;
+          const endsAt = new Date(v.endsAt) > new Date(v.startsAt) ? v.endsAt : new Date(new Date(v.startsAt).getTime() + 15 * 60000).toISOString();
+
+          const ref = await client.query("SELECT entity_id FROM import_refs WHERE source = $1 AND entity = 'appointment' AND source_id = $2", [
             SOURCE,
             v.versumId,
-            appointmentId,
           ]);
-          return true;
-        };
-        await client.query("SAVEPOINT row");
-        let inserted: boolean;
-        try {
-          inserted = await write(false);
-        } catch (error) {
-          if ((error as { code?: string }).code !== "23P01") throw error;
-          await client.query("ROLLBACK TO SAVEPOINT row");
-          inserted = await write(true);
-          report.overlaps.push(v.versumId);
-        }
-        if (inserted) report.inserted++;
-        else report.updated++;
-        await client.query("DELETE FROM appointment_payments WHERE appointment_id = $1 AND source = 'import'", [appointmentId]);
-        for (const p of v.payments) {
+          let appointmentId: number = ref.rows[0]?.entity_id;
+          const values = [split.siteId, staffId, patientId, serviceId, title, v.startsAt, endsAt, v.status, notes, treatment, v.tags];
+          // Versum allowed double bookings; such a visit is kept and marked (overlap_allowed), never dropped.
+          const write = async (overlapAllowed: boolean) => {
+            if (appointmentId) {
+              await client.query(
+                `UPDATE appointments SET site_id = $2, staff_id = $3, patient_id = $4, service_id = $5, title = $6, starts_at = $7,
+                        ends_at = $8, status = $9, notes = $10, treatment_notes = $11, tags = $12, overlap_allowed = $13, updated_at = now()
+                  WHERE id = $1`,
+                [appointmentId, ...values, overlapAllowed],
+              );
+              return false;
+            }
+            appointmentId = (
+              await client.query(
+                `INSERT INTO appointments (site_id, staff_id, patient_id, service_id, title, starts_at, ends_at, status, notes,
+                                           treatment_notes, tags, overlap_allowed, source)
+                 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, 'import') RETURNING id`,
+                [...values, overlapAllowed],
+              )
+            ).rows[0].id;
+            await client.query("INSERT INTO import_refs (source, entity, source_id, entity_id) VALUES ($1, 'appointment', $2, $3)", [
+              SOURCE,
+              v.versumId,
+              appointmentId,
+            ]);
+            return true;
+          };
+          await client.query("SAVEPOINT row");
+          let inserted: boolean;
+          try {
+            inserted = await write(false);
+          } catch (error) {
+            if ((error as { code?: string }).code !== "23P01") throw error;
+            await client.query("ROLLBACK TO SAVEPOINT row");
+            inserted = await write(true);
+            report.overlaps.push(v.versumId);
+          }
+          if (inserted) report.inserted++;
+          else report.updated++;
+          await client.query("DELETE FROM appointment_payments WHERE appointment_id = $1 AND source = 'import'", [appointmentId]);
+          for (const p of v.payments) {
+            await client.query(
+              "INSERT INTO appointment_payments (appointment_id, method, method_label, amount, source) VALUES ($1, $2, $3, $4, 'import')",
+              [appointmentId, p.method, p.methodLabel, p.amount],
+            );
+          }
           await client.query(
-            "INSERT INTO appointment_payments (appointment_id, method, method_label, amount, source) VALUES ($1, $2, $3, $4, 'import')",
-            [appointmentId, p.method, p.methodLabel, p.amount],
+            `INSERT INTO import_raw (source, entity, source_id, data) VALUES ($1, 'appointment', $2, $3)
+             ON CONFLICT (source, entity, source_id) DO UPDATE SET data = $3, imported_at = now()`,
+            [SOURCE, v.versumId, JSON.stringify(rec)],
           );
+          await client.query("COMMIT");
+        } catch (error) {
+          await client.query("ROLLBACK");
+          throw new Error(`Versum visit ${v.versumId}: ${(error as Error).message}`);
         }
-        await client.query(
-          `INSERT INTO import_raw (source, entity, source_id, data) VALUES ($1, 'appointment', $2, $3)
-           ON CONFLICT (source, entity, source_id) DO UPDATE SET data = $3, imported_at = now()`,
-          [SOURCE, v.versumId, JSON.stringify(rec)],
-        );
-        await client.query("COMMIT");
-      } catch (error) {
-        await client.query("ROLLBACK");
-        throw new Error(`Versum visit ${v.versumId}: ${(error as Error).message}`);
       }
     }
     await client.query("INSERT INTO audit_log (user_id, action, entity, entity_id, changes) VALUES (NULL, 'import.versum_visits', 'import', 'versum', $1)", [

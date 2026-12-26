@@ -15,6 +15,7 @@ import { readdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
 import { createPool, migrate } from "../src/db.js";
+import { analyzeAfterImport } from "../src/import-batches.js";
 import { importVisits, type ExportedVisit } from "../src/versum-visits.js";
 
 const args = process.argv.slice(2);
@@ -57,6 +58,9 @@ const report = await importVisits(db, records(), meta.employees, {
         : `… ${r.read} przeczytanych, ${r.inserted} nowych, ${r.updated} zaktualizowanych, ${r.unchanged} bez zmian`,
     ),
 });
+if (report.inserted || report.updated || report.historyUpdated) {
+  await analyzeAfterImport(db, ["appointments", "appointment_payments", "import_refs", "import_raw"]);
+}
 await db.end();
 
 console.log(JSON.stringify({ ...report, overlaps: report.overlaps.length, overlapIds: report.overlaps.slice(0, 50) }, null, 2));

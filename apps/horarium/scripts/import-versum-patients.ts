@@ -7,6 +7,7 @@
 import { createReadStream } from "node:fs";
 import { createInterface } from "node:readline";
 import { createPool } from "../src/db.js";
+import { analyzeAfterImport } from "../src/import-batches.js";
 import { importVersumPatients, type VersumPatientRecord } from "../src/versum-patients.js";
 
 const file = process.argv[2];
@@ -35,8 +36,9 @@ try {
   await client.query("BEGIN");
   const result = await importVersumPatients(client, records(file));
   await client.query("COMMIT");
+  if (result.created || result.updated) await analyzeAfterImport(client, ["patients", "import_refs", "audit_log"]);
   console.log(
-    `created ${result.created}, updated ${result.updated}, skipped ${result.skipped}, referrals linked ${result.referrals}`,
+    `created ${result.created}, updated ${result.updated}, unchanged ${result.unchanged}, skipped ${result.skipped}, referrals linked ${result.referrals}`,
   );
   if (result.problems.length) {
     console.log(`${result.problems.length} to check (Versum id: problem):`);

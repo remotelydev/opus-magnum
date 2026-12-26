@@ -3,6 +3,7 @@
 // Every patient is linked in import_refs ('versum', 'patient', <Versum customer id>), so a second run
 // updates the same rows and the visit-history import can find the patient by its Versum id.
 import { audit, type Queryable } from "./db.js";
+import { inBatches } from "./import-batches.js";
 import { normalizePhone } from "./phone.js";
 
 export interface VersumPatientRecord {
@@ -162,83 +163,142 @@ const COLUMNS = [
 export interface ImportResult {
   created: number;
   updated: number;
+  /** Cards the import would not change, not rewritten. */
+  unchanged: number;
   skipped: number;
   referrals: number;
   problems: { id: string; problem: string }[];
 }
 
+interface ReadCard {
+  id: string;
+  rec: VersumPatientRecord;
+  p: MappedPatient;
+}
+
+/**
+ * Which of these cards already hold exactly what the UPDATE below would write, by position, with their
+ * Horarium id. A card without "Data dodania" is never one of them: its created_at is set to now().
+ */
+async function unchangedCards(db: Queryable, cards: ReadCard[]): Promise<Map<number, number>> {
+  if (!cards.length) return new Map();
+  const warsaw = (v: string | null) => v && `${v} Europe/Warsaw`;
+  // The new values as rows of patients; "id" carries the position in the batch.
+  const rows = cards.map(({ rec, p }, i) => ({
+    ...p,
+    id: i + 1,
+    import_data: rec,
+    created_at: warsaw(p.created_at),
+    updated_at: warsaw(p.updated_at),
+  }));
+  const compared = [...COLUMNS, "import_data", "created_at"];
+  const { rows: same } = await db.query<{ i: number; patient_id: number }>(
+    `SELECT v.id - 1 AS i, p.id AS patient_id
+       FROM json_populate_recordset(NULL::patients, $1::json) v
+       JOIN import_refs r ON r.source = 'versum' AND r.entity = 'patient' AND r.source_id = ($2::text[])[v.id]
+       JOIN patients p ON p.id = r.entity_id
+      WHERE (${compared.map((c) => `p.${c}`).join(", ")}) IS NOT DISTINCT FROM (${compared.map((c) => `v.${c}`).join(", ")})
+        AND p.updated_at = coalesce(v.updated_at, p.updated_at)
+        AND (p.no_reminders OR NOT v.no_reminders)`,
+    [JSON.stringify(rows), cards.map((c) => c.id)],
+  );
+  return new Map(same.map((r) => [r.i, r.patient_id]));
+}
+
 /**
  * Write the records. Re-running updates the patients imported earlier (Versum stays the source until
  * the switch), so run the final import before reception starts editing cards in Horarium.
+ * A card that already holds these values is left alone, without a change-log entry.
  */
 export async function importVersumPatients(
   db: Queryable,
   records: Iterable<VersumPatientRecord> | AsyncIterable<VersumPatientRecord>,
 ): Promise<ImportResult> {
-  const result: ImportResult = { created: 0, updated: 0, skipped: 0, referrals: 0, problems: [] };
+  const result: ImportResult = { created: 0, updated: 0, unchanged: 0, skipped: 0, referrals: 0, problems: [] };
   const referrals: [string, string][] = [];
   const n = COLUMNS.length;
   const createdAt = `coalesce(($${n + 2})::timestamp AT TIME ZONE 'Europe/Warsaw', now())`;
   const updatedAt = `coalesce(($${n + 3})::timestamp AT TIME ZONE 'Europe/Warsaw', now())`;
 
-  for await (const rec of records) {
-    if (!rec?.id || rec.missing || !rec.fields) {
-      result.skipped++;
-      continue;
+  for await (const batch of inBatches(records)) {
+    const cards: ReadCard[] = [];
+    for (const rec of batch) {
+      if (!rec?.id || rec.missing || !rec.fields) result.skipped++;
+      else cards.push({ id: String(rec.id), rec, p: mapVersumPatient(rec) });
     }
-    const id = String(rec.id);
-    const p = mapVersumPatient(rec);
-    const { raw, phone } = versumPhone(rec.fields);
-    if (raw && !phone) result.problems.push({ id, problem: "telefon nie do odczytania, zostaje tylko w import_data" });
+    const unchanged = await unchangedCards(db, cards);
+    // Cards written since the check above: a patient listed twice in the file is compared too early.
+    const written = new Set<number>();
+    for (const [i, { id, rec, p }] of cards.entries()) {
+      const { raw, phone } = versumPhone(rec.fields!);
+      if (raw && !phone) result.problems.push({ id, problem: "telefon nie do odczytania, zostaje tylko w import_data" });
 
-    const values = [...COLUMNS.map((c) => p[c]), JSON.stringify(rec), p.created_at, p.updated_at, p.no_reminders];
-    const ref = await db.query<{ entity_id: number }>(
-      "SELECT entity_id FROM import_refs WHERE source = 'versum' AND entity = 'patient' AND source_id = $1",
-      [id],
-    );
-    let patientId: number;
-    if (ref.rows[0]) {
-      patientId = ref.rows[0].entity_id;
-      await db.query(
-        `UPDATE patients SET ${COLUMNS.map((c, i) => `${c} = $${i + 1}`).join(", ")},
-                import_data = $${n + 1}, created_at = ${createdAt}, updated_at = ${updatedAt},
-                -- Only ever switched on: a "brak przypomnienia" set in Horarium survives a re-import.
-                no_reminders = no_reminders OR $${n + 4}
-          WHERE id = $${n + 5}`,
-        [...values, patientId],
+      const referrer = text(rec.fields!.recommendation_customer_id);
+      if (referrer) referrals.push([id, referrer]);
+      const same = unchanged.get(i);
+      if (same !== undefined && !written.has(same)) {
+        result.unchanged++;
+        continue;
+      }
+
+      const values = [...COLUMNS.map((c) => p[c]), JSON.stringify(rec), p.created_at, p.updated_at, p.no_reminders];
+      const ref = await db.query<{ entity_id: number }>(
+        "SELECT entity_id FROM import_refs WHERE source = 'versum' AND entity = 'patient' AND source_id = $1",
+        [id],
       );
-      result.updated++;
-    } else {
-      const { rows } = await db.query<{ id: number }>(
-        `INSERT INTO patients (${COLUMNS.join(", ")}, import_data, created_at, updated_at, no_reminders)
-         VALUES (${COLUMNS.map((_, i) => `$${i + 1}`).join(", ")}, $${n + 1}, ${createdAt}, ${updatedAt}, $${n + 4})
-         RETURNING id`,
-        values,
-      );
-      patientId = rows[0].id;
-      await db.query(
-        "INSERT INTO import_refs (source, entity, source_id, entity_id) VALUES ('versum', 'patient', $1, $2)",
-        [id, patientId],
-      );
-      result.created++;
+      let patientId: number;
+      if (ref.rows[0]) {
+        patientId = ref.rows[0].entity_id;
+        await db.query(
+          `UPDATE patients SET ${COLUMNS.map((c, i) => `${c} = $${i + 1}`).join(", ")},
+                  import_data = $${n + 1}, created_at = ${createdAt}, updated_at = ${updatedAt},
+                  -- Only ever switched on: a "brak przypomnienia" set in Horarium survives a re-import.
+                  no_reminders = no_reminders OR $${n + 4}
+            WHERE id = $${n + 5}`,
+          [...values, patientId],
+        );
+        result.updated++;
+      } else {
+        const { rows } = await db.query<{ id: number }>(
+          `INSERT INTO patients (${COLUMNS.join(", ")}, import_data, created_at, updated_at, no_reminders)
+           VALUES (${COLUMNS.map((_, i) => `$${i + 1}`).join(", ")}, $${n + 1}, ${createdAt}, ${updatedAt}, $${n + 4})
+           RETURNING id`,
+          values,
+        );
+        patientId = rows[0].id;
+        await db.query(
+          "INSERT INTO import_refs (source, entity, source_id, entity_id) VALUES ('versum', 'patient', $1, $2)",
+          [id, patientId],
+        );
+        result.created++;
+      }
+      await audit(db, null, "patient.import", "patient", patientId, { source: "versum", sourceId: id });
+      written.add(patientId);
     }
-    await audit(db, null, "patient.import", "patient", patientId, { source: "versum", sourceId: id });
-    const referrer = text(rec.fields.recommendation_customer_id);
-    if (referrer) referrals.push([id, referrer]);
   }
 
   // "Osoba polecająca" points at another Versum patient, so link it once everyone is in.
-  for (const [patient, referrer] of referrals) {
-    const { rowCount } = await db.query(
-      `UPDATE patients SET referred_by_patient_id = r.entity_id
-         FROM import_refs p, import_refs r
-        WHERE p.source = 'versum' AND p.entity = 'patient' AND p.source_id = $1
-          AND r.source = 'versum' AND r.entity = 'patient' AND r.source_id = $2
-          AND patients.id = p.entity_id AND r.entity_id <> p.entity_id`,
-      [patient, referrer],
-    );
-    if (rowCount) result.referrals++;
-    else result.problems.push({ id: patient, problem: `osoba polecająca ${referrer} nie znaleziona` });
+  const { rows: links } = await db.query<{ i: number; patient_id: number; referrer_id: number; stored: number | null }>(
+    `SELECT v.i::int - 1 AS i, p.entity_id AS patient_id, r.entity_id AS referrer_id, c.referred_by_patient_id AS stored
+       FROM unnest($1::text[], $2::text[]) WITH ORDINALITY v (patient, referrer, i)
+       JOIN import_refs p ON p.source = 'versum' AND p.entity = 'patient' AND p.source_id = v.patient
+       JOIN import_refs r ON r.source = 'versum' AND r.entity = 'patient' AND r.source_id = v.referrer
+       JOIN patients c ON c.id = p.entity_id
+      WHERE r.entity_id <> p.entity_id`,
+    [referrals.map(([patient]) => patient), referrals.map(([, referrer]) => referrer)],
+  );
+  const found = new Map(links.map((l) => [l.i, l]));
+  const linked = new Map(links.map((l) => [l.patient_id, l.stored]));
+  for (const [i, [patient, referrer]] of referrals.entries()) {
+    const link = found.get(i);
+    if (!link) {
+      result.problems.push({ id: patient, problem: `osoba polecająca ${referrer} nie znaleziona` });
+      continue;
+    }
+    result.referrals++;
+    if (linked.get(link.patient_id) === link.referrer_id) continue;
+    await db.query("UPDATE patients SET referred_by_patient_id = $2 WHERE id = $1", [link.patient_id, link.referrer_id]);
+    linked.set(link.patient_id, link.referrer_id);
   }
   return result;
 }

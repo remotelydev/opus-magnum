@@ -143,6 +143,43 @@ describe("Versum patient import", { skip: TEST_DATABASE_URL ? false : "TEST_DATA
     assert.equal(logged.rows[0].n, 6);
   });
 
+  test("a repeated run writes only the cards it would change", async () => {
+    const run = (...records: VersumPatientRecord[]) => importVersumPatients(db, records);
+    const card = async (id: string) =>
+      (await db.query("SELECT p.*, p.xmin::text FROM patients p JOIN import_refs r ON r.entity = 'patient' AND r.entity_id = p.id WHERE r.source_id = $1", [id])).rows[0];
+    const logged = async () => (await db.query("SELECT count(*)::int AS n FROM audit_log WHERE action = 'patient.import'")).rows[0].n;
+    const a = record({ recommendation_customer_id: "2002" }, "2001");
+    const b = record({ firstname: "Ewa" }, "2002");
+    await run(a, b);
+    const [before, entries] = [await card("2001"), await logged()];
+
+    const again = await run(a, b);
+    assert.deepEqual([again.created, again.updated, again.unchanged, again.referrals], [0, 0, 2, 1]);
+    assert.deepEqual(await card("2001"), before, "not even rewritten (same xmin)");
+    assert.equal(await logged(), entries);
+
+    // Edited in Horarium: Versum's values win, whichever imported field was changed.
+    for (const edit of ["phone = NULL", "medical_flags = '{}'", "import_data = NULL", "created_at = now()", "updated_at = now()", "referred_by_patient_id = NULL"]) {
+      await db.query(`UPDATE patients SET ${edit} WHERE id = $1`, [before.id]);
+      await run(a, b);
+      assert.deepEqual({ ...(await card("2001")), xmin: 0 }, { ...before, xmin: 0 }, edit);
+    }
+    // Fields Versum does not have stay, and so does "brak przypomnienia".
+    await db.query("UPDATE patients SET notes = 'z Horarium', no_reminders = true WHERE id = $1", [before.id]);
+    assert.equal((await run(a, b)).unchanged, 2);
+    const kept = await card("2001");
+    assert.deepEqual([kept.notes, kept.no_reminders], ["z Horarium", true]);
+
+    // Twice in one file: the last record wins, also when it is the one already stored.
+    await run(record({ firstname: "Inna" }, "2002"), b);
+    assert.equal((await card("2002")).first_name, "Ewa");
+
+    // Without "Data dodania" the card gets the time of the import, as before, so it is written every time.
+    const undated = { ...record({}, "2003"), shown: {} };
+    await run(undated);
+    assert.equal((await run(undated)).updated, 1);
+  });
+
   test("migration 018 marks cards imported earlier with reminders off in Versum, and nobody else", async () => {
     const insert = (fields: Record<string, unknown> | null) =>
       db.query<{ id: number }>("INSERT INTO patients (first_name, last_name, import_data) VALUES ('M', 'Migracja', $1) RETURNING id", [

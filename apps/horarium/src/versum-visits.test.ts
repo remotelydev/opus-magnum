@@ -2,6 +2,7 @@
 import assert from "node:assert/strict";
 import { after, before, describe, test } from "node:test";
 import type { Db } from "./db.js";
+import { analyzeAfterImport } from "./import-batches.js";
 import { freshDb, TEST_DATABASE_URL } from "./test-db.js";
 import { importVisits, normalizeVisit, splitStaffName, type ExportedVisit } from "./versum-visits.js";
 
@@ -165,6 +166,41 @@ describe("importVisits", { skip: !TEST_DATABASE_URL }, () => {
       db.query("INSERT INTO appointments (site_id, staff_id, starts_at, ends_at, status) VALUES ($1, $2, $3, $4, 'booked')", [first.site_id, first.staff_id, first.starts_at, first.ends_at]),
       (e: { code?: string }) => e.code === "23P01",
     );
+  });
+
+  test("the check in batches gives the same result as one visit at a time", async () => {
+    const visit = (id: number, description = "opis") => {
+      const start = new Date(Date.UTC(2024, 0, 1) + id * 3600000);
+      return calendarVisit(id, { start: start.toISOString(), end: new Date(+start + 1800000).toISOString(), description });
+    };
+    const notes = async (id: number) =>
+      (await db.query("SELECT a.treatment_notes AS n FROM appointments a JOIN import_refs r ON r.entity_id = a.id AND r.entity = 'appointment' AND r.source_id = $1", [String(id)])).rows[0]?.n;
+    const all = Array.from({ length: 501 }, (_, i) => visit(1000 + i));
+    assert.equal((await importVisits(db, all, STAFF)).inserted, 501);
+    const rerun = await importVisits(db, all.map((v, i) => (i === 500 ? visit(1500, "zmiana") : v)), STAFF);
+    assert.deepEqual([rerun.read, rerun.unchanged, rerun.updated], [501, 500, 1]);
+    assert.equal(await notes(1500), "zmiana");
+
+    // Twice in one file: the last record wins, also when it is the one already stored.
+    const twice = await importVisits(db, [visit(1000, "inny"), visit(1000), visit(1000)], STAFF);
+    assert.deepEqual([twice.updated, twice.unchanged], [2, 1]);
+    assert.equal(await notes(1000), "opis");
+
+    // A record Postgres cannot store, or a file that breaks off: the visits before it are saved.
+    await assert.rejects(importVisits(db, [visit(1000), visit(2000), visit(2001, "\0")], STAFF));
+    assert.equal(await notes(2000), "opis");
+    await assert.rejects(
+      importVisits(db, (function* () { yield visit(2002); throw new Error("koniec pliku"); })(), STAFF),
+      /koniec pliku/,
+    );
+    assert.equal(await notes(2002), "opis");
+  });
+
+  test("ANALYZE after an import refreshes the statistics and never fails it", async () => {
+    await db.query("CREATE TABLE never_analyzed AS SELECT 1 AS n");
+    await analyzeAfterImport(db, ["never_analyzed"]);
+    assert.equal((await db.query("SELECT reltuples FROM pg_class WHERE relname = 'never_analyzed'")).rows[0].reltuples, 1);
+    await analyzeAfterImport(db, ["no_such_table"]);
   });
 
   test("history-only refreshes the raw record and leaves appointments changed in Horarium alone", async () => {

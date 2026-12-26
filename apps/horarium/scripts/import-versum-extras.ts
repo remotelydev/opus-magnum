@@ -8,6 +8,7 @@ import { readFile } from "node:fs/promises";
 import { createReadStream } from "node:fs";
 import { createInterface } from "node:readline";
 import { createPool } from "../src/db.js";
+import { analyzeAfterImport } from "../src/import-batches.js";
 import { assetsFromZip, importVersumExtras, readStoredZip, type VersumExtrasRecord } from "../src/versum-extras.js";
 
 const [extrasFile, ...zipFiles] = process.argv.slice(2);
@@ -45,6 +46,9 @@ try {
     result.problems.push(...r.problems);
   }
   await client.query("COMMIT");
+  if (result.dental.created || result.dental.updated || result.attachments.created || result.attachments.updated) {
+    await analyzeAfterImport(client, ["patient_dental_entries", "patient_attachments", "import_refs", "audit_log"]);
+  }
   console.log(
     `dental entries: created ${result.dental.created}, updated ${result.dental.updated}; ` +
       `photos and files: created ${result.attachments.created}, updated ${result.attachments.updated}`,
