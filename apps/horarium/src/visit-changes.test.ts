@@ -90,6 +90,28 @@ describe("visit changes (stream)", { skip: TEST_DATABASE_URL ? false : "TEST_DAT
     await db.end();
   });
 
+  test("the other roles hear of changed visits on their own stream, and nothing about calls", async () => {
+    const { port } = app.server.address() as AddressInfo;
+    for (const role of ROLES.filter((r) => r !== "reception")) {
+      const login = await app.inject({ method: "POST", url: "/api/auth/login", payload: { login: role, password: PASSWORD } });
+      let got = "";
+      const req = request({ port, path: "/api/visits/stream", headers: { authorization: `Bearer ${login.json().token}` } }, (res) => {
+        assert.equal(res.statusCode, 200);
+        res.on("data", (chunk: Buffer) => (got += chunk));
+        res.on("error", () => {});
+      });
+      req.on("error", () => {});
+      req.end();
+      open.push(req);
+      await until(() => got.includes("retry:"));
+      calls.update({ id: `c-${role}`, site: "turek", caller: "+48600333444", state: "ringing" });
+      await insert(ROLES.indexOf(role) + 12);
+      await until(() => got.includes("event: visits"));
+      assert.equal(got.replaceAll("event: visits\ndata: changed\n\n", ""), "retry: 2000\n\n", role);
+    }
+    assert.equal((await app.inject({ method: "GET", url: "/api/visits/stream" })).statusCode, 401);
+  });
+
   test("only reception may open the stream; the others get nothing from it", async () => {
     calls.update({ id: "c1", site: "turek", caller: "+48600111222", state: "ringing" });
     await until(() => text.reception.includes("+48600111222"));

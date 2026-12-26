@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { afterEach, beforeEach, mock, test } from "node:test";
 import { onVisitsChanged, SPREAD_MS } from "../lib/visit-changes.ts";
-import { FORGET_MS, watchCalls } from "./CallerCorner.tsx";
+import { FORGET_MS, VISITS_URL, watchCalls } from "./CallerCorner.tsx";
 
 class FakeSource {
   static CLOSED = 2;
@@ -171,4 +171,11 @@ test("a stream that was lost and is back makes the calendars load once; a first 
   mock.timers.tick(SPREAD_MS);
   assert.equal(loads, 1);
   off();
+});
+
+test("the other roles hold the visits' stream, never the calls'", () => {
+  stop = watchCalls(() => {}, VISITS_URL);
+  show("hidden");
+  show("visible");
+  assert.deepEqual([...new Set(FakeSource.all.map((s) => s.url))], ["/api/visits/stream"]);
 });
