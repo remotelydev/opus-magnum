@@ -8,6 +8,7 @@ import { useRequestsChanged } from "../lib/visit-changes.ts";
 
 const timeFmt = new Intl.DateTimeFormat("pl-PL", { timeZone: "Europe/Warsaw", weekday: "short", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
 const when = (iso: string) => timeFmt.format(new Date(iso));
+const DAY = 24 * 60 * 60 * 1000;
 
 export const CATEGORY_LABEL: Record<BotRequest["category"], string> = { book: "Wizyta", callback: "Oddzwonić", other: "Inna sprawa" };
 const OUTCOME_LABEL: Record<NonNullable<BotRequest["outcome"]>, string> = { booked: "Wizyta potwierdzona", called: "Załatwione", dismissed: "Odrzucone" };
@@ -76,7 +77,11 @@ export function BotRequestsPage({
       <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
         {r.urgent && <span className="rounded-sm bg-destructive px-1.5 inline-block text-[11px] font-semibold leading-5 text-white first-letter:uppercase">pilne</span>}
         <span className="font-medium">{CATEGORY_LABEL[r.category]}</span>
-        <span className="text-muted-foreground">· {siteName(r.siteId)} · {when(r.createdAt)}</span>
+        <span className="text-muted-foreground">
+          · {siteName(r.siteId)} ·{" "}
+          {/* Still open a day after the call: the date in red, so an overdue callback stands out. */}
+          <span className={!r.handledAt && Date.now() - Date.parse(r.createdAt) > DAY ? "font-medium text-destructive" : undefined}>{when(r.createdAt)}</span>
+        </span>
       </div>
       <p>
         <strong>{r.name}</strong>, <a href={`tel:${r.phone}`} className="tabular-nums">{r.phone}</a>
