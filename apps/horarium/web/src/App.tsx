@@ -734,14 +734,14 @@ export function CalendarPage() {
             <ChevronRightIcon />
           </Button>
           </div>
-          <div className={`${SEGMENTED} flex-nowrap! sm:max-2xl:order-4`} role="tablist" aria-label="Widok">
+          <div className={`${SEGMENTED} flex-nowrap! max-sm:flex-1 sm:max-2xl:order-4`} role="tablist" aria-label="Widok">
             {(["day", "week"] as const).map((m) => (
               <button
                 key={m}
                 role="tab"
                 aria-selected={(week ? "week" : "day") === m}
                 onClick={() => chooseMode(m)}
-                className={segment((week ? "week" : "day") === m)}
+                className={`${segment((week ? "week" : "day") === m)} max-sm:flex-auto max-sm:justify-center`}
               >
                 {m === "day" ? "Dzień" : "Tydzień"}
               </button>
@@ -765,7 +765,7 @@ export function CalendarPage() {
             // A toggle, not an action: pressed looks like "Kompaktowy", never like a filled main button.
             variant="outline"
             size="sm"
-            className={`tabular-nums pointer-coarse:h-10! max-sm:flex-1 max-sm:px-2 max-sm:text-xs sm:max-2xl:order-4 ${panelShown ? "border-primary/50 bg-primary-soft text-primary hover:border-primary/50 hover:bg-primary-soft" : ""}`}
+            className={`tabular-nums pointer-coarse:h-10! max-sm:px-2 max-sm:text-xs sm:max-2xl:order-4 ${panelShown ? "border-primary/50 bg-primary-soft text-primary hover:border-primary/50 hover:bg-primary-soft" : ""}`}
             onClick={togglePanel}
             aria-expanded={panelShown}
             title={panelShown ? "Ukryj panel dnia i pracowników" : "Wybierz dzień i pracowników"}
