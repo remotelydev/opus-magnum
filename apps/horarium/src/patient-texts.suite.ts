@@ -37,13 +37,18 @@ async function slowGateway() {
   });
   await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
   const { port } = server.address() as net.AddressInfo;
+  // Never a socket that has already called end(): on Node 24, resetAndDestroy() then leaves a handle that never
+  // closes, and the process spins for good when it exits.
+  const reset = () => {
+    for (const socket of sockets) if (!socket.writableEnded) socket.resetAndDestroy();
+  };
   return {
     texts,
     port,
     /** The connection breaks while the text is at the gateway. */
     break() {
       working = null;
-      for (const socket of sockets) socket.resetAndDestroy();
+      reset();
     },
     send: createTg200Sender({ host: "127.0.0.1", port, username: "api", secret: "pw", span: 2, siteSpans: {}, onlyTo: null, requireAllowlist: false, timeoutMs: 20_000 }),
     set instant(value: boolean) {
@@ -55,7 +60,11 @@ async function slowGateway() {
       working = null;
       report(status);
     },
-    close: () => server.close(),
+    close: () => {
+      // A text still at the gateway keeps its 20 s timer, and the test process would wait for it.
+      reset();
+      server.close();
+    },
   };
 }
 
@@ -285,9 +294,7 @@ export const patientTextsSuite = (part: "app" | "gateway") => describe(`texts se
       await start({});
       assert.deepEqual([(await outbox())[0].sending, (await outbox())[0].reason], [false, INTERRUPTED]);
     });
-  }
 
-  if (part === "gateway") {
     /** The app as the server runs it, on the fake gateway. */
     const serverWith = (env: NodeJS.ProcessEnv) =>
       createServer(db, { TG200_HOST: "127.0.0.1", TG200_PORT: String(gateway.port), TG200_USERNAME: "api", TG200_SECRET: "pw", TG200_TIMEOUT_MS: "20000", ...env }, "/no-such-folder", { smsWait: WAIT });
@@ -365,7 +372,9 @@ export const patientTextsSuite = (part: "app" | "gateway") => describe(`texts se
       assert.equal(gateway.texts.length, 2, "the open one once, the new one once");
       await off.close();
     });
+  }
 
+  if (part === "gateway") {
     // What the TG200 is known to do (src/sms.ts) and what a network does to it. `told`: the answer to the request;
     // `listed`: what reception finds later when that answer was "jest wysyłany".
     const report = (id: string, status: number, event = "UpdateSMSSend", key = "ID") =>
