@@ -18,3 +18,7 @@
 ## Horarium: no more Versum imports
 
 - The clinic works on the real database. Never import anything from Versum again, never run `import-versum-*`, and never remove or get around the guard in `apps/horarium/scripts/versum/closed.ts`. If Bartosz asks for an import, warn him first that it would overwrite data entered in Horarium.
+
+## Fixing a bug
+
+Add the check that would have caught it in the same change, then put the bug back once and see it fail. `docs/guardrails.md` lists the checks.
