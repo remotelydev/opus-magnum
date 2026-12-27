@@ -28,11 +28,11 @@ const OPEN = [
   "public POST /api/auth/register",
 ];
 
-test("only the listed routes can be reached without a login", async () => {
+test("only the listed routes can be reached without a login", async (t) => {
   const fakeDb = { query: async () => ({ rows: [] }) } as unknown as Db;
   const app = buildApp(fakeDb, { webRoot: tmpdir(), callDemo: false });
+  t.after(() => app.close());
   await app.ready();
   const open = app.routeAccess.filter((route) => !route.startsWith("staff ") && !route.startsWith("device ")).sort();
-  await app.close();
   assert.deepEqual(open, OPEN);
 });

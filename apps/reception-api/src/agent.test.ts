@@ -171,3 +171,11 @@ describe("caller's visits", () => {
   });
 });
 
+
+describe("ticket slot", () => {
+  it("holds the longest thing the agent is told to write: a hygiene visit, weekday, date, time and a long name", () => {
+    const slot = "higienizacja, poniedziałek 28.12 10:30, Aleksandra Kowalska-Nowak";
+    const ticket = buildTicket(config, { locationId: "turek", name: "Jan Testowy", phone: "600100200", slot });
+    assert.equal(ticket.slot, slot);
+  });
+});
