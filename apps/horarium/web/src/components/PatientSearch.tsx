@@ -53,7 +53,7 @@ export function PatientSearch({
   };
 
   return (
-    <div ref={box} className="relative max-sm:order-first max-sm:w-full sm:w-72 sm:max-2xl:order-2 sm:max-2xl:ml-auto" data-testid="patient-search">
+    <div ref={box} className="relative max-sm:order-first max-sm:w-full sm:order-2 sm:ml-auto sm:max-w-72 sm:min-w-32 sm:flex-1" data-testid="patient-search">
       <MagnifyingGlassIcon className="pointer-events-none absolute top-1/2 left-2.5 size-4 -translate-y-1/2 text-muted-foreground" aria-hidden="true" />
       <input
         ref={input}

@@ -549,6 +549,7 @@ export function CalendarPage() {
   // Wide screens (1024 px and up) dock the day-and-staff panel beside the calendar; narrower ones
   // open it over the calendar from the button in the bar.
   const wide = useMediaQuery("(min-width: 64rem)");
+  const roomy = useMediaQuery("(min-width: 80rem)");
   const [panelPinned, setPanelPinned] = useState(readPanelPinned);
   const [panelOpen, setPanelOpen] = useState(false);
   const dayDrawer = usePresence(panelOpen);
@@ -673,6 +674,29 @@ export function CalendarPage() {
     });
   };
   const panelShown = wide ? panelPinned : panelOpen;
+  // How many visits, the cancelled ones and the legend: in the header, or in the panel where it has no room.
+  const viewOptions = (
+    <>
+      {week ? (
+        <span>{weekData.appointments.filter((a) => a.status !== "cancelled" && a.kind !== "note").length} wizyt w tygodniu</span>
+      ) : (
+      <span>
+        {visitCount} wizyt
+        {hiddenVisits > 0 && (
+          <span className="text-foreground" title="Wizyty osób, które nie są zaznaczone w panelu Pracownicy">
+            {" "}
+            (+{hiddenVisits} u niezaznaczonych)
+          </span>
+        )}
+      </span>
+      )}
+      <label className="flex items-center gap-1.5 pointer-coarse:py-1">
+        <input type="checkbox" checked={showCancelled} onChange={(e) => setShowCancelled(e.target.checked)} />
+        Pokaż odwołane
+      </label>
+      <CalendarLegend />
+    </>
+  );
   const panel = (drawer: boolean) => (
     <DayStaffPanel
       date={date}
@@ -688,6 +712,7 @@ export function CalendarPage() {
       onChoice={changeChoice}
       onOnly={showOnly}
       onClose={drawer ? () => setPanelOpen(false) : undefined}
+      extra={roomy ? null : viewOptions}
     />
   );
 
@@ -706,12 +731,12 @@ export function CalendarPage() {
           <div className="drawer-left relative h-full w-80 max-w-full shadow-xl max-sm:w-full">{panel(true)}</div>
         </div>
       )}
-      {/* Two calm rows on a laptop (the day and the search, then what is shown), one on a wide screen. The order
-          is set here, so the tab order and the phone layout stay as they were. */}
+      {/* From 640 px two calm rows: the day and the search, then what is shown. The order is set here, so the tab
+          order and the phone layout stay as they were. */}
       <header className="flex min-h-14 flex-wrap items-center gap-2 border-b border-border bg-surface px-3 py-2.5 sm:px-5">
-        <h1 className={`mr-1 text-xl font-semibold tracking-tight max-sm:text-base sm:max-2xl:order-1 ${week ? "" : "first-letter:uppercase"}`}>{week ? formatWeek(monday) : formatDay(date)}</h1>
-        <div className="flex items-center gap-2 max-sm:order-last max-sm:w-full max-sm:flex-wrap sm:max-2xl:contents">
-          <div className="flex items-center gap-0.5 sm:max-2xl:order-1">
+        <h1 className={`text-xl font-semibold tracking-tight max-sm:text-base sm:max-md:text-lg sm:order-1 ${week ? "" : "first-letter:uppercase"}`}>{week ? formatWeek(monday) : formatDay(date)}</h1>
+        <div className="flex items-center gap-2 max-sm:order-last max-sm:w-full max-sm:flex-wrap sm:contents">
+          <div className="flex items-center gap-0.5 sm:order-1">
           <Button
             variant="outline"
             size="icon"
@@ -734,7 +759,7 @@ export function CalendarPage() {
             <ChevronRightIcon />
           </Button>
           </div>
-          <div className={`${SEGMENTED} flex-nowrap! max-sm:flex-1 sm:max-2xl:order-4`} role="tablist" aria-label="Widok">
+          <div className={`${SEGMENTED} flex-nowrap! max-sm:flex-1 sm:order-4`} role="tablist" aria-label="Widok">
             {(["day", "week"] as const).map((m) => (
               <button
                 key={m}
@@ -750,7 +775,7 @@ export function CalendarPage() {
           {week ? (
             <select
               aria-label="Czyj tydzień"
-              className="h-8 max-w-56 rounded-md border border-input bg-surface pl-2.5 text-[13px] shadow-xs sm:max-2xl:order-4 max-sm:min-w-40 max-sm:flex-1 pointer-coarse:h-10"
+              className="h-8 max-w-64 rounded-md border border-input bg-surface pl-2.5 text-[13px] shadow-xs sm:order-4 max-sm:min-w-40 max-sm:flex-1 pointer-coarse:h-10"
               value={weekPerson?.id ?? ""}
               onChange={(e) => setWeekStaff(Number(e.target.value))}
             >
@@ -765,46 +790,30 @@ export function CalendarPage() {
             // A toggle, not an action: pressed looks like "Kompaktowy", never like a filled main button.
             variant="outline"
             size="sm"
-            className={`tabular-nums pointer-coarse:h-10! max-sm:px-2 max-sm:text-xs sm:max-2xl:order-4 ${panelShown ? "border-primary/50 bg-primary-soft text-primary hover:border-primary/50 hover:bg-primary-soft" : ""}`}
+            className={`tabular-nums pointer-coarse:h-10! max-sm:px-2 max-sm:text-xs sm:order-4 ${panelShown ? "border-primary/50 bg-primary-soft text-primary hover:border-primary/50 hover:bg-primary-soft" : ""}`}
             onClick={togglePanel}
             aria-expanded={panelShown}
             title={panelShown ? "Ukryj panel dnia i pracowników" : "Wybierz dzień i pracowników"}
           >
             <UserGroupIcon className="size-4" aria-hidden="true" />
-            {/* On a phone the icon stands for the word, so the whole row fits. */}
-            <span className="max-sm:sr-only">Pracownicy</span> {selected.size}/{siteStaff.length}
+            {/* On a phone or small tablet the icon stands for the word, so the whole row fits. */}
+            <span className="max-lg:sr-only">Pracownicy</span> {selected.size}/{siteStaff.length}
           </Button>
           )}
         </div>
-        {/* On a phone this row gives way to the calendar itself (the switches are remembered from a bigger screen). */}
-        <div className="flex items-center gap-3 text-[13px] text-muted-foreground max-sm:hidden sm:max-2xl:order-5">
-          {week ? (
-            <span>{weekData.appointments.filter((a) => a.status !== "cancelled" && a.kind !== "note").length} wizyt w tygodniu</span>
-          ) : (
-          <span>
-            {visitCount} wizyt
-            {hiddenVisits > 0 && (
-              <span className="text-foreground" title="Wizyty osób, które nie są zaznaczone w panelu Pracownicy">
-                {" "}
-                (+{hiddenVisits} u niezaznaczonych)
-              </span>
-            )}
-          </span>
-          )}
-          <label className="flex items-center gap-1.5 pointer-coarse:py-1">
-            <input type="checkbox" checked={showCancelled} onChange={(e) => setShowCancelled(e.target.checked)} />
-            Pokaż odwołane
-          </label>
-          <CalendarLegend />
+        {/* On a phone these give way to the calendar itself (the switches are remembered from a bigger screen). Below
+            1280 px they do not fit the second row: the day view has them in the "Pracownicy" panel, the week below. */}
+        <div className={`flex items-center gap-3 text-[13px] text-muted-foreground max-sm:hidden sm:order-5 ${week ? "sm:max-xl:order-7 sm:max-xl:basis-full" : "max-xl:hidden"}`}>
+          {viewOptions}
         </div>
-        <div className="ml-auto flex items-center gap-2 max-sm:w-full max-sm:flex-wrap sm:max-2xl:order-6">
+        <div className={`ml-auto flex items-center gap-2 max-sm:w-full max-sm:flex-wrap sm:order-6 ${week ? "sm:max-lg:ml-0 sm:max-lg:basis-full" : ""}`}>
         <button
           type="button"
           onClick={toggleCompact}
           aria-pressed={compact}
           title="Wąskie kolumny: wszyscy zaznaczeni naraz na ekranie telefonu"
           // Narrow columns are for phones and tablets; on a big screen the switch only shows while it is on, to turn it off.
-          className={`flex shrink-0 items-center gap-1.5 rounded-md border px-2 py-1 text-xs max-sm:gap-1 max-sm:px-1.5 pointer-coarse:h-10 ${compact ? "border-primary bg-primary-soft text-primary" : "border-input bg-surface hover:bg-muted xl:hidden"}`}
+          className={`flex shrink-0 items-center gap-1.5 rounded-md border h-8 px-2 text-xs max-sm:gap-1 max-sm:px-1.5 pointer-coarse:h-10 ${compact ? "border-primary bg-primary-soft text-primary" : "border-input bg-surface hover:bg-muted xl:hidden"}`}
         >
           <span
             className={`relative inline-block h-3 w-5 rounded-full transition-colors ${compact ? "bg-primary" : "bg-muted-foreground/40"}`}
@@ -830,7 +839,7 @@ export function CalendarPage() {
                 role="tab"
                 aria-selected={on}
                 onClick={() => chooseSite(s.id)}
-                className={`${segment(on)} max-sm:flex-auto max-sm:justify-center max-sm:px-1.5!`}
+                className={`${segment(on)} max-sm:flex-auto max-sm:justify-center max-sm:px-1.5! sm:max-md:px-2!`}
               >
                 {color && <span className={`size-2 rounded-full ${on ? "ring-1 ring-white" : ""}`} style={{ background: color }} aria-hidden="true" />}
                 {s.name}
@@ -839,7 +848,7 @@ export function CalendarPage() {
           })}
         </div>
         </div>
-        <div className="order-3 hidden basis-full sm:max-2xl:block" aria-hidden="true" />
+        <div className="order-3 hidden basis-full sm:block" aria-hidden="true" />
         <PatientSearch sites={sites} onOpenVisit={openVisit} onOpenPatient={(id) => openPatientCard(id)} />
       </header>
       {
