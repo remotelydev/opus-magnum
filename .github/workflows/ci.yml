@@ -9,6 +9,8 @@ jobs:
   # Two jobs side by side: the type check needs no database and would otherwise take cores from the tests.
   lint:
     runs-on: ubuntu-latest
+    # A test that never ends would otherwise hold the runner for six hours.
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
       - uses: pnpm/action-setup@v4
@@ -21,28 +23,29 @@ jobs:
 
   test:
     runs-on: ubuntu-latest
-    services:
-      postgres:
-        image: postgres:16
-        env:
-          POSTGRES_USER: horarium
-          POSTGRES_PASSWORD: horarium
-          POSTGRES_DB: horarium_test
-        ports:
-          - 5432:5432
-        options: >-
-          --health-cmd "pg_isready -U horarium"
-          --health-interval 5s
-          --health-timeout 5s
-          --health-retries 10
+    # A test that never ends would otherwise hold the runner for six hours.
+    timeout-minutes: 10
     env:
       TEST_DATABASE_URL: postgres://horarium:horarium@localhost:5432/horarium_test
     steps:
       - uses: actions/checkout@v4
+      # Not a service container: those hold up the job until the database is ready. This way the image
+      # downloads while the dependencies install.
+      # The data is thrown away with the runner, so it is kept in memory and never flushed to disk.
+      - name: Start Postgres in the background
+        run: |
+          nohup docker run --name postgres -p 5432:5432 -e POSTGRES_USER=horarium -e POSTGRES_PASSWORD=horarium \
+            -e POSTGRES_DB=horarium_test --tmpfs /var/lib/postgresql/data postgres:16 \
+            -c fsync=off -c synchronous_commit=off -c full_page_writes=off > "$RUNNER_TEMP/postgres.log" 2>&1 &
       - uses: pnpm/action-setup@v4
       - uses: actions/setup-node@v4
         with:
           node-version: 24.24.0
           cache: pnpm
       - run: pnpm install --frozen-lockfile
+      # -h: the temporary server of the first start listens only on the socket, so it does not count.
+      - name: Wait for Postgres
+        run: |
+          timeout 90 sh -c 'until docker exec postgres pg_isready -q -h 127.0.0.1 -U horarium; do sleep 1; done' ||
+            { cat "$RUNNER_TEMP/postgres.log"; exit 1; }
       - run: pnpm turbo run test
