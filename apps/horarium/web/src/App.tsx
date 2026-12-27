@@ -708,24 +708,26 @@ export function CalendarPage() {
       )}
       {/* Two calm rows on a laptop (the day and the search, then what is shown), one on a wide screen. The order
           is set here, so the tab order and the phone layout stay as they were. */}
-      <header className="flex min-h-14 flex-wrap items-center gap-x-3 gap-y-2 border-b border-border bg-surface px-3 py-2.5 sm:px-5">
+      <header className="flex min-h-14 flex-wrap items-center gap-2 border-b border-border bg-surface px-3 py-2.5 sm:px-5">
         <h1 className={`mr-1 text-xl font-semibold tracking-tight max-sm:text-base sm:max-2xl:order-1 ${week ? "" : "first-letter:uppercase"}`}>{week ? formatWeek(monday) : formatDay(date)}</h1>
-        <div className="flex items-center gap-1.5 max-sm:order-last max-sm:w-full max-sm:flex-wrap sm:max-2xl:contents">
-          <div className="flex items-center gap-1 sm:max-2xl:order-1">
+        <div className="flex items-center gap-2 max-sm:order-last max-sm:w-full max-sm:flex-wrap sm:max-2xl:contents">
+          <div className="flex items-center gap-0.5 sm:max-2xl:order-1">
           <Button
             variant="outline"
             size="icon"
+            className="pointer-coarse:size-10!"
             aria-label={week ? "Poprzedni tydzień" : "Poprzedni dzień"}
             onClick={() => (week ? setDate(addDays(date, -7)) : goTo(addDays(date, -1)))}
           >
             <ChevronLeftIcon />
           </Button>
-          <Button variant="outline" size="sm" className="max-sm:px-2" onClick={openToday} title="Dzisiejszy dzień i grafik wszystkich pracujących">
+          <Button variant="outline" size="sm" className="max-sm:px-2 pointer-coarse:h-10!" onClick={openToday} title="Dzisiejszy dzień i grafik wszystkich pracujących">
             Dziś
           </Button>
           <Button
             variant="outline"
             size="icon"
+            className="pointer-coarse:size-10!"
             aria-label={week ? "Następny tydzień" : "Następny dzień"}
             onClick={() => (week ? setDate(addDays(date, 7)) : goTo(addDays(date, 1)))}
           >
@@ -763,7 +765,7 @@ export function CalendarPage() {
             // A toggle, not an action: pressed looks like "Kompaktowy", never like a filled main button.
             variant="outline"
             size="sm"
-            className={`tabular-nums max-sm:ml-auto max-sm:px-2 max-sm:text-xs sm:max-2xl:order-4 ${panelShown ? "border-primary/50 bg-primary-soft text-primary hover:border-primary/50 hover:bg-primary-soft" : ""}`}
+            className={`tabular-nums pointer-coarse:h-10! max-sm:flex-1 max-sm:px-2 max-sm:text-xs sm:max-2xl:order-4 ${panelShown ? "border-primary/50 bg-primary-soft text-primary hover:border-primary/50 hover:bg-primary-soft" : ""}`}
             onClick={togglePanel}
             aria-expanded={panelShown}
             title={panelShown ? "Ukryj panel dnia i pracowników" : "Wybierz dzień i pracowników"}
@@ -795,14 +797,14 @@ export function CalendarPage() {
           </label>
           <CalendarLegend />
         </div>
-        <div className="ml-auto flex items-center gap-2 max-sm:w-full max-sm:flex-wrap max-sm:justify-between max-sm:gap-1.5 sm:max-2xl:order-6">
+        <div className="ml-auto flex items-center gap-2 max-sm:w-full max-sm:flex-wrap sm:max-2xl:order-6">
         <button
           type="button"
           onClick={toggleCompact}
           aria-pressed={compact}
           title="Wąskie kolumny: wszyscy zaznaczeni naraz na ekranie telefonu"
           // Narrow columns are for phones and tablets; on a big screen the switch only shows while it is on, to turn it off.
-          className={`flex shrink-0 items-center gap-1.5 rounded-md border px-2 py-1 text-xs max-sm:gap-1 max-sm:px-1.5 pointer-coarse:py-2 ${compact ? "border-primary bg-primary-soft text-primary" : "border-input bg-surface hover:bg-muted xl:hidden"}`}
+          className={`flex shrink-0 items-center gap-1.5 rounded-md border px-2 py-1 text-xs max-sm:gap-1 max-sm:px-1.5 pointer-coarse:h-10 ${compact ? "border-primary bg-primary-soft text-primary" : "border-input bg-surface hover:bg-muted xl:hidden"}`}
         >
           <span
             className={`relative inline-block h-3 w-5 rounded-full transition-colors ${compact ? "bg-primary" : "bg-muted-foreground/40"}`}
@@ -813,7 +815,7 @@ export function CalendarPage() {
           Kompaktowy
         </button>
         <div
-          className={`${SEGMENTED} flex-nowrap!`}
+          className={`${SEGMENTED} flex-nowrap! max-sm:flex-1`}
           role="tablist"
           aria-label="Placówka"
         >
@@ -828,7 +830,7 @@ export function CalendarPage() {
                 role="tab"
                 aria-selected={on}
                 onClick={() => chooseSite(s.id)}
-                className={`${segment(on)} max-sm:px-1.5!`}
+                className={`${segment(on)} max-sm:flex-auto max-sm:justify-center max-sm:px-1.5!`}
               >
                 {color && <span className={`size-2 rounded-full ${on ? "ring-1 ring-white" : ""}`} style={{ background: color }} aria-hidden="true" />}
                 {s.name}
