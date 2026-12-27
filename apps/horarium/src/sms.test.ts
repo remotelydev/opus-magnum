@@ -31,6 +31,12 @@ test("no TG200_* in the environment: SMS is off", () => {
   ]);
 });
 
+// A long reminder is several SMS parts on one modem, confirmed only once all are out; 20 s was too short.
+test("the wait for the gateway's delivery report is at least a minute unless set otherwise", () => {
+  const config = tg200FromEnv({ TG200_HOST: "h", TG200_USERNAME: "u", TG200_SECRET: "s" });
+  assert.ok(config && config.timeoutMs >= 60_000, `waits only ${config?.timeoutMs} ms`);
+});
+
 /** A stand-in gateway: accepts the login, answers the send with a delivery report. */
 async function fakeGateway(status: string) {
   const seen: string[] = [];
