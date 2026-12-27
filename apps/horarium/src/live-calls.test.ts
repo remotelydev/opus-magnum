@@ -79,6 +79,8 @@ describe("live calls (routes)", { skip: TEST_DATABASE_URL ? false : "TEST_DATABA
           return resolve({ status: res.statusCode ?? 0, events: [] });
         }
         assert.match(String(res.headers["content-type"]), /^text\/event-stream/);
+        // Kept alive, the connection outlives the stream and can hold up a stopping server for seconds.
+        assert.equal(res.headers.connection, "close");
         const events: { calls: { id: string; caller: string | null; state: string }[]; demo: boolean }[] = [];
         let buffer = "";
         res.on("data", (chunk: Buffer) => {

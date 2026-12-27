@@ -107,7 +107,7 @@ export function createRefresher(load: (signal: AbortSignal) => Promise<void>, on
 }
 
 /** Runs `load` while the screen is open (see createRefresher). Returns "load now", for after a change; its promise ends with that load. */
-export function useRefresh(load: (signal: AbortSignal) => Promise<void>, onError: (e: Error) => void, enabled: boolean) {
+export function useRefresh(load: (signal: AbortSignal) => Promise<void>, onError: (e: Error) => void, enabled: boolean): () => Promise<void> {
   const current = useRef<ReturnType<typeof createRefresher> | null>(null);
   useEffect(() => {
     if (!enabled) return;
