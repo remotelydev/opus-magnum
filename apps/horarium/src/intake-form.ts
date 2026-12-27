@@ -238,6 +238,14 @@ function checkField(field: Field, raw: Answer | undefined, today: string): { val
       }
       return { value: values };
     }
+    // Typed text: checked below.
+    case "date":
+    case "email":
+    case "pesel":
+    case "tel":
+    case "text":
+    case "textarea":
+      break;
   }
   if (typeof raw !== "string") return { error: "Nieprawidłowa odpowiedź." };
   const text = raw.trim();

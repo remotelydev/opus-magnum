@@ -158,6 +158,8 @@ function SetupApp({
       .twoFactorSetup()
       .then(setQr)
       .catch((err) => ((err as { status?: number }).status === 401 ? onExpired() : setError((err as Error).message)));
+    // Once: asking again would replace the QR code while it is being scanned.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   return (

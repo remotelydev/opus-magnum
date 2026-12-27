@@ -13,6 +13,8 @@ jobs:
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
       - uses: pnpm/action-setup@v4
       - uses: actions/setup-node@v4
         with:
@@ -25,7 +27,12 @@ jobs:
           path: ~/.cache/pnpm/lockfile-verified.jsonl
           key: pnpm-verified-${{ runner.os }}-${{ hashFiles('pnpm-lock.yaml', 'pnpm-workspace.yaml', 'package.json') }}
       - run: pnpm install --frozen-lockfile
-      - run: pnpm turbo run lint
+      # Lint rules, and checks over what no compiler reads (tools/guardrails/). docs/guardrails.md says what each is for.
+      - run: pnpm run lint
+      - run: pnpm run test:repo
+        env:
+          # What merged migrations are compared with: the pull request's base, or main before this push.
+          MIGRATIONS_BASE: ${{ github.event_name == 'pull_request' && format('origin/{0}', github.base_ref) || 'HEAD^' }}
 
   test:
     runs-on: ubuntu-latest
@@ -61,3 +68,44 @@ jobs:
           timeout 90 sh -c 'until docker exec postgres pg_isready -q -h 127.0.0.1 -U horarium; do sleep 1; done' ||
             { cat "$RUNNER_TEMP/postgres.log"; exit 1; }
       - run: pnpm turbo run test
+
+  # The same tests with the clock, the database's too, 400 days ahead: one that only passes before some date
+  # fails now, on the pull request that adds it, and not on that date on everyone's (it happened four times).
+  future:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      CLOCK_OFFSET_DAYS: "400"
+      TEST_DATABASE_URL: postgres://horarium:horarium@localhost:5432/horarium_test
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24.24.0
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: Start a Postgres that runs ahead
+        run: |
+          docker build -q -t future-db tools/guardrails/future-db
+          docker run -d --name postgres -p 5432:5432 -e CLOCK_OFFSET_DAYS -e POSTGRES_USER=horarium \
+            -e POSTGRES_PASSWORD=horarium -e POSTGRES_DB=horarium_test --tmpfs /var/lib/postgresql/data future-db
+          timeout 90 sh -c 'until docker exec postgres pg_isready -q -h 127.0.0.1 -U horarium; do sleep 1; done' ||
+            { docker logs postgres; exit 1; }
+      # Not through turbo, which would neither pass the variables on nor key its cache on them.
+      - run: NODE_OPTIONS="--import $PWD/tools/guardrails/clock-offset.mjs" pnpm -r --workspace-concurrency=1 test
+
+  # The images that get deployed, built, started and used in a browser.
+  smoke:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24.24.0
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm exec playwright install --with-deps chromium
+      - run: pnpm smoke

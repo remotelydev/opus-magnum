@@ -4,13 +4,23 @@
   "scripts": {
     "dev": "turbo run dev",
     "build": "turbo run build",
-    "lint": "turbo run lint",
-    "test": "turbo run test",
+    "lint": "pnpm run lint:repo && turbo run lint",
+    "test": "pnpm run test:repo && turbo run test",
     "storybook": "turbo run storybook",
-    "build-storybook": "turbo run build-storybook"
+    "build-storybook": "turbo run build-storybook",
+    "lint:repo": "tsc -p tools/guardrails && eslint apps packages tools",
+    "test:repo": "tsx --test tools/guardrails/*.test.ts",
+    "smoke": "tools/guardrails/smoke/run.sh"
   },
   "devDependencies": {
-    "turbo": "^2.5.4"
+    "@types/node": "^24.19.5",
+    "eslint": "^9.39.5",
+    "eslint-plugin-react-hooks": "^7.1.1",
+    "playwright": "^1.64.1",
+    "tsx": "^4.23.16",
+    "turbo": "^2.5.4",
+    "typescript": "^5.9.3",
+    "typescript-eslint": "^8.72.0"
   },
   "packageManager": "pnpm@11.10.0",
   "engines": {

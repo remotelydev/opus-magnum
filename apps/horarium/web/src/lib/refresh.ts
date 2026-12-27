@@ -73,7 +73,7 @@ export function createRefresher(load: (signal: AbortSignal) => Promise<void>, on
     running = null;
     calm();
     clearTimeout(timer);
-    timer = setTimeout(run, retry ?? (isHidden() ? HIDDEN_MS : REFRESH_MS));
+    timer = setTimeout(() => void run(), retry ?? (isHidden() ? HIDDEN_MS : REFRESH_MS));
   };
 
   return {
@@ -95,7 +95,7 @@ export function createRefresher(load: (signal: AbortSignal) => Promise<void>, on
       const age = Date.now() - loadedAt;
       if (age >= FRESH_MS) return void run();
       clearTimeout(timer);
-      timer = setTimeout(run, FRESH_MS - age);
+      timer = setTimeout(() => void run(), FRESH_MS - age);
     },
     stop() {
       calm();

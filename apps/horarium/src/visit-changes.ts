@@ -61,7 +61,7 @@ export function listenForVisitChanges(db: Db, visits: VisitChanges, requests: Vi
       const delay = Math.min(RETRY_LAST_MS, RETRY_FIRST_MS * 2 ** failures++);
       log.warn({ err, delay }, "visit changes: connection lost, screens refresh every 20-30 s until it is back");
       own.end().catch(() => {});
-      retry = setTimeout(connect, delay);
+      retry = setTimeout(() => void connect(), delay);
     };
     own.on("error", again);
     own.on("end", () => again());

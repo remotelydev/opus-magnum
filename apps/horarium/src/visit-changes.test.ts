@@ -10,6 +10,7 @@ import type { Db } from "./db.js";
 import { LiveCalls } from "./live-calls.js";
 import { freshDb, TEST_DATABASE_URL } from "./test-db.js";
 import { MERGE_MS, VisitChanges } from "./visit-changes.js";
+import { quiet, until } from "./test-wait.js";
 
 const PASSWORD = "correct-horse-battery";
 /** The app's merge window here: the rule itself is tested below at MERGE_MS, on a mocked clock. */
@@ -37,16 +38,12 @@ describe("visit changes (stream)", { skip: TEST_DATABASE_URL ? false : "TEST_DAT
   const open: ReturnType<typeof request>[] = [];
 
   const signals = (role: string, event = "visits") => text[role].split(`event: ${event}\ndata: changed\n\n`).length - 1;
-  const until = async (what: () => boolean | Promise<boolean>, ms = 5000) => {
-    for (const end = Date.now() + ms; Date.now() < end; await new Promise((r) => setTimeout(r, 10))) if (await what()) return;
-    assert.fail("did not happen in time");
-  };
   /** Runs `write` and returns how many signals reception got, once a possible merged one has had its time too. */
   const during = async (write: () => Promise<unknown>, event = "visits") => {
-    await new Promise((r) => setTimeout(r, WINDOW + 100));
+    await quiet(WINDOW + 100);
     const was = signals("reception", event);
     await write();
-    await new Promise((r) => setTimeout(r, WINDOW + 200));
+    await quiet(WINDOW + 200);
     return signals("reception", event) - was;
   };
   const insert = (hour: number) =>
@@ -189,7 +186,7 @@ describe("visit changes (stream)", { skip: TEST_DATABASE_URL ? false : "TEST_DAT
   test("switched off, nothing listens; writes work the same", async () => {
     const off = buildApp(db, { twoFactor: false, liveCalendar: false });
     await off.listen({ port: 0, host: "127.0.0.1" });
-    await new Promise((r) => setTimeout(r, 200));
+    await quiet(200);
     assert.equal((await listening()).length, 1, "only the other app's");
     await off.close();
   });

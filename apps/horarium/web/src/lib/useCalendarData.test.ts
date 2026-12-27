@@ -7,6 +7,7 @@ import type { Appointment } from "./api.ts";
 import { keptData, SETTLE_MS, signalUp, startKeeping, type CalendarData } from "./kept-days.ts";
 import { useCalendarData } from "./useCalendarData.ts";
 import { SPREAD_MS, visitsChanged } from "./visit-changes.ts";
+import { quiet, until } from "../../../src/test-wait.ts";
 
 const day = (id: number): CalendarData => ({ appointments: [{ id } as Appointment], schedules: [] });
 const names = ["document", "window", "navigator"] as const;
@@ -26,11 +27,7 @@ function Calendar({ day: key, enabled }: { day: string; enabled: boolean }) {
   shown.push({ ids: data.appointments.map((a) => a.id), loaded: data.loaded, confirmed: data.confirmed });
   return null;
 }
-const settle = (ms = 20) => new Promise((r) => setTimeout(r, ms));
-/** For what React and the loader do in their own time: a fixed pause is too short on a busy CI machine. */
-const until = async (done: () => boolean) => {
-  for (let i = 0; i < 200 && !done(); i++) await settle(10);
-};
+const settle = (ms = 20) => quiet(ms);
 const open = async (key: string, enabled = true) => {
   shown = [];
   root.render(createElement(Calendar, { day: key, enabled }));

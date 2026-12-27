@@ -3,12 +3,12 @@ import { get } from "node:http";
 import type { AddressInfo } from "node:net";
 import { Writable } from "node:stream";
 import { after, before, describe, test } from "node:test";
-import { setTimeout as sleep } from "node:timers/promises";
 import type { FastifyInstance } from "fastify";
 import { buildApp } from "./app.js";
 import { createUser } from "./auth.js";
 import type { Db } from "./db.js";
 import { freshDb, TEST_DATABASE_URL } from "./test-db.js";
+import { quiet, until } from "./test-wait.js";
 
 describe("request log: one line per request", { skip: TEST_DATABASE_URL ? false : "TEST_DATABASE_URL not set" }, () => {
   let db: Db;
@@ -23,9 +23,6 @@ describe("request log: one line per request", { skip: TEST_DATABASE_URL ? false 
     },
   });
   const about = (url: string) => lines.map((l) => JSON.parse(l)).filter((l) => l.req?.url === url);
-  const until = async (ready: () => boolean) => {
-    for (let i = 0; i < 200 && !ready(); i++) await sleep(10);
-  };
 
   before(async () => {
     db = await freshDb();
@@ -52,7 +49,7 @@ describe("request log: one line per request", { skip: TEST_DATABASE_URL ? false 
   test("a successful and an unknown address get one line each, without the query string", async () => {
     await app.inject({ method: "GET", url: "/health?q=600100200" });
     await app.inject({ method: "GET", url: "/nothing?q=600100200" });
-    await sleep(20);
+    await quiet(20);
 
     for (const [url, status] of [["/health", 200], ["/nothing", 404]] as const) {
       const [line, ...rest] = about(url);

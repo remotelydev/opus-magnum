@@ -183,7 +183,7 @@ function Sheet({
         <h2 className="print-h2">Dane pacjenta</h2>
         <dl className="grid grid-cols-[max-content_1fr_max-content_1fr] gap-x-3 gap-y-0.5">
           {details
-            .filter(([, value]) => value)
+            .filter(([, value]) => Boolean(value))
             .map(([label, value]) => (
               <div key={label} className="contents">
                 <dt className="text-neutral-600">{label}</dt>

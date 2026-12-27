@@ -191,12 +191,12 @@ export function AccountsPage({ me }: { me: User }) {
                       {!a.active && " · zablokowane"}
                     </div>
                     {a.role !== "admin" && a.role !== "reception" && (
-                      <div className="mt-1 md:hidden">{staffSelect(a, a.staffId, saveCard(a))}</div>
+                      <div className="mt-1 md:hidden">{staffSelect(a, a.staffId, (staffId) => void saveCard(a)(staffId))}</div>
                     )}
                     {a.active && cardProblem(a) && <div className="mt-0.5 text-xs text-destructive">{cardProblem(a)}</div>}
                   </td>
                   <td className="hidden px-4 py-2.5 md:table-cell">
-                    {a.role === "admin" || a.role === "reception" ? "—" : staffSelect(a, a.staffId, saveCard(a))}
+                    {a.role === "admin" || a.role === "reception" ? "—" : staffSelect(a, a.staffId, (staffId) => void saveCard(a)(staffId))}
                   </td>
                   <td className="hidden px-4 py-2.5 text-xs sm:table-cell">{a.twoFactor ? "włączone" : "przy następnym logowaniu"}</td>
                   <td className="hidden px-4 py-2.5 text-xs text-muted-foreground lg:table-cell">{dateTime(a.lastLoginAt)}</td>

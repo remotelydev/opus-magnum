@@ -1,7 +1,7 @@
 // Staff accounts. Reception, doctors and hygienists ask for an account themselves on a clinic computer;
 // it stays off until an admin approves it on the "Konta" screen. Admin accounts are made on the server
 // (scripts/create-user.ts). Admins block accounts and reset someone's second factor here.
-import type { FastifyInstance, preHandlerHookHandler } from "fastify";
+import type { FastifyInstance, preHandlerAsyncHookHandler } from "fastify";
 import { hashPassword, MIN_PASSWORD_LENGTH, type Role } from "./auth.js";
 import { audit, type Db } from "./db.js";
 import type { LoginLimiter } from "./login-limit.js";
@@ -34,7 +34,7 @@ const MAX_WAITING_FROM_OUTSIDE = 20;
 export function registerAccounts(
   app: FastifyInstance,
   db: Db,
-  deps: { admin: preHandlerHookHandler; limiter: LoginLimiter; twoFactor: TwoFactorConfig | null },
+  deps: { admin: preHandlerAsyncHookHandler; limiter: LoginLimiter; twoFactor: TwoFactorConfig | null },
 ) {
   const fromClinic = (ip: string) => !!deps.twoFactor && inTrustedNetwork(ip, deps.twoFactor.trustedNetworks, deps.twoFactor.trustedExclude);
 

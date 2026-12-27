@@ -48,6 +48,8 @@ export function BotRequestsPage({
     const stop = poll(load, 20_000);
     return () => {
       stop();
+      // A counter, not a DOM node: the latest value is the one to move past.
+      // eslint-disable-next-line react-hooks/exhaustive-deps
       asked.current++;
     };
   }, [load]);

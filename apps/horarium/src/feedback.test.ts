@@ -7,6 +7,7 @@ import { createUser } from "./auth.js";
 import type { Db } from "./db.js";
 import { feedbackUpload, MAX_FEEDBACK_FILES, parseRange, VIDEO_SLICE_BYTES } from "./feedback.js";
 import { freshDb, TEST_DATABASE_URL } from "./test-db.js";
+import { quiet } from "./test-wait.js";
 
 describe("feedback files", () => {
   test("recordings from Windows, a Mac and Chrome play in the page; screenshots show as pictures", () => {
@@ -181,7 +182,7 @@ describe("Pomysły i uwagi", { skip: TEST_DATABASE_URL ? false : "TEST_DATABASE_
     const res = await fetch(base + url(video), { headers, signal: leave.signal });
     await res.body!.getReader().read();
     leave.abort();
-    await new Promise((r) => setTimeout(r, 200));
+    await quiet(200);
     assert.ok(reads().length < 21);
 
     const head = await get(url(video), undefined, "HEAD");

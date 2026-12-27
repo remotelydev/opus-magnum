@@ -14,7 +14,7 @@ if [[ "${1:-}" == "stop" ]]; then
 fi
 
 curl -sf http://127.0.0.1:8791/health >/dev/null || { echo "The local preview is not running (see install.sh)." >&2; exit 1; }
-if ! docker ps -q --filter "name=^$NAME$" | grep -q .; then
+if [ -z "$(docker ps -q --filter "name=^$NAME$")" ]; then
   docker rm -f "$NAME" >/dev/null 2>&1 || true
   docker run -d --name "$NAME" --network horarium-preview_default \
     cloudflare/cloudflared:2025.10.0 tunnel --no-autoupdate --url http://app:8790 >/dev/null

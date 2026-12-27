@@ -42,7 +42,7 @@ services:
       # real patients' texts must not land in this demo database.
       SMS_REMINDERS: "off"
     ports:
-      - "127.0.0.1:8791:8790"
+      - "127.0.0.1:${PREVIEW_PORT:-8791}:8790"
     depends_on:
       db:
         condition: service_healthy

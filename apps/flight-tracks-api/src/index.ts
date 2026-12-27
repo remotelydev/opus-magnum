@@ -1,11 +1,9 @@
-import Fastify from "fastify";
 import { loadConfig } from "./config.js";
+import { safeFastify } from "./server-factory.js";
 
 const config = loadConfig();
 
-const app = Fastify({
-  logger: true,
-});
+const app = safeFastify();
 
 app.get("/health", async () => {
   return { ok: true, service: "flight-tracks-api" };

@@ -14,9 +14,10 @@ const port = Number(process.env.PORT ?? 8790);
 await app.listen({ host, port });
 
 for (const signal of ["SIGINT", "SIGTERM"] as const) {
-  process.on(signal, async () => {
-    await app.close();
-    await db.end();
-    process.exit(0);
+  process.on(signal, () => {
+    void app
+      .close()
+      .then(() => db.end())
+      .then(() => process.exit(0));
   });
 }

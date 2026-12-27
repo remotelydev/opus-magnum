@@ -3,7 +3,7 @@
 // code). A clinic computer can be trusted for 30 days, so reception does not type a code every morning;
 // only addresses in the clinic network qualify, never the VPN.
 import { createHash } from "node:crypto";
-import type { FastifyInstance, FastifyReply, FastifyRequest, preHandlerHookHandler } from "fastify";
+import type { FastifyInstance, FastifyReply, FastifyRequest, preHandlerAsyncHookHandler } from "fastify";
 import QRCode from "qrcode";
 import {
   completeSession,
@@ -121,7 +121,7 @@ export async function afterPassword(db: Db, req: FastifyRequest, reply: FastifyR
 export function registerTwoFactor(
   app: FastifyInstance,
   db: Db,
-  deps: { limiter: LoginLimiter; config: TwoFactorConfig; admin: preHandlerHookHandler },
+  deps: { limiter: LoginLimiter; config: TwoFactorConfig; admin: preHandlerAsyncHookHandler },
 ) {
   const { limiter, config } = deps;
 

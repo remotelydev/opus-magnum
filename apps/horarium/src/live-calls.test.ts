@@ -9,6 +9,7 @@ import { createUser } from "./auth.js";
 import type { Db } from "./db.js";
 import { KEEP_ENDED_MS, LiveCalls } from "./live-calls.js";
 import { freshDb, TEST_DATABASE_URL } from "./test-db.js";
+import { quiet } from "./test-wait.js";
 
 const PASSWORD = "correct-horse-battery";
 const KEY = "bot-key-for-tests-0123456789";
@@ -183,7 +184,7 @@ describe("live calls (server stop)", { skip: TEST_DATABASE_URL ? false : "TEST_D
         res.on("end", resolve);
       }).end();
     });
-    await new Promise((r) => setTimeout(r, 100));
+    await quiet(100);
     const started = Date.now();
     await app.close();
     await ended;

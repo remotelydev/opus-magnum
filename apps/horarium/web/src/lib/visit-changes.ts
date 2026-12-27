@@ -27,7 +27,7 @@ export function onVisitsChanged(reload: () => unknown, listeners = visits): () =
   let stopped = false;
   const listener = () => {
     if (busy) again = true;
-    else timer ??= setTimeout(run, Math.random() * SPREAD_MS);
+    else timer ??= setTimeout(() => void run(), Math.random() * SPREAD_MS);
   };
   const run = async () => {
     timer = undefined;
