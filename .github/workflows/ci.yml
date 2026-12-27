@@ -33,7 +33,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3]
+        shard: [1, 2, 3, 4]
     env:
       TEST_DATABASE_URL: postgres://horarium:horarium@localhost:5432/horarium_test
     steps:
