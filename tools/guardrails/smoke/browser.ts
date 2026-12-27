@@ -74,6 +74,19 @@ async function checkSwitches(page: Page, size: string) {
   }
 }
 
+/** From 640 px the calendar's header is two rows: nothing drops onto a row of its own. */
+async function checkHeaderRows(page: Page, width: number) {
+  await page.setViewportSize({ width, height: 900 });
+  await page.goto(`${BASE}/terminarz`);
+  await page.getByRole("tablist", { name: "Widok" }).waitFor({ timeout: 15_000 });
+  const rows = await page
+    .locator("main header")
+    .first()
+    .locator("button:not([role=tab]):visible, [role=tablist]:visible, input[type=search]:visible")
+    .evaluateAll((controls) => new Set(controls.map((c) => Math.round((c.getBoundingClientRect().top + c.getBoundingClientRect().bottom) / 20))).size);
+  if (rows !== 2) problems.push(`${width}px /terminarz: the header's controls take ${rows} rows, not 2`);
+}
+
 /** Every visit tile says whose it is, also with the columns narrow (4784ab4). */
 async function checkTiles(page: Page, path: string, size: string) {
   await page.goto(`${BASE}${path}`);
@@ -103,6 +116,10 @@ try {
   where = "phone switches";
   await page.setViewportSize({ width: 375, height: 812 });
   await checkSwitches(page, "phone");
+  for (const width of [640, 768, 1024, 1280, 1536]) {
+    where = `header at ${width}px`;
+    await checkHeaderRows(page, width);
+  }
   // A working day with visits, whatever day this runs on: the seed books weeks ahead.
   const day = new Date(Date.now() + 86_400_000);
   while ([0, 6].includes(day.getDay())) day.setDate(day.getDate() + 1);
