@@ -13,7 +13,7 @@
       "dependsOn": ["^lint"]
     },
     "test": {
-      "env": ["TEST_DATABASE_URL"]
+      "env": ["TEST_DATABASE_URL", "TEST_SHARD"]
     },
     "storybook": {
       "cache": false,
