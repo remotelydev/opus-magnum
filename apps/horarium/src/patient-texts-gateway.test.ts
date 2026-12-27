@@ -1,3 +1,3 @@
 import { patientTextsSuite } from "./patient-texts.suite.js";
 
-patientTextsSuite("gateway");
+void patientTextsSuite("gateway");

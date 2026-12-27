@@ -484,8 +484,8 @@ export function startReminderLoop(
       running = false;
     }
   };
-  const first = setTimeout(run, 10_000);
-  const timer = setInterval(run, everyMs);
+  const first = setTimeout(() => void run(), 10_000);
+  const timer = setInterval(() => void run(), everyMs);
   first.unref();
   timer.unref();
   return {

@@ -176,8 +176,8 @@ export function Root() {
 
   useEffect(() => {
     if (user === undefined) return;
-    if (!user && !publicPage) go(loginHref(href), { replace: true });
-    else if (user && pathname === LOGIN_PATH) go(safeReturn(back), { replace: true });
+    if (!user && !publicPage) void go(loginHref(href), { replace: true });
+    else if (user && pathname === LOGIN_PATH) void go(safeReturn(back), { replace: true });
   }, [user, publicPage, pathname, href, back, go]);
 
   const logout = useCallback(async () => {
@@ -318,8 +318,8 @@ function LoggedIn({ user, logout }: { user: User; logout: () => Promise<void> })
   }, [isAdmin]);
   useEffect(() => {
     const refresh = () => {
-      refreshBotCount();
-      refreshSmsCount();
+      void refreshBotCount();
+      void refreshSmsCount();
     };
     refresh();
     if (!desk) return;
@@ -382,20 +382,20 @@ function LoggedIn({ user, logout }: { user: User; logout: () => Promise<void> })
       const target = site === ALL_SITES ? ALL_SITES : siteId;
       if (target !== ALL_SITES) chooseSite(siteId);
       // The visit opens in the day view, where every column of its day is visible.
-      go(calendarHref({ data: day, placowka: target, widok: "dzien", wizyta: appointmentId }), { state: { nav: Date.now() } });
+      void go(calendarHref({ data: day, placowka: target, widok: "dzien", wizyta: appointmentId }), { state: { nav: Date.now() } });
     },
     openPatientCard: (patientId, opts = {}) => {
       // Where the user was: "Powróć" (or the browser's back) brings that view back with its scroll position.
       if (view !== "patients") captureScrolls();
-      go(patientPath(patientId, opts.planTab ? "plan" : "card"), { state: { from: view ?? undefined } });
+      void go(patientPath(patientId, opts.planTab ? "plan" : "card"), { state: { from: view ?? undefined } });
     },
     openView: (next) => {
       forgetReturn();
       setMenuOpen(false);
-      go(VIEW_PATH[next], { state: { nav: Date.now() } });
+      void go(VIEW_PATH[next], { state: { nav: Date.now() } });
     },
-    refreshBotCount,
-    refreshSmsCount,
+    refreshBotCount: () => void refreshBotCount(),
+    refreshSmsCount: () => void refreshSmsCount(),
     refreshFeedbackCount,
   };
 
@@ -582,7 +582,7 @@ export function CalendarPage() {
 
   const chooseSite = (id: string) => {
     w.chooseSite(id);
-    setSearch({ placowka: id, wizyta: undefined });
+    void setSearch({ placowka: id, wizyta: undefined });
   };
 
   const siteStaff = useMemo(
@@ -615,23 +615,23 @@ export function CalendarPage() {
   const toggleCompact = () => {
     saveCompact(!compact);
     setMoving(null);
-    setSearch({ widok: compact ? "dzien" : "kompakt", wizyta: undefined });
+    void setSearch({ widok: compact ? "dzien" : "kompakt", wizyta: undefined });
   };
   const chooseMode = (next: CalendarMode) => {
     saveMode(next);
     setMoving(null);
     // Back to the day: narrow columns again when "Kompaktowy" is on.
-    setSearch({ widok: next === "week" ? "tydzien" : readCompact() ? "kompakt" : "dzien", wizyta: undefined });
+    void setSearch({ widok: next === "week" ? "tydzien" : readCompact() ? "kompakt" : "dzien", wizyta: undefined });
   };
   const startReschedule = (a: Appointment) => {
     setMoving(a);
     // Not remembered: the next visit to the calendar opens the view reception chose themselves.
-    setSearch({ osoba: a.staffId, data: toClinicTime(a.startsAt).date, widok: "tydzien", wizyta: undefined }, true);
+    void setSearch({ osoba: a.staffId, data: toClinicTime(a.startsAt).date, widok: "tydzien", wizyta: undefined }, true);
   };
   const openDay = (d: string) => {
     saveMode("day");
     setMoving(null);
-    setSearch({ data: d, widok: "dzien", wizyta: undefined }, true);
+    void setSearch({ data: d, widok: "dzien", wizyta: undefined }, true);
   };
   const selectVisit = (id: number | null) => setSearch({ wizyta: id ?? undefined });
   // "Dziś" (asked for by reception): today's day with the columns of everyone on today's schedule,
@@ -641,7 +641,7 @@ export function CalendarPage() {
     if (week && moving) return setDate(todayInClinic());
     saveMode("day");
     changeChoice(AUTO);
-    setSearch({ data: todayInClinic(), widok: compact ? "kompakt" : "dzien", wizyta: undefined });
+    void setSearch({ data: todayInClinic(), widok: compact ? "kompakt" : "dzien", wizyta: undefined });
   };
 
   // Notes in the calendar are not visits: they do not count.
@@ -659,7 +659,7 @@ export function CalendarPage() {
   const openWeekOf = (id: number) => {
     saveMode("week");
     setMoving(null);
-    setSearch({ osoba: id, widok: "tydzien", wizyta: undefined }, true);
+    void setSearch({ osoba: id, widok: "tydzien", wizyta: undefined }, true);
   };
   const togglePanel = () => {
     if (!wide) return setPanelOpen((open) => !open);
@@ -677,7 +677,7 @@ export function CalendarPage() {
     <DayStaffPanel
       date={date}
       onDate={(d) => {
-        goTo(d);
+        void goTo(d);
         if (drawer) setPanelOpen(false);
       }}
       staff={siteStaff}

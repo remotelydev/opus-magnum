@@ -73,7 +73,7 @@ export function createRefresher(load: (signal: AbortSignal) => Promise<void>, on
     running = null;
     calm();
     clearTimeout(timer);
-    timer = setTimeout(run, retry ?? (isHidden() ? HIDDEN_MS : REFRESH_MS));
+    timer = setTimeout(() => void run(), retry ?? (isHidden() ? HIDDEN_MS : REFRESH_MS));
   };
 
   return {
@@ -95,7 +95,7 @@ export function createRefresher(load: (signal: AbortSignal) => Promise<void>, on
       const age = Date.now() - loadedAt;
       if (age >= FRESH_MS) return void run();
       clearTimeout(timer);
-      timer = setTimeout(run, FRESH_MS - age);
+      timer = setTimeout(() => void run(), FRESH_MS - age);
     },
     stop() {
       calm();
@@ -107,7 +107,7 @@ export function createRefresher(load: (signal: AbortSignal) => Promise<void>, on
 }
 
 /** Runs `load` while the screen is open (see createRefresher). Returns "load now", for after a change; its promise ends with that load. */
-export function useRefresh(load: (signal: AbortSignal) => Promise<void>, onError: (e: Error) => void, enabled: boolean) {
+export function useRefresh(load: (signal: AbortSignal) => Promise<void>, onError: (e: Error) => void, enabled: boolean): () => Promise<void> {
   const current = useRef<ReturnType<typeof createRefresher> | null>(null);
   useEffect(() => {
     if (!enabled) return;

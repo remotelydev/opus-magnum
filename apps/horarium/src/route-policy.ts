@@ -5,6 +5,10 @@ export type Access = "staff" | "device" | "credentials" | "public";
 type WhyNotAudited = string;
 
 declare module "fastify" {
+  interface FastifyInstance {
+    /** Every route with its access level, for the test that pins the ones reachable without a login. */
+    routeAccess: string[];
+  }
   interface FastifyContextConfig {
     access?: Access;
     audited?: true | WhyNotAudited;
@@ -30,6 +34,7 @@ function guardKinds(preHandler: unknown): Access[] {
 
 export function policedFastify(opts: FastifyServerOptions): FastifyInstance {
   const app = Fastify(opts);
+  app.decorate("routeAccess", []);
   app.addHook("onRoute", (route) => {
     const methods = [route.method].flat();
     const name = `${methods.join("/")} ${route.url}`;
@@ -47,6 +52,7 @@ export function policedFastify(opts: FastifyServerOptions): FastifyInstance {
     if (methods.some((m) => MUTATING.has(m)) && !route.config?.audited) {
       throw new Error(`Route ${name} changes data: declare config: { audited: true }, or audited: "<why not>".`);
     }
+    for (const method of methods) if (method !== "HEAD") app.routeAccess.push(`${access} ${method} ${route.url}`);
   });
 
   app.addHook("onRequest", (_req, _reply, done) => auditTrail.run({ entries: 0 }, done));

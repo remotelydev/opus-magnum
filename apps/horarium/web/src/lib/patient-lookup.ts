@@ -44,6 +44,8 @@ export function usePatientLookup(q: string): { answer: LookupAnswer | null; stal
       return;
     }
     return lookupAfterPause(text, api.lookupPatients, setAnswer);
-  }, [q]); // Not [text]: after a failed search, one more space tries again.
+    // Not [text]: after a failed search, one more space tries again.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [q]);
   return { answer: text.length < 2 ? null : answer, stale: answer?.text !== text };
 }

@@ -257,7 +257,7 @@ export function schedulePurge(
 ): () => void {
   const run = () => store.purgeOld(false).then(onResult, onError);
   void run();
-  const timer = setInterval(run, intervalMs);
+  const timer = setInterval(() => void run(), intervalMs);
   timer.unref();
   return () => clearInterval(timer);
 }

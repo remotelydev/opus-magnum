@@ -459,8 +459,6 @@ function StaffLogin({
   extra?: ReactNode;
   onSubmit: (login: string, password: string) => Promise<void>;
 }) {
-  const [login, setLogin] = useState("");
-  const [password, setPassword] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const field = "h-12 w-full rounded-lg border-2 border-input bg-surface px-3 text-[1rem] focus:border-primary focus:outline-none";
@@ -469,13 +467,19 @@ function StaffLogin({
       className="space-y-4 text-left"
       onSubmit={async (e) => {
         e.preventDefault();
+        // Read from the form: the browser may fill the fields without telling React.
+        const form = e.currentTarget;
+        const fields = new FormData(form);
+        const login = String(fields.get("login") ?? "");
+        const password = String(fields.get("password") ?? "");
+        if (!login || !password) return setError("Wpisz login i hasło.");
         setBusy(true);
         setError(null);
         try {
           await onSubmit(login, password);
         } catch (err) {
           setError((err as Error).message);
-          setPassword("");
+          (form.elements.namedItem("password") as HTMLInputElement).value = "";
         } finally {
           setBusy(false);
         }
@@ -484,18 +488,18 @@ function StaffLogin({
       {extra}
       <label className="block space-y-1">
         <span className="text-[0.9rem] font-medium text-muted-foreground">Login pracownika</span>
-        <input className={field} value={login} onChange={(e) => setLogin(e.target.value)} autoComplete="off" autoCapitalize="none" autoCorrect="off" />
+        <input className={field} name="login" autoComplete="off" autoCapitalize="none" autoCorrect="off" />
       </label>
       <label className="block space-y-1">
         <span className="text-[0.9rem] font-medium text-muted-foreground">Hasło</span>
-        <input className={field} type="password" value={password} onChange={(e) => setPassword(e.target.value)} autoComplete="off" />
+        <input className={field} name="password" type="password" autoComplete="off" />
       </label>
       {error && (
         <p role="alert" className="text-[0.95rem] text-destructive">
           {error}
         </p>
       )}
-      <button type="submit" className={cx(primaryButton, "w-full")} disabled={busy || !login || !password}>
+      <button type="submit" className={cx(primaryButton, "w-full")} disabled={busy}>
         {busy ? busyLabel : submitLabel}
       </button>
     </form>
