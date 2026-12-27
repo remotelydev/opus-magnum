@@ -12,7 +12,7 @@ What keeps past breakages from coming back, and how well it was measured (27.12.
 | Migrations re-run | `apps/horarium/src/migrations-rerun.test.ts` | a migration that cannot run twice |
 | Warnings fail tests | `tools/guardrails/fail-on-warning.mjs` | leak and deprecation warnings |
 | `future` job | `.github/workflows/ci.yml`, `tools/guardrails/future-db/` | tests that expire on some date: clock 400 days ahead |
-| `smoke` job (`pnpm smoke`) | `tools/guardrails/smoke/` | images that do not start, dead sign-in, page scroll, blank calendar tiles, errors in the server log |
+| `smoke` job (`pnpm smoke`) | `tools/guardrails/smoke/` | images that do not start, dead sign-in, page scroll, blank calendar tiles, calendar switches wrapping on a phone, errors in the server log |
 
 `tools/guardrails/*.test.ts` feed each rule a bad example, so switching a rule off fails CI.
 

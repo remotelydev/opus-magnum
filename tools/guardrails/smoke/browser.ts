@@ -64,6 +64,16 @@ async function checkScreen(page: Page, path: string, size: string) {
   if (missing) problems.push(`${size} ${path}: not found or refused`);
 }
 
+/** The calendar's switches stay on one line each on a phone: they once stacked into a column. */
+async function checkSwitches(page: Page, size: string) {
+  await page.goto(`${BASE}/terminarz`);
+  await page.getByRole("tablist", { name: "Widok" }).waitFor({ timeout: 15_000 });
+  for (const name of ["Widok", "Placówka"]) {
+    const tops = await page.getByRole("tablist", { name }).getByRole("tab").evaluateAll((tabs) => tabs.map((t) => t.getBoundingClientRect().top));
+    if (new Set(tops).size !== 1) problems.push(`${size} /terminarz: the "${name}" switch wraps`);
+  }
+}
+
 /** Every visit tile says whose it is, also with the columns narrow (4784ab4). */
 async function checkTiles(page: Page, path: string, size: string) {
   await page.goto(`${BASE}${path}`);
@@ -90,6 +100,9 @@ try {
       await checkScreen(page, path, size);
     }
   }
+  where = "phone switches";
+  await page.setViewportSize({ width: 375, height: 812 });
+  await checkSwitches(page, "phone");
   // A working day with visits, whatever day this runs on: the seed books weeks ahead.
   const day = new Date(Date.now() + 86_400_000);
   while ([0, 6].includes(day.getDay())) day.setDate(day.getDate() + 1);
