@@ -39,7 +39,7 @@ export default defineConfig(
     },
   },
   {
-    files: ["**/*.test.ts"],
+    files: ["**/*.test.ts", "**/*.suite.ts"],
     rules: {
       // Fixed pauses made tests fail on a slower machine (b70096f). Wait for the thing itself.
       "no-restricted-syntax": [

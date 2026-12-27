@@ -9,6 +9,7 @@ import { INTERRUPTED, recordInterruptedTexts } from "./patient-texts.js";
 import { createServer } from "./server.js";
 import { createTg200Sender } from "./sms.js";
 import { freshDb, TEST_DATABASE_URL } from "./test-db.js";
+import { quiet, until } from "./test-wait.js";
 
 const PASSWORD = "correct-horse-battery";
 const KEY = "test-bot-key-0123456789";
@@ -66,14 +67,6 @@ async function slowGateway() {
       server.close();
     },
   };
-}
-
-async function until(check: () => boolean | Promise<boolean>) {
-  for (let i = 0; i < 500; i++) {
-    if (await check()) return;
-    await new Promise((r) => setTimeout(r, 10));
-  }
-  throw new Error("waited 5 s for nothing");
 }
 
 /**
@@ -307,7 +300,7 @@ export const patientTextsSuite = (part: "app" | "gateway") => describe(`texts se
         const asked = moveOn(waiting, 9);
         let answered = false;
         void asked.then(() => (answered = true));
-        await new Promise((r) => setTimeout(r, WAIT.answer + 300));
+        await quiet(WAIT.answer + 300);
         assert.deepEqual([answered, await outbox()], [false, []]);
         await gateway.confirm();
         assert.equal((await asked).json().sms, "Wysłano SMS do pacjenta (+48600100200).");
@@ -330,7 +323,7 @@ export const patientTextsSuite = (part: "app" | "gateway") => describe(`texts se
         const asked = waiting.inject({ method: "POST", url, payload, headers });
         let answered = false;
         void asked.then(() => (answered = true));
-        await new Promise((r) => setTimeout(r, WAIT.answer + 300));
+        await quiet(WAIT.answer + 300);
         assert.equal(answered, false, url);
         await gateway.confirm();
         const got = (await asked).json();
@@ -436,7 +429,7 @@ export const patientTextsSuite = (part: "app" | "gateway") => describe(`texts se
           await settled();
           assert.deepEqual((await list()).map((t: { mayHaveGone: boolean }) => ({ mayHaveGone: t.mayHaveGone })), c.listed ? [c.listed] : []);
           await until(async () => (await history()).length === 1);
-          await new Promise((r) => setTimeout(r, c.name.includes("wait is over") ? 500 : 50));
+          await quiet(c.name.includes("wait is over") ? 500 : 50);
           assert.equal(got.length, c.onLogin ? 0 : 1, "at most once at the gateway");
           // The next text is not held up by it.
           assert.match(await ask(10), /^Wysłano SMS/);
