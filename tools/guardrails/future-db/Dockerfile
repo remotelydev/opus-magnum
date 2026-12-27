@@ -1,4 +1,9 @@
-# Postgres whose now() runs ahead by CLOCK_OFFSET_DAYS, for the future-clock test run.
+# The tests' Postgres with its clock CLOCK_OFFSET_DAYS ahead, for the CI job that runs them in the future.
+FROM postgres:16 AS build
+RUN apt-get update -qq && apt-get install -y -qq gcc libc6-dev > /dev/null
+COPY shift-clock.c /shift-clock.c
+RUN gcc -shared -fPIC -O2 -Wall -Werror -o /shift-clock.so /shift-clock.c
+
 FROM postgres:16
-RUN apt-get update && apt-get install -y --no-install-recommends faketime
-ENTRYPOINT ["sh", "-c", "exec faketime -f \"+${CLOCK_OFFSET_DAYS}d\" docker-entrypoint.sh postgres"]
+COPY --from=build /shift-clock.so /usr/local/lib/shift-clock.so
+ENV LD_PRELOAD=/usr/local/lib/shift-clock.so
