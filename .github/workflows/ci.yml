@@ -18,6 +18,12 @@ jobs:
         with:
           node-version: 24.24.0
           cache: pnpm
+      # pnpm's note that this lockfile passed its supply-chain policies. Without it every job asks the registry
+      # about all packages again. The key changes with the lockfile and the policy.
+      - uses: actions/cache@v4
+        with:
+          path: ~/.cache/pnpm/lockfile-verified.jsonl
+          key: pnpm-verified-${{ runner.os }}-${{ hashFiles('pnpm-lock.yaml', 'pnpm-workspace.yaml', 'package.json') }}
       - run: pnpm install --frozen-lockfile
       - run: pnpm turbo run lint
 
@@ -42,6 +48,12 @@ jobs:
         with:
           node-version: 24.24.0
           cache: pnpm
+      # pnpm's note that this lockfile passed its supply-chain policies. Without it every job asks the registry
+      # about all packages again. The key changes with the lockfile and the policy.
+      - uses: actions/cache@v4
+        with:
+          path: ~/.cache/pnpm/lockfile-verified.jsonl
+          key: pnpm-verified-${{ runner.os }}-${{ hashFiles('pnpm-lock.yaml', 'pnpm-workspace.yaml', 'package.json') }}
       - run: pnpm install --frozen-lockfile
       # -h: the temporary server of the first start listens only on the socket, so it does not count.
       - name: Wait for Postgres
