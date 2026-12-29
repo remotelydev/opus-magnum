@@ -59,6 +59,9 @@ export const TREATMENT_STAGES: ReadonlyArray<readonly [string, number]> = [
   ["Kontrola pozabiegowa", 15],
 ];
 export const STAGE_CATEGORY = "Etapy leczenia";
+// Reception books fillings most often, so this category opens the list in the booking dialog (asked 29.12.2026).
+// The rest stays alphabetical. The website price list keeps its own order.
+export const FIRST_CATEGORY = "Stomatologia zachowawcza";
 
 /** A treatment stage has no price and is never on the website. */
 const STAGE_FIELDS = { priceMin: null, priceMax: null, priceNote: null, showOnline: false } as const;
@@ -104,8 +107,8 @@ export function registerServices(
     },
     async (req) => {
       const { rows } = await db.query(
-        `SELECT * FROM services WHERE ($1 OR active) ORDER BY category, sort_order, name`,
-        [req.query.all === true && req.user?.role === "admin"],
+        `SELECT * FROM services WHERE ($1 OR active) ORDER BY category <> $2, category, sort_order, name`,
+        [req.query.all === true && req.user?.role === "admin", FIRST_CATEGORY],
       );
       return rows.map(toService);
     },
