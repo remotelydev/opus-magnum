@@ -209,14 +209,16 @@ describe("greeting while reception can take the call", () => {
     assert.match(out, /PJSIP_HEADER\(add,X-Recepcja\)=\$\{BOT_RECEPTION\}/);
     assert.match(out, /PJSIP_HEADER\(add,X-Pytanie\)=\$\{QUESTION_RECEPTION\}/);
     assert.match(out, /PJSIP_HEADER\(add,X-Pytanie\)=\$\{QUESTION_DOCTOR\}/);
-    // Set before the bot is dialled, inherited by its channel, "tak" only when open with a desk to ring.
+    // Set before the bot is dialled, inherited by its channel, "tak" only when the reception to ring is open.
     const inbound = section("inbound").split("\n");
     const set = inbound.findIndex((line) => line.includes("Gosub(bot-reception,s,1)"));
     const dial = inbound.findIndex((line) => line.includes("@elevenlabs,"));
     assert.ok(set >= 0 && set === dial - 1, "bot-reception right before the bot is dialled");
     const reception = section("bot-reception");
     assert.match(reception, /Set\(_BOT_RECEPTION=nie\)/);
-    assert.match(reception, /"\$\{STATE\}" != "open" \| "\$\{DESK_TRIED\}" = "1"/);
+    assert.match(reception, /"\$\{DESK_TRIED\}" = "1"\]\?done/);
+    // Open: the reception desk-contacts picked (the site's own, or DESK_SITE's when shared).
+    assert.match(reception, /"\$\{DESKS\}" != "" & "\$\{DESK_STATE\}" = "open"/);
     assert.match(reception, /Gosub\(desk-contacts,s,1\)/);
   });
 });

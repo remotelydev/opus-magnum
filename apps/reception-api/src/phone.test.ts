@@ -110,3 +110,37 @@ describe("dialplan: a call to reception", () => {
     assert.ok(dial > at(",MixMonitor("));
   });
 });
+
+describe("dialplan: a site with no reception of its own", () => {
+  const conf = readFileSync(new URL("../phone/asterisk/conf/extensions.conf", import.meta.url), "utf8");
+  const section = (name: string) =>
+    conf
+      .split(`\n[${name}]\n`)[1]
+      .split("\n[")[0]
+      .split("\n")
+      .filter((line) => !line.trim().startsWith(";"))
+      .join("\n");
+
+  it("rings DESK_SITE's desk phones only while DESK_SITE is open, and only with PHONE_DESK_SHARE on", () => {
+    const contacts = section("desk-contacts");
+    assert.match(contacts, /"\$\{DESK_SHARE\}" != "on"\]\?done/);
+    assert.match(contacts, /\/phone\/route\?site=\$\{DESK_SITE\}/);
+    assert.match(contacts, /"\$\{DESK_STATE\}" = "open"\]\?main:done/);
+    assert.match(conf, /^DESK_SHARE=@PHONE_DESK_SHARE@$/m);
+  });
+
+  it("is offered to the caller and transferred by the state of the reception that would answer", () => {
+    for (const name of ["bot-reception", "from-bot-transfer"]) {
+      const body = section(name);
+      assert.ok(body.indexOf("Gosub(desk-contacts,s,1)") < body.indexOf("DESK_STATE"), name);
+      assert.doesNotMatch(body, /"\$\{STATE\}"/, name);
+    }
+  });
+
+  it("hears Polish ringing while a transfer rings the desk", () => {
+    const tones = readFileSync(new URL("../phone/asterisk/conf/indications.conf", import.meta.url), "utf8");
+    assert.match(tones, /^country=pl$/m);
+    assert.match(tones, /^ring = 425\/1000,0\/4000$/m);
+    assert.match(section("desk"), /Dial\(\$\{DESKS\},\$\{ARG1\},r/);
+  });
+});

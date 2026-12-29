@@ -28,6 +28,8 @@ if [[ ! -f .env ]]; then
     echo "# site=number, comma-separated: in that site's opening hours its calls ring this mobile through the TG200 instead of the bot."
     echo "PHONE_FORWARD="
     echo "PHONE_DESK_SITE=turek"
+    echo "# on: a site with no reception of its own (no recepcja-<site>, no PHONE_FORWARD) rings PHONE_DESK_SITE's desk phones while that site is open."
+    echo "PHONE_DESK_SHARE=on"
     echo "# on: in opening hours the desk phone rings PHONE_DESK_RING seconds before the bot."
     echo "PHONE_DESK_FIRST=off"
     echo "PHONE_DESK_RING=15"
