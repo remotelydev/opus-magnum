@@ -1,7 +1,18 @@
 import { useEffect, type ReactNode } from "react";
 import { CloseIcon } from "./close-icon.tsx";
 
-export function Modal({ title, onClose, children }: { title: string; onClose: () => void; children: ReactNode }) {
+export function Modal({
+  title,
+  onClose,
+  children,
+  wide = false,
+}: {
+  title: string;
+  onClose: () => void;
+  children: ReactNode;
+  /** Room for two things side by side (e.g. two patient cards) on a wide screen. */
+  wide?: boolean;
+}) {
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.key === "Escape") onClose();
@@ -22,7 +33,7 @@ export function Modal({ title, onClose, children }: { title: string; onClose: ()
         aria-modal="true"
         aria-label={title}
         // Phones: a sheet from the bottom edge, full width, scrolling inside. Wider screens: a centred dialog.
-        className="dp-sheet max-h-[92dvh] w-full max-w-lg overflow-y-auto rounded-t-xl border border-border bg-surface p-5 pb-[max(1rem,env(safe-area-inset-bottom))] shadow-xl sm:max-h-none sm:rounded-xl sm:p-6"
+        className={`dp-sheet max-h-[92dvh] w-full ${wide ? "max-w-3xl" : "max-w-lg"} overflow-y-auto rounded-t-xl border border-border bg-surface p-5 pb-[max(1rem,env(safe-area-inset-bottom))] shadow-xl sm:max-h-none sm:rounded-xl sm:p-6`}
       >
         <div className="mb-5 flex items-center justify-between">
           <h2 className="text-lg font-semibold">{title}</h2>

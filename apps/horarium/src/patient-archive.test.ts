@@ -83,7 +83,7 @@ describe("podejrzani pacjenci i archiwizacja", { skip: TEST_DATABASE_URL ? false
     assert.deepEqual(new Set(order.slice(3)), new Set([ids.dashLast, ids.noName, ids.noPhone, ids.noFirst, ids.noVisit, ids.onlyDeleted]));
     const plain = order.filter((id: number) => [ids.noPhone, ids.noFirst, ids.noVisit, ids.onlyDeleted].includes(id));
     assert.deepEqual(plain, [ids.noPhone, ids.noFirst, ids.noVisit, ids.onlyDeleted]);
-    assert.deepEqual(all.counts, { suspect: 6, archived: 0 });
+    assert.deepEqual(all.counts, { suspect: 6, archived: 0, duplicates: 0 });
 
     const suspect = await list("&view=suspect");
     assert.equal(suspect.total, 6);
@@ -107,7 +107,7 @@ describe("podejrzani pacjenci i archiwizacja", { skip: TEST_DATABASE_URL ? false
 
   test("the tab counts come on their own, and with the list for a browser tab left open from before", async () => {
     const counts = await call("recepcja", "GET", "/api/patients/list/counts");
-    assert.deepEqual(counts.json(), { suspect: 6, archived: 0 });
+    assert.deepEqual(counts.json(), { suspect: 6, archived: 0, duplicates: 0 });
     assert.equal((await app.inject({ method: "GET", url: "/api/patients/list/counts" })).statusCode, 401);
 
     const { counts: old, ...rest } = await list();
@@ -123,7 +123,7 @@ describe("podejrzani pacjenci i archiwizacja", { skip: TEST_DATABASE_URL ? false
     const all = await list();
     assert.equal(all.total, 8);
     assert.ok(!all.items.some((p: { id: number }) => p.id === ids.noVisit));
-    assert.deepEqual(all.counts, { suspect: 5, archived: 1 });
+    assert.deepEqual(all.counts, { suspect: 5, archived: 1, duplicates: 0 });
     assert.deepEqual((await call("recepcja", "GET", "/api/patients/list/counts")).json(), all.counts);
     const archived = await list("&view=archived");
     assert.deepEqual(archived.items.map((p: { id: number }) => p.id), [ids.noVisit]);

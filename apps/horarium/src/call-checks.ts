@@ -42,7 +42,7 @@ async function callbackRequest(
   // Without a visit: the caller's card, when exactly one card has this number.
   let patientId = r.patientId ?? null;
   if (r.patientId === undefined) {
-    const cards = await db.query<{ id: number }>("SELECT id FROM patients WHERE phone = $1 LIMIT 2", [r.phone]);
+    const cards = await db.query<{ id: number }>("SELECT id FROM patients WHERE phone = $1 AND merged_into_id IS NULL LIMIT 2", [r.phone]);
     patientId = cards.rows.length === 1 ? cards.rows[0].id : null;
   }
   const { rows } = await db.query<{ id: number }>(
