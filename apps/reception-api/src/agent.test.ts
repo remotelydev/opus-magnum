@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { describe, it } from "node:test";
 import {
   agentAvailabilityQuery,
@@ -7,8 +8,11 @@ import {
   agentPrompt,
   agentTicketBody,
   callerPhone,
+  DOCTOR_QUESTION,
+  DYNAMIC_VARIABLE_DEFAULTS,
   hoursAnswer,
   isValidToolSecret,
+  RECEPTION_QUESTION,
 } from "./agent.js";
 import { loadConfig } from "./config.js";
 import { toVoiceLocation } from "./script.js";
@@ -114,9 +118,11 @@ describe("agent prompt", () => {
     assert.doesNotMatch(prompt, /transfer_to_number/);
     // Through the clinic's Asterisk: the bot transfers on request, and only when the clinic is open.
     const transferring = agentPrompt(config, turek, { transfer: true });
-    assert.match(transferring, /Łączę z recepcją/);
+    assert.match(transferring, /"Już łączę\."/);
     assert.match(transferring, /transfer_to_number/);
-    assert.match(transferring, /czy gabinet jest teraz otwarty/);
+    // Whether reception can take the call comes from Asterisk with the call, not from the hours tool.
+    assert.match(transferring, /Czy recepcja może teraz odebrać rozmowę: \{\{sip_recepcja\}\}/);
+    assert.match(transferring, /Jeśli "nie", nie obiecuj połączenia/);
     assert.doesNotMatch(transferring, /nie łączysz rozmów/);
     assert.match(prompt, /Łąkowa/);
     assert.match(prompt, /Poddębice/);
@@ -177,5 +183,40 @@ describe("ticket slot", () => {
     const slot = "higienizacja, poniedziałek 28.12 10:30, Aleksandra Kowalska-Nowak";
     const ticket = buildTicket(config, { locationId: "turek", name: "Jan Testowy", phone: "600100200", slot });
     assert.equal(ticket.slot, slot);
+  });
+});
+
+describe("greeting while reception can take the call", () => {
+  const conf = readFileSync(new URL("../phone/asterisk/conf/extensions.conf", import.meta.url), "utf8");
+  const section = (name: string) => conf.split(`\n[${name}]\n`)[1].split("\n[")[0];
+
+  it("ends with the question Asterisk sends, and the doctor question without Asterisk", () => {
+    assert.match(agentFirstMessage(turek, { transfer: true }), /ukośnik rodo\. \{\{sip_pytanie\}\}$/);
+    assert.ok(agentFirstMessage(turek).endsWith(` ${DOCTOR_QUESTION}`));
+    assert.match(agentPrompt(config, turek, { transfer: true }), /kończyło się pytaniem "\{\{sip_pytanie\}\}"/);
+    // A test call in the ElevenLabs panel has no headers: as outside opening hours.
+    assert.deepEqual(DYNAMIC_VARIABLE_DEFAULTS, { sip_recepcja: "nie", sip_pytanie: DOCTOR_QUESTION });
+  });
+
+  it("has the same sentences in the dialplan as in the agent", () => {
+    assert.equal(RECEPTION_QUESTION, "Mogę umówić Twoją wizytę albo połączyć z recepcją.");
+    assert.match(section("globals"), new RegExp(`^QUESTION_RECEPTION=${RECEPTION_QUESTION.replace(/\./g, "\\.")}$`, "m"));
+    assert.match(section("globals"), new RegExp(`^QUESTION_DOCTOR=${DOCTOR_QUESTION.replace(/[.?]/g, "\\$&")}$`, "m"));
+  });
+
+  it("tells the bot on every call whether reception can take it", () => {
+    const out = section("bot-out");
+    assert.match(out, /PJSIP_HEADER\(add,X-Recepcja\)=\$\{BOT_RECEPTION\}/);
+    assert.match(out, /PJSIP_HEADER\(add,X-Pytanie\)=\$\{QUESTION_RECEPTION\}/);
+    assert.match(out, /PJSIP_HEADER\(add,X-Pytanie\)=\$\{QUESTION_DOCTOR\}/);
+    // Set before the bot is dialled, inherited by its channel, "tak" only when open with a desk to ring.
+    const inbound = section("inbound").split("\n");
+    const set = inbound.findIndex((line) => line.includes("Gosub(bot-reception,s,1)"));
+    const dial = inbound.findIndex((line) => line.includes("@elevenlabs,"));
+    assert.ok(set >= 0 && set === dial - 1, "bot-reception right before the bot is dialled");
+    const reception = section("bot-reception");
+    assert.match(reception, /Set\(_BOT_RECEPTION=nie\)/);
+    assert.match(reception, /"\$\{STATE\}" != "open" \| "\$\{DESK_TRIED\}" = "1"/);
+    assert.match(reception, /Gosub\(desk-contacts,s,1\)/);
   });
 });
