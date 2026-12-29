@@ -31,8 +31,9 @@ import { PatientNote } from "./PatientNote.tsx";
 import { PatientHistory } from "./PatientHistory.tsx";
 import { VisitHistory } from "./VisitHistory.tsx";
 import { formatMinutes, fromClinicTime, parseHhmm, toClinicTime } from "../lib/time.ts";
-import { isNote, statusActionLabel, statusActions } from "../lib/visits.ts";
+import { isBlock, isNote, statusActionLabel, statusActions } from "../lib/visits.ts";
 import { useResizableWidth } from "../lib/useResizableWidth.ts";
+import { BlockPanel } from "./BlockPanel.tsx";
 import { NotePanel } from "./NotePanel.tsx";
 import { SmsLog } from "./SmsLog.tsx";
 
@@ -70,6 +71,9 @@ const changesWord = (n: number) =>
 /** A visit's panel, or for a note in the calendar ("Notatka w grafiku") the note's own, simpler one. */
 export function AppointmentPanel(props: Props) {
   const { appointment, staff, sites, canEdit, onClose, onChanged, onReschedule, onBookAlongside } = props;
+  if (isBlock(appointment)) {
+    return <BlockPanel block={appointment} staff={staff} sites={sites} canEdit={canEdit} onClose={onClose} onChanged={onChanged} />;
+  }
   if (isNote(appointment)) {
     return (
       <NotePanel

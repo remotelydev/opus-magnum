@@ -262,13 +262,13 @@ async function workWindows(db: Db, site: string, staff: StaffPick[], from: numbe
   return windows.filter((w) => w.end > from && w.start < to).sort((a, b) => a.start - b.start);
 }
 
-/** Live visits (tentative ones too) and absences of these people: times the bot must not offer. */
+/** Live visits (tentative ones too), blocks ("Blokada") and absences of these people: times the bot must not offer. */
 async function busyPeriods(db: Db, site: string, ids: number[], from: number, to: number): Promise<Busy[]> {
   if (!ids.length) return [];
   // A chair (calendar column, Higieny) is busy only with visits in this clinic: the other clinic has its own.
   const { rows } = await db.query<{ staff_id: number; starts_at: Date; ends_at: Date }>(
     `SELECT a.staff_id, a.starts_at, a.ends_at FROM appointments a JOIN staff st ON st.id = a.staff_id
-      WHERE a.staff_id = ANY($1) AND a.kind = 'visit' AND a.status NOT IN ('cancelled', 'no_show', 'deleted')
+      WHERE a.staff_id = ANY($1) AND a.kind IN ('visit', 'block') AND a.status NOT IN ('cancelled', 'no_show', 'deleted')
         AND ${visitOverlaps("$2", "$3")} AND (st.kind <> 'calendar' OR a.site_id = $4)
      UNION ALL
      SELECT staff_id, starts_at, ends_at FROM schedules

@@ -3,7 +3,7 @@ import { createPortal } from "react-dom";
 import { PAYMENT_METHOD_LABEL, SMS_REMINDER_LABEL, STATUS_LABEL, type Appointment, type Payment, type PaymentMethod } from "../lib/api.ts";
 import { formatMoney } from "../lib/money.ts";
 import { formatMinutes, isLiveStatus, toClinicTime } from "../lib/time.ts";
-import { appointmentLabel, isNote } from "../lib/visits.ts";
+import { appointmentLabel, blockRange, isBlock, isNote } from "../lib/visits.ts";
 
 /** How long the mouse rests on a visit before its description shows: quick, but not on every pass. */
 const PEEK_DELAY_MS = 250;
@@ -92,8 +92,13 @@ export function VisitPeekCard({ ref, staffName, siteName }: CardProps) {
   const { a } = peek;
   const start = toClinicTime(a.startsAt);
   const end = toClinicTime(a.endsAt);
-  const time = `${formatMinutes(start.minutes)}–${end.date === start.date ? formatMinutes(end.minutes) : "…"}`;
-  const note = isNote(a);
+  const block = isBlock(a);
+  // A block over several days says both days in full: "do 2.01" matters more than the hour.
+  const time =
+    block && end.date !== start.date
+      ? blockRange(a)
+      : `${formatMinutes(start.minutes)}–${end.date === start.date ? formatMinutes(end.minutes) : "…"}`;
+  const note = isNote(a) || block;
   const service = note ? null : (a.serviceName ?? (a.patientName ? a.title : null));
   const who = [staffName?.(a.staffId), siteName?.(a.siteId)].filter(Boolean).join(" · ");
 
@@ -106,7 +111,7 @@ export function VisitPeekCard({ ref, staffName, siteName }: CardProps) {
       data-testid="visit-peek"
     >
       <p className="text-muted-foreground">
-        <span className="font-medium text-foreground">{time}</span> · {note ? "Notatka w grafiku" : STATUS_LABEL[a.status]}
+        <span className="font-medium text-foreground">{time}</span> · {block ? "Blokada terminarza" : note ? "Notatka w grafiku" : STATUS_LABEL[a.status]}
         {!note && !isLiveStatus(a.status) && " (termin wolny)"}
       </p>
       {!note && <p className="mt-1 text-sm font-semibold">{appointmentLabel(a)}</p>}
@@ -118,7 +123,9 @@ export function VisitPeekCard({ ref, staffName, siteName }: CardProps) {
       )}
       {service && <p>{service}</p>}
       {who && <p className="text-muted-foreground">{who}</p>}
-      {note ? (
+      {block ? (
+        a.notes?.trim() && <p className="mt-1 whitespace-pre-line break-words">{a.notes.trim()}</p>
+      ) : note ? (
         <p className="mt-1 whitespace-pre-line break-words">{appointmentLabel(a)}</p>
       ) : (
         <>

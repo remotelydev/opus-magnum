@@ -59,6 +59,12 @@ const ALL: Role[] = [...ROLES];
 
 const APPOINTMENT_STATUSES = ["booked", "confirmed", "arrived", "cancelled", "no_show", "done"] as const;
 const PG_EXCLUSION_VIOLATION = "23P01";
+
+/** "29.12.2026 14:00" in the clinic's time, for messages to reception. */
+const STAMP_FMT = new Intl.DateTimeFormat("pl-PL", {
+  timeZone: "Europe/Warsaw", day: "2-digit", month: "2-digit", year: "numeric", hour: "2-digit", minute: "2-digit", hourCycle: "h23",
+});
+const clinicStamp = (at: Date) => STAMP_FMT.format(at).replace(",", "");
 const PG_UNIQUE_VIOLATION = "23505";
 const PG_FK_VIOLATION = "23503";
 const MAX_RANGE_DAYS = 42;
@@ -1486,6 +1492,38 @@ export function buildApp(db: Db, opts: AppOptions = {}): FastifyInstance {
     if (rowCount) throw Object.assign(new Error("overlap"), { code: PG_EXCLUSION_VIOLATION });
   }
 
+  /** "Blokada": the doctor's time is closed then, so no visit goes in, not even as a double visit. */
+  async function assertNotBlocked(staffId: number, siteId: string, startsAt: string, endsAt: string) {
+    const { rows } = await db.query<{ notes: string | null; starts_at: Date; ends_at: Date }>(
+      `SELECT a.notes, a.starts_at, a.ends_at FROM appointments a
+        WHERE a.staff_id = $1 AND ${visitOverlaps("$2", "$3")} AND a.kind = 'block' AND a.status <> 'deleted'
+          AND (a.site_id = $4 OR NOT EXISTS (SELECT 1 FROM staff st WHERE st.id = $1 AND st.kind = 'calendar'))
+        ORDER BY a.starts_at LIMIT 1`,
+      [staffId, startsAt, endsAt, siteId],
+    );
+    if (!rows[0]) return;
+    const r = rows[0];
+    const why = r.notes?.trim() ? ` (${r.notes.trim()})` : "";
+    throw Object.assign(
+      new Error(`Ten termin jest zablokowany${why}: ${clinicStamp(r.starts_at)}–${clinicStamp(r.ends_at)}. Żeby umówić wizytę, zmień lub usuń blokadę.`),
+      { statusCode: 409 },
+    );
+  }
+
+  /** Visits already in a block's period: they stay, and reception is told how many there are. */
+  async function visitsInBlock(staffId: number, siteId: string, startsAt: string, endsAt: string): Promise<string[]> {
+    const { rows } = await db.query<{ n: number }>(
+      `SELECT count(*)::int AS n FROM appointments a
+        WHERE a.staff_id = $1 AND ${visitOverlaps("$2", "$3")} AND a.kind = 'visit'
+          AND a.status NOT IN ('cancelled', 'no_show', 'deleted')
+          AND (a.site_id = $4 OR NOT EXISTS (SELECT 1 FROM staff st WHERE st.id = $1 AND st.kind = 'calendar'))`,
+      [staffId, startsAt, endsAt, siteId],
+    );
+    const n = rows[0].n;
+    if (!n) return [];
+    return [`W tym czasie ${n === 1 ? "jest już 1 wizyta" : `są już wizyty (${n})`}. Blokada ich nie odwołuje.`];
+  }
+
   async function serviceDuration(serviceId: number | null | undefined): Promise<number | null> {
     if (!serviceId) return null;
     const { rows } = await db.query("SELECT duration_minutes FROM services WHERE id = $1", [serviceId]);
@@ -1505,8 +1543,9 @@ export function buildApp(db: Db, opts: AppOptions = {}): FastifyInstance {
     source?: "desk" | "bot";
     /** "Podwójna wizyta": reception books it next to another visit of the same person, on purpose. */
     allowOverlap?: boolean;
-    /** "note": a note in the calendar, its text in `notes`; no patient, no service, no SMS, no slot held. */
-    kind?: "visit" | "note";
+    /** "note": a note in the calendar, its text in `notes`; no patient, no service, no SMS, no slot held.
+     *  "block" ("Blokada"): the time is closed for visits, the note in `notes` is optional; may span days. */
+    kind?: "visit" | "note" | "block";
     /** "Bez SMS": no SMS reminder for this visit (confirmed by phone, or the patient asked). */
     noSms?: boolean;
   };
@@ -1530,7 +1569,7 @@ export function buildApp(db: Db, opts: AppOptions = {}): FastifyInstance {
             notes: { type: ["string", "null"] },
             source: { enum: ["desk", "bot"] },
             allowOverlap: { type: "boolean" },
-            kind: { enum: ["visit", "note"] },
+            kind: { enum: ["visit", "note", "block"] },
             noSms: { type: "boolean" },
           },
         },
@@ -1538,8 +1577,13 @@ export function buildApp(db: Db, opts: AppOptions = {}): FastifyInstance {
     },
     async (req, reply) => {
       const b = req.body;
-      const note = b.kind === "note";
-      if (note) {
+      const block = b.kind === "block";
+      // A note and a block share what they lack: no patient, no service, no SMS.
+      const note = b.kind === "note" || block;
+      if (block) {
+        if (b.patientId || b.serviceId) return reply.code(400).send({ error: "Blokada nie ma pacjenta ani usługi." });
+        if (!b.endsAt) return reply.code(400).send({ error: "Podaj koniec blokady." });
+      } else if (note) {
         if (b.patientId || b.serviceId) return reply.code(400).send({ error: "Notatka w grafiku nie ma pacjenta ani usługi." });
         if (!b.notes?.trim()) return reply.code(400).send({ error: "Wpisz treść notatki." });
         if (!b.endsAt) return reply.code(400).send({ error: "Podaj koniec notatki." });
@@ -1551,8 +1595,11 @@ export function buildApp(db: Db, opts: AppOptions = {}): FastifyInstance {
         endsAt = new Date(new Date(b.startsAt).getTime() + minutes * 60_000).toISOString();
       }
       if (new Date(endsAt) <= new Date(b.startsAt)) return reply.code(400).send({ error: "Koniec przed początkiem." });
-      const warnings = await scheduleWarnings(b.staffId, b.siteId, b.startsAt, endsAt);
+      const warnings = block
+        ? await visitsInBlock(b.staffId, b.siteId, b.startsAt, endsAt)
+        : await scheduleWarnings(b.staffId, b.siteId, b.startsAt, endsAt);
       // A note never holds the slot, so it is not checked against the doctor's visits.
+      if (!note) await assertNotBlocked(b.staffId, b.siteId, b.startsAt, endsAt);
       if (!b.allowOverlap && !note) await assertFree(b.staffId, b.siteId, b.startsAt, endsAt);
       const { rows } = await db.query<{ id: number }>(
         // No SMS about it for the first SMS_HOLD_MINUTES: a visit booked by mistake can still be deleted quietly.
@@ -1567,11 +1614,11 @@ export function buildApp(db: Db, opts: AppOptions = {}): FastifyInstance {
           note ? null : (b.title ?? null),
           b.startsAt,
           endsAt,
-          note ? b.notes!.trim() : (b.notes ?? null),
+          block ? b.notes?.trim() || null : note ? b.notes!.trim() : (b.notes ?? null),
           b.source ?? "desk",
           req.user!.id,
           !note && b.allowOverlap === true,
-          note ? "note" : "visit",
+          block ? "block" : note ? "note" : "visit",
           !note && b.noSms === true,
         ],
       );
@@ -1582,7 +1629,7 @@ export function buildApp(db: Db, opts: AppOptions = {}): FastifyInstance {
         startsAt: b.startsAt,
         endsAt,
         source: b.source ?? "desk",
-        ...(note ? { kind: "note" } : {}),
+        ...(note ? { kind: block ? "block" : "note" } : {}),
         ...(b.allowOverlap && !note ? { allowOverlap: true } : {}),
         ...(b.noSms && !note ? { noSms: true } : {}),
       });
@@ -1625,7 +1672,8 @@ export function buildApp(db: Db, opts: AppOptions = {}): FastifyInstance {
       const { notifyPatient, allowOverlap, noSms, ...b } = req.body;
       if ((notifyPatient !== undefined || allowOverlap !== undefined) && noSms === undefined && !Object.keys(b).length) noFields();
       if (current.status === "deleted") return reply.code(400).send({ error: "Ta wizyta jest w koszu. Najpierw ją przywróć." });
-      const note = current.kind === "note";
+      const block = current.kind === "block";
+      const note = current.kind === "note" || block;
       if (noSms !== undefined) {
         // "Bez SMS" (confirmed by phone): only a patient's visit has SMS to switch off. Settable at any time.
         if (note || !current.patient_id) return reply.code(400).send({ error: "Ta pozycja nie ma pacjenta, więc nie ma SMS-ów do wyłączenia." });
@@ -1637,7 +1685,7 @@ export function buildApp(db: Db, opts: AppOptions = {}): FastifyInstance {
           return { ok: true, endsAt: current.ends_at.toISOString(), siteId: current.site_id, warnings: [] };
         }
       }
-      if (note && (b.serviceId || b.title)) return reply.code(400).send({ error: "Notatka w grafiku nie ma usługi." });
+      if (note && (b.serviceId || b.title)) return reply.code(400).send({ error: block ? "Blokada nie ma usługi." : "Notatka w grafiku nie ma usługi." });
       // Another patient in the same slot ("zamień pacjenta"): only for a visit that has not been closed yet,
       // since a closed one carries the services and the payment of the patient who came.
       const newPatient = b.patientId !== undefined && b.patientId !== current.patient_id;
@@ -1651,7 +1699,9 @@ export function buildApp(db: Db, opts: AppOptions = {}): FastifyInstance {
           return reply.code(400).send({ error: "Nie ma takiego pacjenta." });
         }
       }
-      if (note && b.notes !== undefined && !b.notes?.trim()) return reply.code(400).send({ error: "Notatka nie może być pusta. Usuń ją, jeśli jest zbędna." });
+      if (note && !block && b.notes !== undefined && !b.notes?.trim()) return reply.code(400).send({ error: "Notatka nie może być pusta. Usuń ją, jeśli jest zbędna." });
+      // A block's note is optional: emptied, it is simply gone.
+      if (block && b.notes !== undefined) b.notes = b.notes?.trim() || null;
       const next = {
         staffId: b.staffId ?? current.staff_id,
         siteId: b.siteId ?? current.site_id,
@@ -1687,12 +1737,15 @@ export function buildApp(db: Db, opts: AppOptions = {}): FastifyInstance {
         );
         if (worksAt.rows.length === 1) next.siteId = worksAt.rows[0].site_id;
       }
-      const warnings = moved ? await scheduleWarnings(next.staffId, next.siteId, next.startsAt, next.endsAt) : [];
+      const warnings = !moved ? []
+        : block ? await visitsInBlock(next.staffId, next.siteId, next.startsAt, next.endsAt)
+        : await scheduleWarnings(next.staffId, next.siteId, next.startsAt, next.endsAt);
       // A new place (or a cancelled visit brought back) is checked again; moved on purpose onto another visit
       // ("Przenieś jako podwójną") it becomes a double booking. Left where it is, it keeps what it was.
       const revived = !LIVE_STATUSES.has(current.status) && LIVE_STATUSES.has(next.status);
       let overlapAllowed: boolean = current.overlap_allowed;
       if ((moved || revived) && !note) {
+        if (LIVE_STATUSES.has(next.status)) await assertNotBlocked(next.staffId, next.siteId, next.startsAt, next.endsAt);
         overlapAllowed = allowOverlap === true;
         if (!overlapAllowed && LIVE_STATUSES.has(next.status)) await assertFree(next.staffId, next.siteId, next.startsAt, next.endsAt, current.id);
       }
@@ -1756,8 +1809,8 @@ export function buildApp(db: Db, opts: AppOptions = {}): FastifyInstance {
     },
     async (req, reply) => {
       const current = (await db.query("SELECT kind, status FROM appointments WHERE id = $1", [req.params.id])).rows[0];
-      const note = current?.kind === "note";
-      if (!current || current.status === "deleted") return reply.code(404).send({ error: note ? "Nie ma takiej notatki." : "Nie ma takiej wizyty." });
+      const missing = current?.kind === "note" ? "Nie ma takiej notatki." : current?.kind === "block" ? "Nie ma takiej blokady." : "Nie ma takiej wizyty.";
+      if (!current || current.status === "deleted") return reply.code(404).send({ error: missing });
       await db.query(
         `UPDATE appointments SET status = 'deleted', deleted_at = now(), deleted_by = $2, deleted_from_status = status, updated_at = now()
           WHERE id = $1`,
@@ -1817,6 +1870,7 @@ export function buildApp(db: Db, opts: AppOptions = {}): FastifyInstance {
       if (!current || current.status !== "deleted" || !current.deleted_at) return reply.code(404).send({ error: "Tej wizyty nie ma w koszu." });
       const status: string = [...APPOINTMENT_STATUSES, "tentative"].includes(current.deleted_from_status) ? current.deleted_from_status : "booked";
       const allowOverlap = req.body?.allowOverlap === true;
+      if (LIVE_STATUSES.has(status) && current.kind === "visit") await assertNotBlocked(current.staff_id, current.site_id, current.starts_at.toISOString(), current.ends_at.toISOString());
       if (LIVE_STATUSES.has(status) && current.kind === "visit" && !allowOverlap) {
         await assertFree(current.staff_id, current.site_id, current.starts_at.toISOString(), current.ends_at.toISOString(), current.id);
       }

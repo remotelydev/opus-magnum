@@ -207,5 +207,24 @@ export function layoutVisits<T extends { startMin: number; endMin: number; live:
 export const liveVisitAt = (items: { startMin: number; endMin: number; live: boolean; blocks?: boolean }[], minute: number) =>
   items.some((i) => (i.blocks ?? i.live) && i.startMin <= minute && i.endMin > minute);
 
+/**
+ * The part of an entry drawn on one day, in minutes of that day: a block over several days ("Blokada") runs from
+ * the top of the calendar on the days after its start and to the bottom on the days before its end. Null when
+ * nothing of it falls within the calendar's hours that day.
+ */
+export function minutesOnDay(startsAt: string, endsAt: string, date: string): { startMin: number; endMin: number } | null {
+  const start = toClinicTime(startsAt);
+  const end = toClinicTime(endsAt);
+  if (start.date > date || end.date < date) return null;
+  const startMin = start.date === date ? start.minutes : DAY_START_MIN;
+  const endMin = end.date === date ? end.minutes : DAY_END_MIN;
+  if (Math.min(endMin, DAY_END_MIN) <= Math.max(startMin, DAY_START_MIN)) return null;
+  return { startMin, endMin };
+}
+
+/** True when a block ("Blokada") covers the minute: a click there opens the block, it never books a visit. */
+export const lockedAt = (items: { startMin: number; endMin: number; live: boolean; locks?: boolean }[], minute: number) =>
+  items.some((i) => i.locks && i.live && i.startMin <= minute && i.endMin > minute);
+
 /** Statuses that no longer hold their time in the calendar. */
 export const isLiveStatus = (status: string) => status !== "cancelled" && status !== "no_show" && status !== "deleted";
