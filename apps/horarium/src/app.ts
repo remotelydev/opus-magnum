@@ -39,6 +39,7 @@ import { loadDentalEntries, registerDentalChart } from "./dental.js";
 import { loadPhoneConsultations, registerPhoneConsultations } from "./phone-consultations.js";
 import { registerTreatmentPlans } from "./treatment-plans.js";
 import { registerFeedback } from "./feedback.js";
+import { activeMerges, countDuplicatePairs, registerPatientMerge } from "./patient-merge.js";
 
 declare module "fastify" {
   interface FastifyRequest {
@@ -174,6 +175,10 @@ function patientRow(r: Record<string, unknown>) {
     attention: r.attention ?? [],
     attentionNote: r.attention_note ?? null,
     archivedAt: r.archived_at instanceof Date ? r.archived_at.toISOString() : null,
+    // "Scalona z kartą …": this card was merged into that one, which opens instead.
+    mergedIntoId: r.merged_into_id ?? null,
+    // Numbers of cards merged into this one ("Poprzedni tel."), still found by the search.
+    previousPhones: r.previous_phones ?? [],
   };
 }
 
@@ -225,7 +230,8 @@ export function patientFilter(q: string): { where: string; params: string[] } {
   if (/^\d{3,}$/.test(digits)) {
     // Also a PESEL (from its start) or a Versum card number (exactly), both kept on imported cards.
     return {
-      where: `WHERE regexp_replace(coalesce(phone, ''), '[^0-9]', '', 'g') LIKE $1 OR pesel LIKE $2 OR card_number = $3`,
+      where: `WHERE regexp_replace(coalesce(phone, ''), '[^0-9]', '', 'g') LIKE $1 OR pesel LIKE $2 OR card_number = $3
+                 OR (previous_phones <> '{}' AND regexp_replace(array_to_string(previous_phones, ' '), '[^0-9 ]', '', 'g') LIKE $1)`,
       params: [`%${digits}%`, `${digits}%`, digits],
     };
   }
@@ -530,6 +536,7 @@ export function buildApp(db: Db, opts: AppOptions = {}): FastifyInstance {
   registerTreatmentPlans(app, db, { read: guard(ALL), plan: guard(["admin", "doctor", "hygienist"]), contact: guard(ALL) }, patientTexts);
   // "Pomysły i uwagi": everyone writes and reads; an admin answers.
   registerFeedback(app, db, { all: guard(ALL), admin: guard(ADMIN) });
+  registerPatientMerge(app, db, { desk: guard(WRITE_ROLES) });
   // "Kto dzwoni": reception (and admins) see who is calling in the corner of the screen.
   registerLiveCalls(app, db, opts.liveCalls ?? new LiveCalls(), {
     key: opts.botKey ?? null,
@@ -560,9 +567,10 @@ export function buildApp(db: Db, opts: AppOptions = {}): FastifyInstance {
       const phone = normalizePhone(q);
       const { rows } = await db.query(
         `SELECT ${PATIENT_SUMMARY_COLUMNS} FROM patients
-          WHERE ($1::text IS NOT NULL AND phone = $1)
+          WHERE (($1::text IS NOT NULL AND phone = $1)
              OR lower(last_name || ' ' || first_name) LIKE $2
-             OR lower(first_name || ' ' || last_name) LIKE $2
+             OR lower(first_name || ' ' || last_name) LIKE $2)
+            AND merged_into_id IS NULL
           ORDER BY last_name, first_name LIMIT $3`,
         [phone, `${q.toLowerCase()}%`, limit],
       );
@@ -576,12 +584,15 @@ export function buildApp(db: Db, opts: AppOptions = {}): FastifyInstance {
   // look at every patient, so the UI asks for them on their own (and for the list with counts=false). A browser tab
   // left open from before that sends no counts=false and still gets them with the list.
   const tabCounts = async () => {
-    const { rows } = await db.query<{ suspect: number; archived: number }>(
-      `SELECT ((SELECT count(*) FROM patients WHERE archived_at IS NULL)
-               - (SELECT count(*) FROM patients WHERE archived_at IS NULL AND ${CLEAN_SQL}))::int AS suspect,
-              (SELECT count(*) FROM patients WHERE archived_at IS NOT NULL)::int AS archived`,
-    );
-    return rows[0]!;
+    const [{ rows }, duplicates] = await Promise.all([
+      db.query<{ suspect: number; archived: number }>(
+        `SELECT ((SELECT count(*) FROM patients WHERE archived_at IS NULL)
+                 - (SELECT count(*) FROM patients WHERE archived_at IS NULL AND ${CLEAN_SQL}))::int AS suspect,
+                (SELECT count(*) FROM patients WHERE archived_at IS NOT NULL AND merged_into_id IS NULL)::int AS archived`,
+      ),
+      countDuplicatePairs(db),
+    ]);
+    return { ...rows[0]!, duplicates };
   };
   app.get("/api/patients/list/counts", { config: { access: "staff" }, preHandler: guard(ALL) }, tabCounts);
 
@@ -611,11 +622,12 @@ export function buildApp(db: Db, opts: AppOptions = {}): FastifyInstance {
       const { where, params } = patientFilter(req.query.q ?? "");
       // The search runs first and on its own (OFFSET 0): otherwise Postgres walks the name index hoping for a match.
       const patients = where ? `(SELECT * FROM patients ${where} OFFSET 0) patients` : "patients";
-      const from = `(SELECT ${PATIENT_SUMMARY_COLUMNS}, archived_at, ${SUSPECT_SQL} AS suspect FROM ${patients}) p`;
+      const from = `(SELECT ${PATIENT_SUMMARY_COLUMNS}, archived_at, merged_into_id, ${SUSPECT_SQL} AS suspect FROM ${patients}) p`;
       const inView = {
         all: "archived_at IS NULL",
         suspect: "archived_at IS NULL AND cardinality(suspect) > 0",
-        archived: "archived_at IS NOT NULL",
+        // A card merged into another is not a patient of its own any more: it opens the card kept.
+        archived: "archived_at IS NOT NULL AND merged_into_id IS NULL",
       }[view];
       const order = view === "all" ? "cardinality(suspect) > 0, " : view === "archived" ? "archived_at DESC, " : "";
       const pageOf = async (select: string, first = "") => {
@@ -696,7 +708,9 @@ export function buildApp(db: Db, opts: AppOptions = {}): FastifyInstance {
       if (q.length < 2) return [];
       const { where, params } = patientFilter(q);
       const found = await db.query(
-        `SELECT ${PATIENT_SUMMARY_COLUMNS} FROM patients ${where}
+        // A card merged into another is left out: its visits and data are on the card kept.
+        `SELECT ${PATIENT_SUMMARY_COLUMNS} FROM (SELECT * FROM patients ${where} OFFSET 0) patients
+          WHERE merged_into_id IS NULL
           ORDER BY lower(last_name), lower(first_name), id LIMIT 8`,
         params,
       );
@@ -783,7 +797,7 @@ export function buildApp(db: Db, opts: AppOptions = {}): FastifyInstance {
         }
         for (const a of appointments) a.payments = byVisit.get(a.id as number) ?? [];
       }
-      const [dentalEntries, phoneConsultations, files] = await Promise.all([
+      const [dentalEntries, phoneConsultations, files, merges] = await Promise.all([
         loadDentalEntries(db, req.params.id),
         loadPhoneConsultations(db, req.params.id),
         db.query(
@@ -793,9 +807,11 @@ export function buildApp(db: Db, opts: AppOptions = {}): FastifyInstance {
             WHERE f.patient_id = $1 ORDER BY f.added_at DESC, f.id DESC`,
           [req.params.id],
         ),
+        activeMerges(db, req.params.id),
       ]);
       return {
         ...patientRow(rows[0]),
+        merges,
         appointments,
         dentalEntries,
         phoneConsultations,

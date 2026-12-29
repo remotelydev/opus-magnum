@@ -23,6 +23,7 @@ import { formatAddress } from "../lib/patient-print.ts";
 import { usePageTitle } from "../lib/usePageTitle.ts";
 import { MissingPage } from "./MissingPage.tsx";
 import { suspectLabel } from "../lib/suspect.ts";
+import { DuplicatePairs, MergedCards, MergeWithPicker, SameNameCards } from "./PatientMerge.tsx";
 
 type PatientCard = Patient & PatientCardDetails & { appointments: Appointment[] };
 
@@ -79,6 +80,8 @@ const LIST_TABS: { view: PatientListView; label: string }[] = [
   { view: "all", label: "Pacjenci" },
   { view: "suspect", label: "Do archiwizacji" },
   { view: "archived", label: "Zarchiwizowani" },
+  // Reception, hygienists and admins: the pairs of cards that look like one person ("Scal karty").
+  { view: "duplicates", label: "Do scalenia" },
 ];
 
 export function PatientsPage({
@@ -143,7 +146,7 @@ export function PatientsPage({
   if (selected === null && !listShown) setListShown(true);
 
   useEffect(() => {
-    if (!listShown) return;
+    if (!listShown || view === "duplicates") return;
     let current = true;
     setLoading(true);
     api
@@ -222,6 +225,7 @@ export function PatientsPage({
             initialTab={initialTab}
             onTab={onTab}
             onList={onBack}
+            onOpenCard={(other) => onSelect(other, { replace: true })}
             canPlan={canPlan}
             myStaffId={myStaffId}
             onChanged={() => setReloadKey((k) => k + 1)}
@@ -260,7 +264,7 @@ export function PatientsPage({
         </div>
 
         <div className={SEGMENTED} role="tablist" aria-label="Lista pacjentów">
-          {LIST_TABS.map((t) => {
+          {LIST_TABS.filter((t) => t.view !== "duplicates" || canEdit).map((t) => {
             return (
               <button
                 key={t.view}
@@ -293,6 +297,10 @@ export function PatientsPage({
           </p>
         )}
 
+        {view === "duplicates" ? (
+          <DuplicatePairs onOpenCard={openCard} onChanged={() => setReloadKey((k) => k + 1)} />
+        ) : (
+        <>
         {error && <p className="text-sm text-destructive">{error}</p>}
 
         <div className="overflow-hidden rounded-lg border border-border bg-surface">
@@ -401,6 +409,8 @@ export function PatientsPage({
             </Button>
           </div>
         </nav>
+        </>
+        )}
       </div>
     </div>
   );
@@ -425,10 +435,13 @@ function PatientCardView({
   initialTab = "card",
   onTab,
   onList,
+  onOpenCard,
   canPlan = false,
   myStaffId = null,
 }: Omit<Props, "onOpenDay" | "selected" | "onSelect" | "onBack" | "backLabel"> & {
   id: number;
+  /** Another card in this card's place: the card kept after a merge. */
+  onOpenCard: (id: number) => void;
   onOpenDay: Props["onOpenDay"];
   onChanged: (name: string) => void;
   /** "Do listy pacjentów" under "Nie ma takiego pacjenta". */
@@ -444,6 +457,7 @@ function PatientCardView({
   const [booking, setBooking] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
   const [printing, setPrinting] = useState(false);
+  const [merging, setMerging] = useState(false);
   const [tab, setTab] = useState<CardTab>(initialTab);
   // Back and forward between /pacjenci/123 and /pacjenci/123/plan switch the tab too.
   useEffect(() => setTab(initialTab), [initialTab]);
@@ -466,6 +480,11 @@ function PatientCardView({
       .catch((e: Error) => (e instanceof ApiError && e.status === 404 ? setMissing(true) : setError(e.message)));
   }, [id]);
   useEffect(load, [load]);
+  // A card merged into another one: the card kept opens in its place (an old link, the history of a visit…).
+  const mergedInto = card?.mergedIntoId ?? null;
+  useEffect(() => {
+    if (mergedInto) onOpenCard(mergedInto);
+  }, [mergedInto, onOpenCard]);
   usePageTitle(card ? `${card.lastName} ${card.firstName}` : missing ? "Nie ma takiego pacjenta" : "Pacjenci");
 
   if (missing) {
@@ -541,8 +560,20 @@ function PatientCardView({
     <VisitHistory visits={list} staff={staff} sites={sites} onOpenVisit={onOpenDay} />
   );
 
+  if (card.mergedIntoId) return <p className="text-sm text-muted-foreground">Ta karta jest scalona z inną. Otwieram kartę pacjenta…</p>;
+
   return (
     <div className="mx-auto max-w-6xl space-y-6">
+      {card.merges && card.merges.length > 0 && (
+        <MergedCards
+          merges={card.merges}
+          canUndo={canEdit}
+          onUndone={() => {
+            load();
+            onChanged(`${card.firstName} ${card.lastName}`);
+          }}
+        />
+      )}
       {card.archivedAt && (
         <div
           className="flex flex-wrap items-center gap-3 rounded-md border border-amber-300 bg-amber-50 px-3 py-2 text-sm dark:border-amber-800 dark:bg-amber-950/30"
@@ -603,6 +634,11 @@ function PatientCardView({
               </>
             )}
           </p>
+          {card.previousPhones && card.previousPhones.length > 0 && (
+            <p className="text-muted-foreground" data-testid="previous-phones">
+              Poprzedni tel.: <span className="tabular-nums">{card.previousPhones.join(", ")}</span>
+            </p>
+          )}
           {card.email && <p>E-mail: {card.email}</p>}
           {card.birthDate && <p>Data urodzenia: {formatLongDate(card.birthDate)}</p>}
           {card.notes && <p className="whitespace-pre-line text-muted-foreground">{card.notes}</p>}
@@ -633,6 +669,17 @@ function PatientCardView({
           <Button size="sm" variant="outline" onClick={() => setPrinting(true)} title="Wydruk karty pacjenta (A4)">
             Drukuj
           </Button>
+          {canEdit && (
+            <Button
+              size="sm"
+              variant="outline"
+              onClick={() => setMerging(true)}
+              title="Ten sam pacjent ma drugą kartę: połącz je w jedną"
+              data-testid="merge-card"
+            >
+              Scal z inną kartą
+            </Button>
+          )}
         </div>
       </section>
       <div className="flex gap-1 border-b border-border" role="tablist" aria-label="Karta pacjenta">
@@ -651,6 +698,18 @@ function PatientCardView({
           </button>
         ))}
       </div>
+      {merging && (
+        <MergeWithPicker
+          patientId={card.id}
+          onClose={() => setMerging(false)}
+          onMerged={(keptId) => {
+            setMerging(false);
+            onChanged(`${card.firstName} ${card.lastName}`);
+            if (keptId === card.id) load();
+            else onOpenCard(keptId);
+          }}
+        />
+      )}
       {printing && (
         <PatientPrint patientId={card.id} staff={staff} sites={sites} printedBy={userName} onClose={() => setPrinting(false)} />
       )}
@@ -994,6 +1053,7 @@ function PatientForm({
       <div className="grid gap-3 sm:grid-cols-2">
         {field("firstName", "Imię")}
         {field("lastName", "Nazwisko")}
+        {!patient && <SameNameCards firstName={form.firstName} lastName={form.lastName} />}
         {field("phone", "Telefon", "tel")}
         {field("email", "E-mail", "email")}
         {field("birthDate", "Data urodzenia", "date")}
