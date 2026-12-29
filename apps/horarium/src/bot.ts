@@ -442,7 +442,7 @@ export function registerBot(app: FastifyInstance, db: Db, opts: BotOptions) {
       if (!name) return reply.code(400).send({ error: "invalid_name" });
       if (!(await db.query("SELECT 1 FROM sites WHERE id = $1", [b.site])).rowCount) return reply.code(404).send({ error: "unknown site" });
       // The caller's card, when exactly one card has this number (a family sharing a phone: reception picks).
-      const cards = await db.query<{ id: number }>("SELECT id FROM patients WHERE phone = $1 LIMIT 2", [phone]);
+      const cards = await db.query<{ id: number }>("SELECT id FROM patients WHERE phone = $1 AND merged_into_id IS NULL LIMIT 2", [phone]);
       const patientId = cards.rows.length === 1 ? cards.rows[0].id : null;
 
       let appointmentId: number | null = null;

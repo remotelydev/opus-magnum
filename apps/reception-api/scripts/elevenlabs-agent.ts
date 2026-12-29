@@ -6,7 +6,9 @@ import {
   agentPrompt,
   AVAILABILITY_TOOL,
   CANCEL_TOOL,
+  DYNAMIC_VARIABLE_DEFAULTS,
   HOURS_TOOL,
+  RECEPTION_VAR,
   TICKET_CATEGORY_VALUES,
   TICKET_TOOL,
   TRANSFER_TOOL,
@@ -28,9 +30,10 @@ const apiBase = process.env.ELEVENLABS_API_BASE?.trim() || "https://api.elevenla
 const llm = process.env.ELEVENLABS_LLM?.trim() || "claude-haiku-4-5";
 // Aleksandra, a native Polish voice from the ElevenLabs library (must be added to the account's voices).
 const voiceId = process.env.ELEVENLABS_VOICE_ID?.trim() || "NOWYzprzTwfZQqU76pBX";
-// Turn on only once TG200 sends the calls through the clinic's Asterisk: it takes the bot's SIP REFER
-// (whatever the target) and rings reception in opening hours. A REFER straight to TG200 would drop the call.
-const transfer = process.env.ELEVENLABS_TRANSFER?.trim() === "on";
+// On since 29.12: the TG200 sends the calls through the clinic's Asterisk, which tells the bot whether reception
+// can take a call (X-Recepcja, X-Pytanie), takes its SIP REFER (whatever the target) and rings reception.
+// ELEVENLABS_TRANSFER=off only for an agent reached without that Asterisk.
+const transfer = process.env.ELEVENLABS_TRANSFER?.trim() !== "off";
 
 if (!publicUrlArg?.startsWith("https://") || !apiKey || !toolSecret) {
   console.error(
@@ -265,8 +268,10 @@ const agent = {
   name: location.name,
   conversation_config: {
     agent: {
-      first_message: agentFirstMessage(toVoiceLocation(location)),
+      first_message: agentFirstMessage(toVoiceLocation(location), { transfer }),
       language: "pl",
+      // Asterisk's X-Recepcja and X-Pytanie on every call; these only fill in for a test call in the panel.
+      dynamic_variables: { dynamic_variable_placeholders: transfer ? DYNAMIC_VARIABLE_DEFAULTS : {} },
       prompt: {
         prompt: agentPrompt(config, toVoiceLocation(location), { transfer }),
         llm,
@@ -278,13 +283,13 @@ const agent = {
             ? {
                 type: "system",
                 name: TRANSFER_TOOL,
-                description: "Przełącza rozmowę do recepcji. Tylko na prośbę rozmówcy i tylko gdy gabinet jest otwarty.",
+                description: `Przełącza rozmowę do recepcji. Tylko na prośbę rozmówcy i tylko gdy ${RECEPTION_VAR} = "tak".`,
                 params: {
                   system_tool_type: "transfer_to_number",
                   transfers: [
                     {
                       transfer_destination: { type: "sip_uri", sip_uri: "sip:recepcja@sip.rtc.elevenlabs.io" },
-                      condition: "Rozmówca prosi o rozmowę z człowiekiem albo z recepcją, a gabinet jest teraz otwarty.",
+                      condition: "Rozmówca prosi o rozmowę z człowiekiem albo z recepcją, a recepcja może teraz odebrać.",
                       transfer_type: "sip_refer",
                     },
                   ],

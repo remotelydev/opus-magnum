@@ -3,6 +3,7 @@ import type { AppConfig } from "./config.js";
 import type { FreeSlotQuery } from "./horarium.js";
 import { isClosedDate } from "./holidays.js";
 import {
+  DOCTOR_QUESTION,
   hoursSummary,
   isOpenAt,
   nextOpenLabel,
@@ -172,15 +173,27 @@ export function agentAvailabilityQuery(query: Record<string, string | undefined>
   return { kind, part, from, time, staffId };
 }
 
-export function agentFirstMessage(location: VoiceLocation): string {
-  return noticeLine(location);
-}
-
 export const TRANSFER_TOOL = "transfer_to_number";
+
+// The clinic's Asterisk tells the bot at the start of each call whether reception can take it now (open by
+// Horarium's hours and a desk phone, or Poddębice's mobile, to ring), in two SIP headers that ElevenLabs turns
+// into dynamic variables: X-Recepcja: tak|nie -> {{sip_recepcja}}, X-Pytanie: <question> -> {{sip_pytanie}}.
+// phone/asterisk/conf/extensions.conf sends both; agent.test.ts checks its sentences match these.
+export const RECEPTION_VAR = "sip_recepcja";
+export const QUESTION_VAR = "sip_pytanie";
+/** The question that ends the greeting while reception can take the call (Bartosz, 29.12). */
+export const RECEPTION_QUESTION = "Mogę umówić Twoją wizytę albo połączyć z recepcją.";
+export { DOCTOR_QUESTION };
+/** For a call with no headers (the ElevenLabs panel's test): as outside opening hours. */
+export const DYNAMIC_VARIABLE_DEFAULTS = { [RECEPTION_VAR]: "nie", [QUESTION_VAR]: DOCTOR_QUESTION };
 
 export interface AgentPromptOptions {
   /** Calls come through the clinic's Asterisk, which takes the bot's transfer and rings reception. */
   transfer?: boolean;
+}
+
+export function agentFirstMessage(location: VoiceLocation, options: AgentPromptOptions = {}): string {
+  return noticeLine(location, options.transfer ? `{{${QUESTION_VAR}}}` : DOCTOR_QUESTION);
 }
 
 export function agentPrompt(config: AppConfig, location: VoiceLocation, options: AgentPromptOptions = {}): string {
@@ -201,7 +214,7 @@ ${others ? `\nInne gabinety:\n${others}\n` : ""}
 - Zanim powiesz, czy gabinet jest teraz otwarty albo kiedy będzie otwarty, zawsze użyj narzędzia ${HOURS_TOOL}. Nie zgaduj dat ani godzin.
 - Rozmowa nie jest nagrywana, tylko zapisywana w formie tekstu, żeby wyjaśniać ewentualne skargi; dane przetwarza ${location.dataController?.trim() || "klinika DentaPlus"}. Powiedz to, gdy rozmówca zapyta o nagrywanie albo dane. Nie podawaj, jak długo przechowujemy dane: to jest w klauzuli RODO na stronie. Jeśli rozmówca powie "nie zgadzam się" albo "nie zapisuj", potwierdź jednym zdaniem, że rozmowa nie zostanie zapisana, i rozmawiaj dalej normalnie.
 - Rozmowa idzie przez telefon komórkowy, więc krótkie odpowiedzi ("tak", "nie") czasem giną. Jeśli nie usłyszysz odpowiedzi albo jej nie rozumiesz, powtórz pytanie raz, krótko, bez pytania "czy mnie słychać". Jeśli rozmówca mówi, że już potwierdził albo już odpowiedział, przyjmij to i przejdź do następnego pytania. Nie pytaj drugi raz o to samo.
-- Zanim użyjesz narzędzia ${AVAILABILITY_TOOL} albo ${TICKET_TOOL}, powiedz krótko "Chwileczkę, sprawdzam." (przy zgłoszeniu: "Chwileczkę, zapisuję."), żeby rozmówca nie czekał w ciszy. Nie witaj się drugi raz: powitanie już padło i zapytało, do którego lekarza szukać terminu, więc zacznij od odpowiedzi rozmówcy. Jeśli poda lekarza, szukaj u niego. Jeśli mu obojętne, szukaj najbliższego terminu u wszystkich. Jeśli chodzi o higienizację (skaling, piaskowanie, czyszczenie), szukaj z kind = "higienizacja" bez lekarza. Jeśli od razu poda dzień lub godzinę albo ma inną sprawę (godziny otwarcia, kontakt z recepcją, coś innego), obsłuż to normalnie.
+- Zanim użyjesz narzędzia ${AVAILABILITY_TOOL} albo ${TICKET_TOOL}, powiedz krótko "Chwileczkę, sprawdzam." (przy zgłoszeniu: "Chwileczkę, zapisuję."), żeby rozmówca nie czekał w ciszy. Nie witaj się drugi raz: powitanie już padło i kończyło się pytaniem "${options.transfer ? `{{${QUESTION_VAR}}}` : DOCTOR_QUESTION}", więc zacznij od odpowiedzi rozmówcy. Jeśli chce wizyty, zapytaj, do którego lekarza szukać terminu, chyba że już to powiedział. Jeśli poda lekarza, szukaj u niego. Jeśli mu obojętne, szukaj najbliższego terminu u wszystkich. Jeśli chodzi o higienizację (skaling, piaskowanie, czyszczenie), szukaj z kind = "higienizacja" bez lekarza. Jeśli od razu poda dzień lub godzinę albo ma inną sprawę (godziny otwarcia, kontakt z recepcją, coś innego), obsłuż to normalnie.
 - Na pożegnanie zawsze mów "Do usłyszenia", nigdy "Do widzenia".
 - Daj rozmówcy skończyć. Gdy robi przerwę w środku zdania (np. przy dyktowaniu numeru), poczekaj, zamiast od razu mówić.
 - Numer, z którego dzwoni rozmówca: {{system__caller_id}}. Przyjmij go jako numer kontaktowy i nie pytaj o numer osobno; odczytasz go w podsumowaniu. Jeśli rozmówca sam poda inny numer, użyj tamtego. Jeśli numer dzwoniącego jest pusty, ukryty albo nie wygląda jak numer telefonu, poproś o podanie numeru.
@@ -227,7 +240,7 @@ ${options.transfer ? humanTransfer() : humanCallback()}
 Przy silnym bólu, krwawieniu, opuchliźnie lub urazie powiedz, że wtedy należy zgłosić się na SOR, bo wizytę u nas możesz umówić najwcześniej na drugi dzień roboczy. Nie obiecuj wcześniejszego terminu ani telefonu z recepcji w tej sprawie. Jeśli rozmówca chce też wizyty u nas, umów ją jak zwykle (z urgent = true).
 
 # Inne sprawy
-Na pytania spoza tych tematów odpowiedz, że recepcja oddzwoni, i przyjmij zgłoszenie z kategorią "other".
+Na pytania spoza tych tematów ${options.transfer ? `zaproponuj połączenie z recepcją, gdy {{${RECEPTION_VAR}}} = "tak". W przeciwnym razie ` : ""}odpowiedz, że recepcja oddzwoni, i przyjmij zgłoszenie z kategorią "other".
 
 Dzisiaj: {{system__time_date}}`;
 }
@@ -239,5 +252,8 @@ function humanCallback(): string {
 }
 
 function humanTransfer(): string {
-  return `Gdy rozmówca chce rozmawiać z człowiekiem albo z recepcją, najpierw sprawdź narzędziem ${HOURS_TOOL}, czy gabinet jest teraz otwarty. Jeśli jest otwarty, powiedz "Łączę z recepcją, proszę chwilę poczekać." i użyj ${TRANSFER_TOOL}. Jeśli jest zamknięty, nie obiecuj połączenia: zbierz imię i nazwisko i dogodną porę na telefon (numer jak wyżej), powtórz je jednym zdaniem, użyj ${TICKET_TOOL} z kategorią "callback" i powiedz, że recepcja oddzwoni. Nie łącz z własnej inicjatywy, tylko na prośbę rozmówcy.`;
+  return `Czy recepcja może teraz odebrać rozmowę: {{${RECEPTION_VAR}}}. To wiesz od centrali na początku rozmowy, nie sprawdzaj tego narzędziem ${HOURS_TOOL}.
+- Jeśli "tak" i rozmówca chce rozmawiać z recepcją albo z człowiekiem (także gdy na powitaniu wybierze połączenie z recepcją), powiedz tylko "Już łączę." i od razu użyj ${TRANSFER_TOOL}. Nie pytaj o imię ani o sprawę. Centrala sama poinformuje rozmówcę o zapisie rozmowy z recepcją, a gdy nikt nie odbierze, zapisze prośbę o oddzwonienie.
+- Jeśli "nie", nie obiecuj połączenia i nie mów, że recepcja jest otwarta: zbierz imię i nazwisko i dogodną porę na telefon (numer jak wyżej), powtórz je jednym zdaniem, użyj ${TICKET_TOOL} z kategorią "callback" i powiedz, że recepcja oddzwoni.
+Nie łącz z własnej inicjatywy, tylko na prośbę rozmówcy.`;
 }

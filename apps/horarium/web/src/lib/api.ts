@@ -269,6 +269,56 @@ export interface PatientCardDetails {
   attentionNote: string | null;
   /** Taken off the patient list by an admin ("Zarchiwizowani"); the card and its history stay. */
   archivedAt: string | null;
+  /** This card was merged into that one ("Scal karty"): open that card instead. */
+  mergedIntoId?: number | null;
+  /** Numbers of the cards merged into this one, other than its own. */
+  previousPhones?: string[];
+  /** Merges into this card that can still be undone, newest first. */
+  merges?: PatientMergeEntry[];
+}
+export interface PatientMergeEntry {
+  id: number;
+  mergedId: number;
+  mergedName: string;
+  mergedPhone: string | null;
+  mergedAt: string;
+  mergedByName: string | null;
+}
+/** Fields where two cards may differ and reception picks one when merging them. */
+export type MergeChoiceField =
+  | "firstName" | "lastName" | "phone" | "email" | "birthDate" | "gender" | "pesel" | "cardNumber" | "taxId"
+  | "street" | "houseNumber" | "unitNumber" | "postalCode" | "city" | "province" | "country" | "nameDay" | "origin"
+  | "smsConsent" | "emailConsent" | "marketingConsent" | "noReminders";
+/** One card in the side-by-side view before "Scal karty". */
+export interface MergeSide {
+  id: number;
+  mergedIntoId: number | null;
+  archivedAt: string | null;
+  createdAt: string | null;
+  fields: Record<MergeChoiceField, string | boolean | null>;
+  hasMedical: boolean;
+  visits: number;
+  firstVisit: string | null;
+  lastVisit: string | null;
+  dentalEntries: number;
+  files: number;
+  plans: number;
+  phoneConsultations: number;
+}
+/** A card in a proposed pair ("Do scalenia"). */
+export interface DuplicateCard extends PatientSummary {
+  createdAt: string | null;
+  visits: number;
+  firstVisit: string | null;
+  lastVisit: string | null;
+}
+/** pesel: the same PESEL; phone: the same name and number; name: the same name, visits in different periods. */
+export type DuplicateReason = "pesel" | "phone" | "name";
+export interface DuplicatePair {
+  reason: DuplicateReason;
+  /** The card proposed to keep: the one with the latest visit. */
+  keep: DuplicateCard;
+  other: DuplicateCard;
 }
 export interface MedicalInfo {
   generalDiseases: string | null;
@@ -396,7 +446,7 @@ export interface PatientLookup extends PatientSummary {
 export type PatientSummary = Pick<Patient, "id" | "firstName" | "lastName" | "phone" | "birthDate">;
 /** What is missing on a suspicious card ("Do archiwizacji"). */
 export type SuspectReason = "firstName" | "lastName" | "phone" | "visits";
-export type PatientListView = "all" | "suspect" | "archived";
+export type PatientListView = "all" | "suspect" | "archived" | "duplicates";
 export interface PatientListItem extends PatientSummary {
   suspect: SuspectReason[];
   archivedAt: string | null;
@@ -411,6 +461,8 @@ export interface PatientPage {
 export interface PatientCounts {
   suspect: number;
   archived: number;
+  /** Pairs of cards proposed in "Do scalenia". */
+  duplicates: number;
 }
 export interface HistoryEntry {
   id: number;
@@ -885,6 +937,21 @@ export const api = {
   /** Admins: off the patient list ("Archiwizuj"), or back on it ("Przywróć"). Nothing is deleted. */
   archivePatient: (id: number) => request<{ ok: true }>("POST", `/api/patients/${id}/archive`),
   restorePatient: (id: number) => request<{ ok: true }>("DELETE", `/api/patients/${id}/archive`),
+  /** "Do scalenia": pairs of cards that look like one person, the surest first. */
+  duplicatePairs: (page: number, pageSize: number) =>
+    request<{ items: DuplicatePair[]; total: number; page: number; pageSize: number }>(
+      "GET",
+      `/api/patients/duplicates?${qs({ page, pageSize })}`,
+    ),
+  /** "To różne osoby": the pair is not proposed again. */
+  dismissDuplicate: (a: number, b: number) => request<{ ok: true }>("POST", "/api/patients/duplicates/dismiss", { ids: [a, b] }),
+  /** Both cards side by side before merging `otherId` into `keptId`. */
+  mergePreview: (keptId: number, otherId: number) =>
+    request<{ kept: MergeSide; other: MergeSide }>("GET", `/api/patients/${keptId}/merge/${otherId}`),
+  /** `take`: the fields where the other card's value wins. */
+  mergePatients: (keptId: number, otherId: number, take: MergeChoiceField[]) =>
+    request<{ mergeId: number; moved: Record<string, number> }>("POST", `/api/patients/${keptId}/merge`, { otherId, take }),
+  undoMerge: (mergeId: number) => request<{ keptId: number; mergedId: number }>("POST", `/api/patient-merges/${mergeId}/undo`),
   patient: (id: number) => request<Patient & PatientCardDetails & { appointments: Appointment[] }>("GET", `/api/patients/${id}`),
   /** The same card for "Drukuj"; the server logs it as a printout. */
   patientPrint: (id: number) =>

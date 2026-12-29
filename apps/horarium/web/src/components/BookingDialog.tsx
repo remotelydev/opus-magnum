@@ -18,6 +18,7 @@ import { ALL_SITES, suggestSite } from "../lib/sites.ts";
 import { addDays, formatMinutes, fromClinicTime, parseHhmm, toClinicTime } from "../lib/time.ts";
 import { Modal } from "@opus-magnum/dentaplus-ui/components/modal";
 import { PatientNote } from "./PatientNote.tsx";
+import { SameNameCards } from "./PatientMerge.tsx";
 
 interface Props {
   /** The clinic the visit is for; null when the calendar shows both and reception must pick one. */
@@ -299,6 +300,20 @@ export function BookingDialog({
               />
               Zgoda na SMS
             </label>
+            {/* A card of this name already exists: book on it instead of setting up a second one. */}
+            <SameNameCards
+              firstName={newPatient.firstName}
+              lastName={newPatient.lastName}
+              onPick={(p) =>
+                api
+                  .patient(p.id)
+                  .then((full) => {
+                    setPatient(full);
+                    setCreatingPatient(false);
+                  })
+                  .catch((e: Error) => setError(e.message))
+              }
+            />
           </fieldset>
         )}
 

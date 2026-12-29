@@ -178,6 +178,20 @@ describe("horarium API", { skip: TEST_DATABASE_URL ? false : "TEST_DATABASE_URL 
     assert.ok((await call("GET", "/api/services?all=true", "admin")).body.some((s: { id: number }) => s.id === hidden.body.id));
   });
 
+  test("services: Stomatologia zachowawcza opens the list, priced stages and the rest follow", async () => {
+    for (const [category, name] of [
+      ["Endodoncja", "Leczenie kanałowe - 1 kanał"],
+      ["Stomatologia zachowawcza", "Wypełnienie w zębie stałym"],
+      ["Chirurgia", "Ekstrakcja zęba"],
+    ]) {
+      assert.equal((await call("POST", "/api/services", "admin", { category, name, durationMinutes: 30 })).status, 201);
+    }
+    const categories = (await call("GET", "/api/services", "recepcja.turek")).body.map((s: { category: string }) => s.category);
+    assert.equal(categories[0], "Stomatologia zachowawcza");
+    const rest = [...new Set<string>(categories.slice(1))];
+    assert.deepEqual(rest, [...rest].sort((a, b) => (a < b ? -1 : 1)));
+  });
+
   test("services: a treatment stage is bookable but has no price and stays off the website", async () => {
     const stage = await call("POST", "/api/services", "admin", {
       category: "Etapy leczenia",
@@ -305,7 +319,7 @@ describe("horarium API", { skip: TEST_DATABASE_URL ? false : "TEST_DATABASE_URL 
 
   test("appointments: duration from service, overlap blocked, cancel frees the slot, move keeps length", async () => {
     const staffId = (await call("GET", "/api/staff", "admin")).body[0].id;
-    const serviceId = (await call("GET", "/api/services", "admin")).body[0].id;
+    const serviceId = (await call("GET", "/api/services", "admin")).body.find((s: { name: string }) => s.name === "Wypełnienie").id;
     const patientId = (await call("GET", "/api/patients?q=testowy", "admin")).body[0].id;
 
     await call("POST", "/api/schedules", "admin", {

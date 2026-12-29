@@ -649,6 +649,51 @@ async function demoTreatmentPlans(client: Pick<Db, "query">) {
   }
 }
 
+/**
+ * Made-up cards of one person set up twice, for "Do scalenia": a new card after a change of number (old visits on
+ * the first card, a visit booked on the second), the same name and number twice, and the same PESEL twice. Once.
+ */
+async function demoDuplicates(client: Pick<Db, "query">) {
+  if ((await client.query("SELECT 1 FROM patients WHERE last_name = 'Wrzosek' LIMIT 1")).rowCount) return;
+  const staff = (await client.query<{ id: number }>("SELECT id FROM staff WHERE active ORDER BY sort_order, id LIMIT 1")).rows[0];
+  if (!staff) return;
+  const card = async (
+    first: string,
+    last: string,
+    phone: string | null,
+    more: { created?: string; pesel?: string; allergies?: string; email?: string } = {},
+  ) => {
+    const { rows } = await client.query<{ id: number }>(
+      `INSERT INTO patients (first_name, last_name, phone, sms_consent, created_at, pesel, allergies, email)
+       VALUES ($1, $2, $3, true, coalesce($4::timestamptz, now()), $5, $6, $7) RETURNING id`,
+      [first, last, phone, more.created ?? null, more.pesel ?? null, more.allergies ?? null, more.email ?? null],
+    );
+    return rows[0]!.id;
+  };
+  // Early in the morning, before the demo calendar starts, so no visit is in the way.
+  const visit = (patientId: number, day: string, status: string) =>
+    client.query(
+      `INSERT INTO appointments (site_id, staff_id, patient_id, starts_at, ends_at, status, source, title)
+       VALUES ('turek', $1, $2, ($3::date + time '06:30') AT TIME ZONE '${TZ}', ($3::date + time '06:50') AT TIME ZONE '${TZ}', $4, 'desk', 'Przegląd')
+       ON CONFLICT DO NOTHING`,
+      [staff.id, patientId, day, status],
+    );
+  const old = await card("Halina", "Wrzosek", "+48601234001", {
+    created: "2019-04-02T10:00:00Z",
+    allergies: "penicylina",
+    email: "halina.wrzosek@example.com",
+  });
+  const fresh = await card("Halina", "Wrzosek", "+48698765001", { allergies: "lateks" });
+  for (const day of ["2019-04-10", "2020-01-15", "2022-06-20"]) await visit(old, day, "done");
+  await visit(fresh, new Date(Date.now() + 5 * 86_400_000).toISOString().slice(0, 10), "booked");
+  const a = await card("Zdzisław", "Kmita", "+48601234002");
+  const b = await card("Zdzisław", "Kmita", "601 234 002");
+  await visit(a, "2024-03-05", "done");
+  await visit(b, "2025-09-12", "done");
+  await card("Genowefa", "Pszczółka", "+48601234003", { created: "2021-02-01T10:00:00Z", pesel: "45020312345" });
+  await card("Genowefa", "Pszczółka-Nowak", "+48601234004", { created: "2025-02-01T10:00:00Z", pesel: "45020312345" });
+}
+
 /** Made-up notes about patients ("nie umawiać do…") and a few with "brak przypomnienia", including some
  *  patients with visits in the coming days so the calendar shows them. Only once. */
 async function demoPatientNotes(client: Pick<Db, "query">) {
@@ -1128,6 +1173,7 @@ try {
       await demoTreatmentPlans(db);
       await demoFeedback(db);
       await demoFeedbackComments(db);
+      await demoDuplicates(db);
       console.log("demo data already at full scale");
       process.exit(0);
     }
@@ -1163,6 +1209,7 @@ try {
   await demoTreatmentPlans(db);
   await demoFeedback(db);
   await demoFeedbackComments(db);
+  await demoDuplicates(db);
   console.log(
     `demo data: ${counts.staff} staff, ${counts.services} services, ${counts.patients} patients, ${counts.visits} visits, logins recepcja/admin/bartosz/lekarz/higienistka/nowy`,
   );
