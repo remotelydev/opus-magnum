@@ -1,8 +1,8 @@
-import { ChatBubbleLeftIcon, PencilIcon } from "@heroicons/react/16/solid";
+import { ChatBubbleLeftIcon, LockClosedIcon, PencilIcon } from "@heroicons/react/16/solid";
 import { SMS_REMINDER_LABEL, SMS_REMINDER_MARK, type Appointment } from "../lib/api.ts";
 import { siteColor } from "../lib/sites.ts";
 import { formatMinutes } from "../lib/time.ts";
-import { appointmentLabel, isNote } from "../lib/visits.ts";
+import { appointmentLabel, isBlock, isNote } from "../lib/visits.ts";
 import { ArrivedMark } from "./ArrivedMark.tsx";
 import { FirstVisitMark } from "./FirstVisitMark.tsx";
 import { TentativeMark } from "./TentativeMark.tsx";
@@ -36,6 +36,19 @@ export function VisitTileText({
       {!short && <span>–{formatMinutes(endMin)}</span>}
     </span>
   );
+
+  if (isBlock(a)) {
+    return (
+      <span className="block">
+        <span className="flex items-center gap-1">
+          <LockClosedIcon className="size-3 shrink-0 opacity-70" aria-hidden="true" />
+          {time}
+        </span>
+        <span className="block font-semibold">Blokada</span>
+        {a.notes?.trim() && <span className="block whitespace-pre-line">{a.notes.trim()}</span>}
+      </span>
+    );
+  }
 
   if (isNote(a)) {
     return (

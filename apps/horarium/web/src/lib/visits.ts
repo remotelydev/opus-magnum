@@ -1,4 +1,5 @@
 import type { Appointment, AppointmentStatus } from "./api.ts";
+import { formatMinutes, toClinicTime } from "./time.ts";
 
 /**
  * A patient's visits split into what is still ahead and what is history. A visit closed or marked
@@ -51,12 +52,35 @@ export function statusActionLabel(target: AppointmentStatus, current: Appointmen
 /** "Notatka w grafiku": a note in a doctor's column, with no patient (so no SMS) and no slot held. */
 export const isNote = (a: Pick<Appointment, "kind">) => a.kind === "note";
 
+/** "Blokada": a doctor's time closed for a chosen period (may span days), with an optional note. No visit goes in. */
+export const isBlock = (a: Pick<Appointment, "kind">) => a.kind === "block";
+
 /** What a calendar tile, the visit panel and the move dialog call it: the patient, the note's text, or a block. */
 export function appointmentLabel(a: Pick<Appointment, "kind" | "notes" | "patientName" | "title">): string {
   if (isNote(a)) return a.notes?.trim() || "Notatka";
+  if (isBlock(a)) return a.notes?.trim() || "Blokada";
   return a.patientName ?? a.title ?? "Blokada";
 }
 
 /** A note looks like a yellow sticky note with a dashed edge, so nobody takes it for a patient's visit. */
 export const NOTE_CLASSES =
   "border-dashed border-warning bg-[color-mix(in_srgb,var(--dp-warning)_18%,var(--dp-surface))] text-foreground";
+
+/** A block is grey and hatched, like time off, so it reads as "closed" at a glance and never as a visit. */
+export const BLOCK_CLASSES = "calendar-blocked border-solid border-muted-foreground text-foreground";
+
+/** The tile's look: a note, a block, or the visit's status colour. */
+export const tileClasses = (a: Pick<Appointment, "kind" | "status">, statusClasses: (s: Appointment["status"]) => string) =>
+  isNote(a) ? NOTE_CLASSES : isBlock(a) ? BLOCK_CLASSES : statusClasses(a.status);
+
+/** "2.01" from "2027-01-02". */
+const shortDay = (date: string) => `${Number(date.slice(8, 10))}.${date.slice(5, 7)}`;
+
+/** A block's period as reception reads it: "29.12 · 14:00–18:00", or "29.12 14:00 – 2.01 18:00" over several days. */
+export function blockRange(a: Pick<Appointment, "startsAt" | "endsAt">): string {
+  const start = toClinicTime(a.startsAt);
+  const end = toClinicTime(a.endsAt);
+  return start.date === end.date
+    ? `${shortDay(start.date)} · ${formatMinutes(start.minutes)}–${formatMinutes(end.minutes)}`
+    : `${shortDay(start.date)} ${formatMinutes(start.minutes)} – ${shortDay(end.date)} ${formatMinutes(end.minutes)}`;
+}

@@ -625,6 +625,61 @@ describe("horarium API", { skip: TEST_DATABASE_URL ? false : "TEST_DATABASE_URL 
     for (const r of log.rows) assert.doesNotMatch(r.c, /Oddzwonić/);
   });
 
+  test("blokada: closes the time for visits over several days, with an optional note; visits already there stay", async () => {
+    const staffId = (await call("GET", "/api/staff", "admin")).body[0].id;
+    const patientId = (await call("GET", "/api/patients?q=testowy", "admin")).body[0].id;
+    // A visit already booked inside the period, then a block from 14:00 one day to 12:00 two days later.
+    const before = await call("POST", "/api/appointments", "recepcja.turek", { siteId: "turek", staffId, patientId, startsAt: "2026-12-15T08:00:00Z", endsAt: "2026-12-15T08:30:00Z" });
+    assert.equal(before.status, 201);
+    const range = { siteId: "turek", staffId, startsAt: "2026-12-14T13:00:00Z", endsAt: "2026-12-16T11:00:00Z" };
+    const block = await call("POST", "/api/appointments", "recepcja.turek", { ...range, kind: "block", notes: "  Szkolenie  " });
+    assert.equal(block.status, 201);
+    assert.match(block.body.warnings.join(" "), /jest już 1 wizyta/);
+    // Without a note too, but never with a patient or without an end.
+    const bare = await call("POST", "/api/appointments", "dr.kowalska", { siteId: "turek", staffId, kind: "block", startsAt: "2026-12-18T07:00:00Z", endsAt: "2026-12-18T09:00:00Z" });
+    assert.equal(bare.status, 201);
+    assert.equal((await call("POST", "/api/appointments", "recepcja.turek", { ...range, kind: "block", patientId })).status, 400);
+    const { endsAt: _, ...noEnd } = range;
+    assert.equal((await call("POST", "/api/appointments", "recepcja.turek", { ...noEnd, kind: "block" })).status, 400);
+
+    // No visit goes in: not on the middle day, not as a double visit, not moved or brought back there.
+    const inside = { siteId: "turek", staffId, patientId, startsAt: "2026-12-15T10:00:00Z", endsAt: "2026-12-15T10:30:00Z" };
+    const refused = await call("POST", "/api/appointments", "recepcja.turek", inside);
+    assert.equal(refused.status, 409);
+    assert.match(refused.body.error, /zablokowany \(Szkolenie\): 14\.12\.2026 14:00–16\.12\.2026 12:00/);
+    assert.notEqual(refused.body.code, "overlap");
+    assert.equal((await call("POST", "/api/appointments", "recepcja.turek", { ...inside, allowOverlap: true })).status, 409);
+    const outside = await call("POST", "/api/appointments", "recepcja.turek", { ...inside, startsAt: "2026-12-16T11:00:00Z", endsAt: "2026-12-16T11:30:00Z" });
+    assert.equal(outside.status, 201);
+    assert.equal((await call("PATCH", `/api/appointments/${outside.body.id}`, "recepcja.turek", { startsAt: "2026-12-16T10:30:00Z" })).status, 409);
+    assert.equal((await call("DELETE", `/api/appointments/${outside.body.id}`, "recepcja.turek")).status, 200);
+    await call("PATCH", `/api/appointments/${block.body.id}`, "recepcja.turek", { endsAt: "2026-12-16T12:00:00Z" });
+    assert.equal((await call("POST", `/api/appointments/${outside.body.id}/restore`, "recepcja.turek", {})).status, 409);
+    // A note still goes anywhere: it holds no time.
+    assert.equal((await call("POST", "/api/appointments", "recepcja.turek", { ...inside, patientId: undefined, kind: "note", notes: "x" })).status, 201);
+    // The visit booked before the block stays where it was.
+    assert.equal((await db.query("SELECT status FROM appointments WHERE id = $1", [before.body.id])).rows[0].status, "booked");
+
+    // It shows on each of its days; its note can be changed or emptied, and it can be moved.
+    const day = async (d: string) =>
+      ((await call("GET", `/api/appointments?site=turek&from=${d}T00:00:00Z&to=${d}T23:00:00Z`, "recepcja.turek")).body as { id: number; kind: string; notes: string | null }[]).find(
+        (a) => a.id === block.body.id,
+      );
+    assert.deepEqual([(await day("2026-12-15"))?.kind, (await day("2026-12-15"))?.notes], ["block", "Szkolenie"]);
+    assert.ok(await day("2026-12-16"));
+    assert.equal((await call("PATCH", `/api/appointments/${block.body.id}`, "recepcja.turek", { notes: " " })).status, 200);
+    assert.equal((await day("2026-12-14"))?.notes, null);
+    assert.equal((await call("PATCH", `/api/appointments/${block.body.id}`, "recepcja.turek", { title: "Usługa" })).status, 400);
+
+    // Removed, the time is free again; it never goes to "Kosz".
+    assert.equal((await call("DELETE", `/api/appointments/${block.body.id}`, "recepcja.turek")).status, 200);
+    assert.equal((await call("DELETE", `/api/appointments/${block.body.id}`, "recepcja.turek")).body.error, "Nie ma takiej blokady.");
+    assert.equal((await call("POST", "/api/appointments", "recepcja.turek", inside)).status, 201);
+    assert.ok(!(await call("GET", "/api/appointments/trash?site=turek", "recepcja.turek")).body.some((a: { id: number }) => a.id === block.body.id));
+    const log = await db.query("SELECT changes::text AS c FROM audit_log WHERE entity = 'appointment' AND entity_id = $1", [String(block.body.id)]);
+    for (const r of log.rows) assert.doesNotMatch(r.c, /Szkolenie/);
+  });
+
   test("kosz: anyone books and deletes a visit; it leaves the calendar and comes back as it was", async () => {
     const staffId = (await call("GET", "/api/staff", "admin")).body[0].id;
     const patientId = (await call("GET", "/api/patients?q=testowy", "admin")).body[0].id;

@@ -531,8 +531,9 @@ export interface Appointment {
   firstVisit?: boolean;
   /** "Podwójna wizyta": booked on purpose beside another visit of the same person. */
   overlapAllowed?: boolean;
-  /** "note": a note in the calendar ("Notatka w grafiku"), its text in `notes`; no patient, so no SMS. */
-  kind?: "visit" | "note";
+  /** "note": a note in the calendar ("Notatka w grafiku"), its text in `notes`; no patient, so no SMS.
+   *  "block": "Blokada", the time closed for visits (may span days); an optional note in `notes`. */
+  kind?: "visit" | "note" | "block";
   /** "Bez SMS": no SMS reminder goes out for this visit (confirmed by phone); switched on or off at any time. */
   noSms?: boolean;
   /** Money taken for a closed visit (amount and how it was paid): in the calendar and the patient card. */
@@ -1023,12 +1024,12 @@ export const api = {
     notes?: string | null;
     /** "Podwójna wizyta": book it even though the person has another visit then. */
     allowOverlap?: boolean;
-    /** "note": a note in the calendar with no patient; its text goes in `notes`. */
-    kind?: "visit" | "note";
+    /** "note": a note in the calendar with no patient; its text goes in `notes`. "block": "Blokada". */
+    kind?: "visit" | "note" | "block";
     /** "Bez SMS": no SMS reminder for this visit. */
     noSms?: boolean;
   }) => request<{ id: number; endsAt: string; warnings: string[] }>("POST", "/api/appointments", body),
-  /** "Usuń notatkę": only notes in the calendar can be deleted; patient visits are cancelled. */
+  /** "Usuń notatkę" / "Usuń blokadę": gone from the calendar, not to "Kosz". */
   deleteNote: (id: number) => request<{ ok: true }>("DELETE", `/api/appointments/${id}`),
   /** "Usuń wizytę": to "Kosz", from where anyone can bring it back. */
   deleteAppointment: (id: number) => request<{ ok: true }>("DELETE", `/api/appointments/${id}`),

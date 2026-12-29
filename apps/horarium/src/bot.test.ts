@@ -142,6 +142,25 @@ describe("reception bot", { skip: TEST_DATABASE_URL ? false : "TEST_DATABASE_URL
     assert.equal((await bot("GET", `/api/bot/free-slots?site=turek&from=${day}&time=25:00`)).status, 400);
   });
 
+  test("a block in the calendar (Blokada) is never offered, and a booking there is not held", async () => {
+    const day = workStart.toISOString().slice(0, 10);
+    const blockEnd = new Date(workStart.getTime() + 5 * 60 * MIN);
+    const block = await desk("POST", "/api/appointments", { siteId: "turek", staffId: dentist, kind: "block", startsAt: workStart.toISOString(), endsAt: blockEnd.toISOString() });
+    assert.equal(block.status, 201);
+    try {
+      const slots = await bot("GET", `/api/bot/free-slots?site=turek&from=${day}&limit=10`);
+      assert.ok(slots.body.slots.length >= 1);
+      assert.ok(slots.body.slots.every((s: { start: string }) => new Date(s.start) >= blockEnd), JSON.stringify(slots.body.slots));
+      const made = await bot("POST", "/api/bot/requests", {
+        site: "turek", category: "book", name: "Ewa Blok", phone: "602 000 111", start: new Date(workStart.getTime() + 3 * 60 * MIN).toISOString(), staffId: dentist,
+      });
+      assert.deepEqual([made.body.tentative, made.body.slotTaken], [false, true]);
+    } finally {
+      await desk("DELETE", `/api/appointments/${block.body.id}`);
+      await db.query("DELETE FROM bot_requests WHERE name = 'Ewa Blok'");
+    }
+  });
+
   test("a booking at a free time holds it as a tentative visit; reception confirms it with a card", async () => {
     const start = new Date(workStart.getTime() + 2 * 60 * MIN).toISOString();
     const made = await bot("POST", "/api/bot/requests", {

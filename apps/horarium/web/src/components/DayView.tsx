@@ -20,6 +20,8 @@ import {
   isLiveStatus,
   layoutVisits,
   liveVisitAt,
+  lockedAt,
+  minutesOnDay,
   toClinicTime,
 } from "../lib/time.ts";
 import { AppointmentPanel } from "./AppointmentPanel.tsx";
@@ -29,7 +31,7 @@ import { VisitTileText } from "./VisitTileText.tsx";
 import { useVisitPeek, VisitPeekCard } from "./VisitPeek.tsx";
 import { BookingDialog } from "./BookingDialog.tsx";
 import { MoveDialog, OVERLAP_LENGTH, OVERLAP_MOVE } from "./MoveDialog.tsx";
-import { appointmentLabel, isNote, NOTE_CLASSES } from "../lib/visits.ts";
+import { appointmentLabel, isBlock, isNote, tileClasses } from "../lib/visits.ts";
 import { siteAt } from "../lib/week.ts";
 import { useVisitResize } from "../lib/useVisitResize.ts";
 
@@ -115,7 +117,7 @@ function HoverColumn({
   gutter,
   children,
   ...box
-}: ComponentProps<"div"> & { canEdit: boolean; items: Parameters<typeof liveVisitAt>[0]; gutter: number }) {
+}: ComponentProps<"div"> & { canEdit: boolean; items: Parameters<typeof lockedAt>[0]; gutter: number }) {
   const [hover, setHover] = useState<Hover | null>(null);
   return (
     <div
@@ -126,6 +128,11 @@ function HoverColumn({
           return;
         }
         const startMin = minutesFromEvent(e);
+        // Over a block ("Blokada") nothing can be booked, so no free slot shows.
+        if (lockedAt(items, startMin)) {
+          if (hover) setHover(null);
+          return;
+        }
         const double = liveVisitAt(items, startMin);
         if (hover?.startMin !== startMin || hover.double !== double) setHover({ startMin, double });
       }}
@@ -470,19 +477,27 @@ export function DayView({
             {columns.map((c, i) => {
               const s = c.staff;
               const col = byColumn.get(c.key)!;
-              const items = col.appts.map((a) => ({
-                a,
-                startMin: toClinicTime(a.startsAt).minutes,
-                endMin:
-                  resize.preview?.id === a.id
-                    ? resize.preview.endMin
-                    : toClinicTime(a.endsAt).date === date
-                      ? toClinicTime(a.endsAt).minutes
-                      : DAY_END_MIN,
-                live: isLiveStatus(a.status),
-                // A note never blocks the slot: a click beside it books an ordinary visit.
-                blocks: isLiveStatus(a.status) && !isNote(a),
-              }));
+              const items = col.appts.flatMap((a) => {
+                // A block over several days shows on each of them, from the top or to the bottom of the day.
+                const span = isBlock(a) ? minutesOnDay(a.startsAt, a.endsAt, date) : null;
+                if (isBlock(a) && !span) return [];
+                return [{
+                  a,
+                  startMin: span?.startMin ?? toClinicTime(a.startsAt).minutes,
+                  endMin:
+                    resize.preview?.id === a.id
+                      ? resize.preview.endMin
+                      : (span?.endMin ??
+                        (toClinicTime(a.endsAt).date === date
+                          ? toClinicTime(a.endsAt).minutes
+                          : DAY_END_MIN)),
+                  live: isLiveStatus(a.status),
+                  // A note never blocks the slot: a click beside it books an ordinary visit.
+                  blocks: isLiveStatus(a.status) && !isNote(a),
+                  // A block ("Blokada") closes the time: a click there opens it instead of booking.
+                  locks: isBlock(a),
+                }];
+              });
               const placed = layoutVisits(items);
               // With editing, an empty strip on the right: a click there beside a visit books a double visit.
               // Too narrow for it in "Kompaktowy": a second visit is booked from the visit's panel there.
@@ -503,6 +518,8 @@ export function DayView({
                   onClick={(e) => {
                     if (!canEdit || e.target !== e.currentTarget) return;
                     const startMin = minutesFromEvent(e);
+                    const lock = items.find((i) => i.locks && i.live && i.startMin <= startMin && i.endMin > startMin);
+                    if (lock) return setSelected(lock.a.id);
                     setBooking({ staffId: s.id, startMin, siteId: c.siteId ?? (all ? null : site), double: liveVisitAt(items, startMin) });
                   }}
                   onDragOver={(e) => canEdit && e.preventDefault()}
@@ -542,7 +559,8 @@ export function DayView({
                   {placed.map(({ item: { a, startMin, endMin, live }, top, height, left, width }) => (
                     <button
                       key={a.id}
-                      draggable={canEdit && live && confirmed}
+                      // A block over several days is changed in its panel, not dragged.
+                      draggable={canEdit && live && confirmed && toClinicTime(a.startsAt).date === toClinicTime(a.endsAt).date}
                       {...peekAt(a)}
                       onDragStart={(e) => {
                         // A press on the bottom edge changes the length; it never starts a move.
@@ -558,7 +576,7 @@ export function DayView({
                         setSelected(a.id);
                       }}
                       className={`absolute z-10 flex flex-col overflow-hidden rounded-sm text-left leading-tight shadow-xs hover:shadow-md ${compact ? "border-l-2 px-0.5 text-[10px]" : "border-l-[3px] px-1.5 py-[3px] text-[11px]"} ${
-                        isNote(a) ? NOTE_CLASSES : statusClasses(a.status)
+                        tileClasses(a, statusClasses)
                       } ${a.status === "tentative" ? "py-px!" : ""} ${selected === a.id ? "ring-2 ring-ring" : ""} ${live ? "" : "whitespace-nowrap"}`}
                       style={{
                         top: top * PX_PER_MIN,
@@ -568,7 +586,7 @@ export function DayView({
                         ...(live ? {} : { zIndex: 5 }),
                         // The stripe on the left edge in the doctor's colour, so in the combined calendar each
                         // visit says whose it is (the status shows in the tile's fill).
-                        ...(isNote(a) ? {} : { borderLeftColor: color }),
+                        ...(isNote(a) || isBlock(a) ? {} : { borderLeftColor: color }),
                       }}
                       data-site={a.siteId}
                       data-appt={a.id}
@@ -583,7 +601,7 @@ export function DayView({
                             <span className="font-medium">{formatMinutes(startMin)} </span>
                             {appointmentLabel(a)}
                           </span>
-                          <span className="block truncate @[5rem]:hidden">{isNote(a) ? "✎" : appointmentLabel(a).split(" ").pop()}</span>
+                          <span className="block truncate @[5rem]:hidden">{isNote(a) ? "✎" : isBlock(a) ? "Blokada" : appointmentLabel(a).split(" ").pop()}</span>
                         </span>
                       ) : (
                         <VisitTileText
@@ -594,7 +612,7 @@ export function DayView({
                           siteLabel={all ? siteName(sites, a.siteId) : undefined}
                         />
                       )}
-                      {canEdit && live && confirmed && toClinicTime(a.endsAt).date === date && (
+                      {canEdit && live && confirmed && toClinicTime(a.endsAt).date === date && toClinicTime(a.startsAt).date === date && (
                         <span
                           aria-hidden="true"
                           className="absolute inset-x-0 bottom-0 h-1.5 cursor-ns-resize touch-none hover:bg-foreground/20"

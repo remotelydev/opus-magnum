@@ -1,5 +1,5 @@
 import { StatusBadge } from "@opus-magnum/dentaplus-ui/components/status";
-import { NOTE_CLASSES } from "../lib/visits.ts";
+import { BLOCK_CLASSES, NOTE_CLASSES } from "../lib/visits.ts";
 import { FirstVisitMark } from "./FirstVisitMark.tsx";
 
 /** What the tiles' colours and marks mean: one click away in the calendar bar, so nobody has to guess. */
@@ -17,6 +17,9 @@ export function CalendarLegend() {
         ))}
         <div>
           <span className={`inline-flex rounded-sm border-2 px-1.5 py-0.5 ${NOTE_CLASSES}`}>Notatka w grafiku</span>
+        </div>
+        <div>
+          <span className={`inline-flex rounded-sm border-2 px-1.5 py-0.5 font-medium ${BLOCK_CLASSES}`}>Blokada (nie da się umówić)</span>
         </div>
         <div className="flex items-center gap-1">
           <FirstVisitMark /> pacjent pierwszorazowy

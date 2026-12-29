@@ -114,9 +114,12 @@ export function BookingDialog({
   // "Notatka": a note in the doctor's column with no patient, so no SMS goes out for it. Anyone who books
   // visits can add one (doctors and hygienists too, as they asked).
   const canNote = !initialDouble && !initialPatient;
-  const [mode, setMode] = useState<"visit" | "note">("visit");
+  const [mode, setMode] = useState<"visit" | "note" | "block">("visit");
   const [noteText, setNoteText] = useState("");
   const [noteMinutes, setNoteMinutes] = useState(15);
+  // "Blokada": the time closed for visits until a chosen day and hour (an hour later by default).
+  const [blockToDate, setBlockToDate] = useState(initialDate);
+  const [blockToTime, setBlockToTime] = useState(formatMinutes(Math.min(initial.startMin + 60, 23 * 60 + 59)));
   // A patient added here is saved once, even when the visit needs a second try (e.g. as a double visit).
   const createdPatientId = useRef<number | null>(null);
 
@@ -143,6 +146,7 @@ export function BookingDialog({
     if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) return setError("Wybierz dzień.");
     if (!site) return setError("Wybierz klinikę.");
     if (mode === "note") return saveNote(startMin);
+    if (mode === "block") return saveBlock(startMin);
     setBusy(true);
     try {
       let patientId = patient?.id ?? createdPatientId.current;
@@ -210,13 +214,40 @@ export function BookingDialog({
     }
   };
 
-  const note = mode === "note";
+  const saveBlock = async (startMin: number) => {
+    const toMin = parseHhmm(blockToTime);
+    if (toMin === null) return setError("Godzina końca w formacie GG:MM, np. 18:00.");
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(blockToDate)) return setError("Wybierz dzień końca blokady.");
+    const startsAt = fromClinicTime(date, startMin);
+    const endsAt = fromClinicTime(blockToDate, toMin);
+    if (endsAt <= startsAt) return setError("Koniec blokady musi być po jej początku.");
+    setBusy(true);
+    try {
+      const res = await api.createAppointment({
+        kind: "block",
+        siteId: site,
+        staffId,
+        startsAt: startsAt.toISOString(),
+        endsAt: endsAt.toISOString(),
+        notes: noteText.trim() || null,
+      });
+      const where = pickSite ? ` (${sites.find((s) => s.id === site)?.name ?? site})` : "";
+      onBooked(res.warnings.length ? `Dodano blokadę${where}. Uwaga: ${res.warnings.join(" ")}` : `Dodano blokadę${where}.`);
+    } catch (err) {
+      setError((err as Error).message);
+      setBusy(false);
+    }
+  };
+
+  const block = mode === "block";
+  // A note and a block both skip the patient, the service and the SMS.
+  const note = mode === "note" || block;
   // The day and clinic stay in view while booking, so a visit never lands on the wrong day or in the wrong clinic.
   const siteLabel = sites.find((s) => s.id === site)?.name ?? null;
   const dayLabel = /^\d{4}-\d{2}-\d{2}$/.test(date) ? DAY_FMT.format(fromClinicTime(date, 12 * 60)) : null;
 
   return (
-    <Modal title={initialDouble ? "Druga wizyta w tym czasie" : note ? "Notatka w grafiku" : "Nowa wizyta"} onClose={onClose}>
+    <Modal title={initialDouble ? "Druga wizyta w tym czasie" : block ? "Blokada terminarza" : note ? "Notatka w grafiku" : "Nowa wizyta"} onClose={onClose}>
       <form onSubmit={submit} className="space-y-4">
         {(dayLabel || siteLabel) && (
           <p className="-mt-2 text-sm font-medium text-muted-foreground" data-testid="booking-when">
@@ -224,8 +255,8 @@ export function BookingDialog({
           </p>
         )}
         {canNote && (
-          <div role="radiogroup" aria-label="Co dodać" className="grid grid-cols-2 gap-0.5 rounded-md bg-muted p-0.5 ring-1 ring-inset ring-border">
-            {(["visit", "note"] as const).map((m) => (
+          <div role="radiogroup" aria-label="Co dodać" className="grid grid-cols-3 gap-0.5 rounded-md bg-muted p-0.5 ring-1 ring-inset ring-border">
+            {(["visit", "note", "block"] as const).map((m) => (
               <button
                 key={m}
                 type="button"
@@ -238,12 +269,26 @@ export function BookingDialog({
                 className={`${segment(mode === m)} justify-center`}
                 data-testid={`booking-mode-${m}`}
               >
-                {m === "visit" ? "Wizyta pacjenta" : "Notatka"}
+                {m === "visit" ? "Wizyta pacjenta" : m === "note" ? "Notatka" : "Blokada"}
               </button>
             ))}
           </div>
         )}
-        {note && (
+        {block && (
+          <div className="space-y-1">
+            <Label htmlFor="b-block-note">Notatka (nieobowiązkowa)</Label>
+            <textarea
+              id="b-block-note"
+              rows={2}
+              value={noteText}
+              onChange={(e) => setNoteText(e.target.value)}
+              placeholder="np. Szkolenie, serwis unitu"
+              className="w-full rounded-md border border-input bg-surface px-3 py-2 text-sm shadow-xs"
+            />
+            <p className="text-xs text-muted-foreground">W tym czasie nie da się umówić wizyty, a bot nie proponuje tych godzin. Wizyty już umówione zostają.</p>
+          </div>
+        )}
+        {note && !block && (
           <div className="space-y-1">
             <Label htmlFor="b-note">Treść notatki</Label>
             <textarea
@@ -369,12 +414,24 @@ export function BookingDialog({
             </Select>
           </div>
           <div className="space-y-1">
-            <Label htmlFor="b-start">Godzina</Label>
+            <Label htmlFor="b-start">{block ? "Od godziny" : "Godzina"}</Label>
             <Input id="b-start" value={start} onChange={(e) => setStart(e.target.value)} inputMode="numeric" {...hourKeys(start, setStart)} />
           </div>
         </div>
 
-        {note && (
+        {block && (
+          <div className="grid grid-cols-2 gap-3">
+            <div className="space-y-1">
+              <Label htmlFor="b-block-to-date">Do dnia</Label>
+              <Input id="b-block-to-date" type="date" value={blockToDate} onChange={(e) => setBlockToDate(e.target.value)} min={date} />
+            </div>
+            <div className="space-y-1">
+              <Label htmlFor="b-block-to">Do godziny</Label>
+              <Input id="b-block-to" value={blockToTime} onChange={(e) => setBlockToTime(e.target.value)} inputMode="numeric" {...hourKeys(blockToTime, setBlockToTime)} />
+            </div>
+          </div>
+        )}
+        {note && !block && (
           <div className="space-y-1">
             <Label htmlFor="b-note-len">Czas (min)</Label>
             <MinutesInput id="b-note-len" value={noteMinutes} onChange={setNoteMinutes} />
@@ -461,7 +518,7 @@ export function BookingDialog({
             Anuluj
           </Button>
           <Button type="submit" disabled={busy}>
-            {busy ? "Zapisywanie…" : note ? "Dodaj notatkę" : "Umów"}
+            {busy ? "Zapisywanie…" : block ? "Zablokuj" : note ? "Dodaj notatkę" : "Umów"}
           </Button>
         </div>
       </form>

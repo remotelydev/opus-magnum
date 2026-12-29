@@ -17,6 +17,8 @@ import {
   isLiveStatus,
   layoutVisits,
   liveVisitAt,
+  lockedAt,
+  minutesOnDay,
   slotAt,
   toClinicTime,
   todayInClinic,
@@ -30,7 +32,7 @@ import { VisitTileText } from "./VisitTileText.tsx";
 import { useVisitPeek, VisitPeekCard } from "./VisitPeek.tsx";
 import { BookingDialog } from "./BookingDialog.tsx";
 import { MoveDialog, OVERLAP_LENGTH, OVERLAP_MOVE } from "./MoveDialog.tsx";
-import { appointmentLabel, isNote, NOTE_CLASSES } from "../lib/visits.ts";
+import { appointmentLabel, isBlock, isNote, tileClasses } from "../lib/visits.ts";
 
 const PX_PER_MIN = calendar.pxPerMinute;
 /** Six days fit an iPad held upright (6rem a day); phones scroll sideways, about three days a screen. */
@@ -159,7 +161,7 @@ export function WeekView({
   const visitsOn = (date: string) =>
     appointments.filter(
       (a) =>
-        toClinicTime(a.startsAt).date === date &&
+        (toClinicTime(a.startsAt).date === date || (isBlock(a) && minutesOnDay(a.startsAt, a.endsAt, date) !== null)) &&
         (showCancelled || (a.status !== "cancelled" && a.status !== "no_show")),
     );
   const blocksOn = (date: string) =>
@@ -321,19 +323,27 @@ export function WeekView({
               {days.includes(today) && <NowLabel date={today} pxPerMinute={PX_PER_MIN} />}
             </div>
             {days.map((d) => {
-              const items = visitsOn(d).map((a) => ({
-                a,
-                startMin: toClinicTime(a.startsAt).minutes,
-                endMin:
-                  resize.preview?.id === a.id
-                    ? resize.preview.endMin
-                    : toClinicTime(a.endsAt).date === d
-                      ? toClinicTime(a.endsAt).minutes
-                      : DAY_END_MIN,
-                live: isLiveStatus(a.status),
-                // A note never blocks the slot: a click beside it books an ordinary visit.
-                blocks: isLiveStatus(a.status) && !isNote(a),
-              }));
+              const items = visitsOn(d).flatMap((a) => {
+                // A block over several days shows on each of them, from the top or to the bottom of the day.
+                const span = isBlock(a) ? minutesOnDay(a.startsAt, a.endsAt, d) : null;
+                if (isBlock(a) && !span) return [];
+                return [{
+                  a,
+                  startMin: span?.startMin ?? toClinicTime(a.startsAt).minutes,
+                  endMin:
+                    resize.preview?.id === a.id
+                      ? resize.preview.endMin
+                      : (span?.endMin ??
+                        (toClinicTime(a.endsAt).date === d
+                          ? toClinicTime(a.endsAt).minutes
+                          : DAY_END_MIN)),
+                  live: isLiveStatus(a.status),
+                  // A note never blocks the slot: a click beside it books an ordinary visit.
+                  blocks: isLiveStatus(a.status) && !isNote(a),
+                  // A block ("Blokada") closes the time: a click there opens it instead of booking.
+                  locks: isBlock(a),
+                }];
+              });
               const placed = layoutVisits(items);
               // With editing, an empty strip on the right: a click there beside a visit books a double visit.
               const gutter = canEdit ? DOUBLE_GUTTER_PX : 0;
@@ -348,6 +358,8 @@ export function WeekView({
                     if (!canEdit || e.target !== e.currentTarget) return;
                     const startMin = minutesFromEvent(e);
                     if (moving) return propose(moving, d, startMin);
+                    const lock = items.find((i) => i.locks && i.live && i.startMin <= startMin && i.endMin > startMin);
+                    if (lock) return setSelected(lock.a.id);
                     const planned = siteAt(d, startMin, schedules, "");
                     setBooking({ date: d, startMin, siteId: planned || (site === "all" ? null : site), double: liveVisitAt(items, startMin) });
                   }}
@@ -358,6 +370,10 @@ export function WeekView({
                     }
                     const startMin = minutesFromEvent(e);
                     const double = !moving && liveVisitAt(items, startMin);
+                    if (!moving && lockedAt(items, startMin)) {
+                      if (hover) setHover(null);
+                      return;
+                    }
                     if (hover?.date !== d || hover.startMin !== startMin || hover.double !== double) setHover({ date: d, startMin, double });
                   }}
                   onPointerLeave={() => setHover(null)}
@@ -423,7 +439,8 @@ export function WeekView({
                   {placed.map(({ item: { a, startMin, endMin, live }, top, height, left, width }) => (
                     <button
                       key={a.id}
-                      draggable={canEdit && live && confirmed}
+                      // A block over several days is changed in its panel, not dragged.
+                      draggable={canEdit && live && confirmed && toClinicTime(a.startsAt).date === toClinicTime(a.endsAt).date}
                       {...peekAt(a)}
                       onDragStart={(e) => {
                         // A press on the bottom edge changes the length; it never starts a move.
@@ -439,7 +456,7 @@ export function WeekView({
                         setSelected(a.id);
                       }}
                       className={`absolute z-10 flex flex-col overflow-hidden rounded-sm border-l-[3px] px-1.5 py-[3px] text-left text-[11px] leading-tight shadow-xs hover:shadow-md ${
-                        isNote(a) ? NOTE_CLASSES : statusClasses(a.status)
+                        tileClasses(a, statusClasses)
                       } ${a.status === "tentative" ? "py-px!" : ""} ${selected === a.id ? "ring-2 ring-ring" : ""} ${live ? "" : "whitespace-nowrap"} ${moving?.id === a.id ? "outline-2 outline-dashed outline-primary" : ""}`}
                       style={{
                         top: top * PX_PER_MIN,
@@ -447,14 +464,14 @@ export function WeekView({
                         left: `calc((100% - ${gutter}px) * ${left} + 2px)`,
                         width: `calc((100% - ${gutter}px) * ${width} - 4px)`,
                         ...(live ? {} : { zIndex: 5 }),
-                        ...(isNote(a) ? {} : { borderLeftColor: siteColor(a.siteId) }),
+                        ...(isNote(a) || isBlock(a) ? {} : { borderLeftColor: siteColor(a.siteId) }),
                       }}
                       data-site={a.siteId}
                       data-appt={a.id}
                       data-kind={a.kind ?? "visit"}
                     >
                       <VisitTileText a={a} startMin={startMin} endMin={endMin} height={height} />
-                      {canEdit && live && confirmed && !moving && toClinicTime(a.endsAt).date === d && (
+                      {canEdit && live && confirmed && !moving && toClinicTime(a.endsAt).date === d && toClinicTime(a.startsAt).date === d && (
                         <span
                           aria-hidden="true"
                           className="absolute inset-x-0 bottom-0 h-1.5 cursor-ns-resize touch-none hover:bg-foreground/20"

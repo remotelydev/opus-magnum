@@ -1,5 +1,5 @@
 import { Button } from "@opus-magnum/dentaplus-ui/components/button";
-import { appointmentLabel, isNote } from "../lib/visits.ts";
+import { appointmentLabel, isBlock, isNote } from "../lib/visits.ts";
 import { Modal } from "@opus-magnum/dentaplus-ui/components/modal";
 import { useState } from "react";
 import type { Appointment } from "../lib/api.ts";
@@ -61,9 +61,13 @@ export function MoveDialog({ appointment: a, from, to, length: newLength, busy, 
         lengthOnly
           ? isNote(a)
             ? "Zmienić długość notatki?"
-            : "Zmienić długość wizyty?"
+            : isBlock(a)
+              ? "Zmienić długość blokady?"
+              : "Zmienić długość wizyty?"
           : isNote(a)
             ? "Przenieść notatkę?"
+            : isBlock(a)
+              ? "Przenieść blokadę?"
             : otherDay
               ? "Zmienić termin wizyty?"
               : "Przenieść wizytę?"

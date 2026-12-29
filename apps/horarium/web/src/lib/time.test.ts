@@ -13,6 +13,8 @@ import {
   slotAt,
   toClinicTime,
   todayInClinic,
+  lockedAt,
+  minutesOnDay,
 } from "./time.ts";
 
 test("clinic time round-trips in winter and summer", () => {
@@ -144,4 +146,17 @@ test("liveVisitAt: only live visits count, end exclusive", () => {
   assert.equal(liveVisitAt(items, 629), true);
   assert.equal(liveVisitAt(items, 630), false);
   assert.equal(liveVisitAt([{ startMin: 600, endMin: 630, live: true, blocks: false }], 610), false);
+});
+
+test("minutesOnDay: a block over three days covers the evening, the whole middle day and the morning", () => {
+  const startsAt = "2026-12-14T13:00:00Z"; // 14:00 in Warsaw
+  const endsAt = "2026-12-16T11:00:00Z"; // 12:00
+  assert.deepEqual(minutesOnDay(startsAt, endsAt, "2026-12-14"), { startMin: 14 * 60, endMin: DAY_END_MIN });
+  assert.deepEqual(minutesOnDay(startsAt, endsAt, "2026-12-15"), { startMin: DAY_START_MIN, endMin: DAY_END_MIN });
+  assert.deepEqual(minutesOnDay(startsAt, endsAt, "2026-12-16"), { startMin: DAY_START_MIN, endMin: 12 * 60 });
+  assert.equal(minutesOnDay(startsAt, endsAt, "2026-12-17"), null);
+  // Ending at midnight leaves nothing on the next day.
+  assert.equal(minutesOnDay(startsAt, "2026-12-14T23:00:00Z", "2026-12-15"), null);
+  const items = [{ startMin: 600, endMin: 660, live: true, locks: true }, { startMin: 700, endMin: 730, live: true }];
+  assert.deepEqual([lockedAt(items, 630), lockedAt(items, 710), lockedAt(items, 660)], [true, false, false]);
 });

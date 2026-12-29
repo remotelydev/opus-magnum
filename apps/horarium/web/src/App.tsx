@@ -646,7 +646,7 @@ export function CalendarPage() {
   };
 
   // Notes in the calendar are not visits: they do not count.
-  const liveVisits = day.appointments.filter((a) => a.status !== "cancelled" && a.kind !== "note");
+  const liveVisits = day.appointments.filter((a) => a.status !== "cancelled" && (a.kind ?? "visit") === "visit");
   const visitCount = liveVisits.filter((a) => selected.has(a.staffId)).length;
   const hiddenVisits = liveVisits.length - visitCount;
 
@@ -678,7 +678,7 @@ export function CalendarPage() {
   const viewOptions = (
     <>
       {week ? (
-        <span>{weekData.appointments.filter((a) => a.status !== "cancelled" && a.kind !== "note").length} wizyt w tygodniu</span>
+        <span>{weekData.appointments.filter((a) => a.status !== "cancelled" && (a.kind ?? "visit") === "visit").length} wizyt w tygodniu</span>
       ) : (
       <span>
         {visitCount} wizyt
