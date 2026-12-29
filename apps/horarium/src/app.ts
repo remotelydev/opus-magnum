@@ -39,6 +39,7 @@ import { loadDentalEntries, registerDentalChart } from "./dental.js";
 import { loadPhoneConsultations, registerPhoneConsultations } from "./phone-consultations.js";
 import { registerTreatmentPlans } from "./treatment-plans.js";
 import { registerFeedback } from "./feedback.js";
+import { Push, registerPush, type PushOptions } from "./push.js";
 
 declare module "fastify" {
   interface FastifyRequest {
@@ -342,6 +343,8 @@ export interface AppOptions {
   liveCalendar?: boolean;
   /** The Mac preview: a button plays a made-up call (PHONE_DEMO=on). */
   callDemo?: boolean;
+  /** Notifications on staff phones (Web Push); tests pass their own sender. */
+  push?: PushOptions;
 }
 
 // Request logs keep the path only: search queries (?q=surname or phone) must not land in log files.
@@ -525,7 +528,11 @@ export function buildApp(db: Db, opts: AppOptions = {}): FastifyInstance {
     ? createPatientTexts(db, opts.sendSms, (err) => app.log.error({ err }, "sms in the background failed"), opts.smsWait)
     : waitingTexts(db, opts.sendSms));
   app.addHook("onClose", async () => patientTexts?.close());
-  registerBot(app, db, { key: opts.botKey ?? null, desk: guard(WRITE_ROLES), sendSms: opts.sendSms, patientTexts });
+  // Notifications on staff phones ("Powiadomienia" in the menu): a doctor hears of a visit the bot proposed.
+  const push = new Push(db, { log: app.log, ...opts.push });
+  app.addHook("onClose", async () => push.close());
+  registerPush(app, db, push, { all: guard(ALL) });
+  registerBot(app, db, { key: opts.botKey ?? null, desk: guard(WRITE_ROLES), sendSms: opts.sendSms, patientTexts, push });
   // Plans are written and ticked off by doctors and hygienists; everyone reads them and records contacts.
   registerTreatmentPlans(app, db, { read: guard(ALL), plan: guard(["admin", "doctor", "hygienist"]), contact: guard(ALL) }, patientTexts);
   // "Pomysły i uwagi": everyone writes and reads; an admin answers.

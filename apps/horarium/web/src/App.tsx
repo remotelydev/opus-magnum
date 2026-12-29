@@ -72,6 +72,8 @@ import { usePageTitle } from "./lib/usePageTitle.ts";
 import { useWeekData } from "./lib/useWeekData.ts";
 import { formatWeek, mondayOf, readMode, saveMode, type CalendarMode } from "./lib/week.ts";
 import { useMediaQuery } from "./lib/useMediaQuery.ts";
+import { refreshPush } from "./lib/push.ts";
+import { PushDialog } from "./components/PushDialog.tsx";
 import { backLabel, captureScrolls, forgetReturn, useRemembered } from "./lib/view-memory.ts";
 
 declare module "@tanstack/react-router" {
@@ -282,6 +284,15 @@ function LoggedIn({ user, logout }: { user: User; logout: () => Promise<void> })
   const [error, setError] = useState<string | null>(null);
   const [collapsed, setCollapsed] = useState(readCollapsed);
   const [menuOpen, setMenuOpen] = useState(false);
+  const [pushOpen, setPushOpen] = useState(false);
+  const openPush = useCallback(() => {
+    setMenuOpen(false);
+    setPushOpen(true);
+  }, []);
+  // A device with notifications on tells the server again at each start: they reach whoever is logged in here.
+  useEffect(() => {
+    refreshPush().catch(() => {});
+  }, []);
   const menu = usePresence(menuOpen);
   // Unhandled calls from the reception bot (the number on "Od bota") and SMS reminders to deal with (the
   // number on "Przypomnienia SMS"): checked at once when the server says so, every half minute (every 5 minutes
@@ -411,6 +422,7 @@ function LoggedIn({ user, logout }: { user: User; logout: () => Promise<void> })
             collapsed={collapsed}
             onToggleCollapsed={toggleCollapsed}
             onLogout={logout}
+            onNotifications={openPush}
             botCount={botCount}
             smsCount={smsCount}
             feedbackCount={feedbackCount}
@@ -434,6 +446,7 @@ function LoggedIn({ user, logout }: { user: User; logout: () => Promise<void> })
               onView={data.openView}
               collapsed={false}
               onLogout={logout}
+              onNotifications={openPush}
               onClose={() => setMenuOpen(false)}
               botCount={botCount}
               smsCount={smsCount}
@@ -456,6 +469,7 @@ function LoggedIn({ user, logout }: { user: User; logout: () => Promise<void> })
           onOpenPatient={(id) => data.openPatientCard(id)}
           onOpenVisit={data.openVisit}
         />
+        {pushOpen && <PushDialog onClose={() => setPushOpen(false)} />}
       </div>
     </WorkspaceContext.Provider>
   );

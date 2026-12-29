@@ -10,6 +10,7 @@ import type { FastifyInstance, FastifyReply, FastifyRequest, preHandlerAsyncHook
 import { audit, visitOverlaps, type Db } from "./db.js";
 import { normalizePhone } from "./phone.js";
 import type { PatientTexts } from "./patient-texts.js";
+import type { Push } from "./push.js";
 import { cancelledText, loadSmsTexts } from "./reminders.js";
 import { startCallCheck, type CallAsk } from "./call-checks.js";
 import { CLINIC_TZ } from "./settings.js";
@@ -355,6 +356,8 @@ export interface BotOptions {
   /** The clinic's SMS gateway: a visit cancelled by phone is confirmed by SMS, so the number's owner knows. */
   sendSms?: SendSms;
   patientTexts?: PatientTexts;
+  /** The visit's doctor gets a notification on their phone when the bot proposes a visit. */
+  push?: Push;
 }
 
 export function registerBot(app: FastifyInstance, db: Db, opts: BotOptions) {
@@ -487,6 +490,9 @@ export function registerBot(app: FastifyInstance, db: Db, opts: BotOptions) {
         appointmentId,
         knownPatient: patientId !== null,
       });
+      // The doctor's phone, without the caller waiting on it.
+      const proposed = appointmentId;
+      if (proposed !== null && opts.push) opts.push.later(() => opts.push!.visitProposed(proposed));
       return reply.code(201).send({ ok: true, number: rows[0].id, tentative: appointmentId !== null, slotTaken });
     },
   );

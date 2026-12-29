@@ -1,6 +1,7 @@
 import {
   ArrowRightStartOnRectangleIcon,
   Bars3Icon,
+  BellIcon,
   BuildingStorefrontIcon,
   CalendarDaysIcon,
   ChartBarIcon,
@@ -47,6 +48,7 @@ export function Sidebar({
   collapsed,
   onToggleCollapsed,
   onLogout,
+  onNotifications,
   onClose,
   className,
   botCount = 0,
@@ -70,6 +72,8 @@ export function Sidebar({
   /** Left out on phones, where the panel opens as a drawer instead of collapsing. */
   onToggleCollapsed?: () => void;
   onLogout: () => void;
+  /** "Powiadomienia": notifications on this phone or computer. */
+  onNotifications?: () => void;
   /** Phone drawer: shows a close button in the header. */
   onClose?: () => void;
   className?: string;
@@ -206,6 +210,7 @@ export function Sidebar({
           collapsed={collapsed}
           onClick={theme.toggle}
         />
+        {onNotifications && <Item icon={BellIcon} label="Powiadomienia" collapsed={collapsed} onClick={onNotifications} />}
         <Item icon={ArrowRightStartOnRectangleIcon} label="Wyloguj" collapsed={collapsed} onClick={onLogout} />
         {onToggleCollapsed && (
           <Item
