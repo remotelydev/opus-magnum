@@ -38,6 +38,13 @@ export interface Account {
   requestedAt: string | null;
   lastLoginAt: string | null;
 }
+/** "Powiadomienia": the server's key and the devices this login gets notifications on. */
+export interface PushState {
+  publicKey: string;
+  /** Tied to a person in the calendar: only then do visits proposed by the bot reach this login. */
+  inCalendar: boolean;
+  devices: { id: number; device: string | null; createdAt: string; lastSentAt: string | null; endpoint: string }[];
+}
 export type RequestableRole = "reception" | "doctor" | "hygienist";
 /** Doctors and hygienists: they treat (dental chart, treatment plans) and are tied to a staff card. */
 export const isClinical = (role: User["role"]) => role === "doctor" || role === "hygienist";
@@ -890,6 +897,10 @@ export const api = {
     request<{ user: User; trustedDevice: boolean; backupCodesLeft: number }>("POST", "/api/auth/2fa/verify", { code, trustDevice }),
   logout: () => request<{ ok: true }>("POST", "/api/auth/logout"),
   me: () => request<User>("GET", "/api/me"),
+  pushState: () => request<PushState>("GET", "/api/push"),
+  pushSubscribe: (body: { endpoint: string; keys: { p256dh: string; auth: string } }) => request<{ ok: true }>("POST", "/api/push/subscriptions", body),
+  pushUnsubscribe: (endpoint: string) => request<{ ok: true; removed: number }>("POST", "/api/push/unsubscribe", { endpoint }),
+  pushTest: () => request<{ sent: number; failed: number; removed: number }>("POST", "/api/push/test"),
   changePassword: (currentPassword: string, newPassword: string) =>
     request<{ user: User }>("POST", "/api/auth/password", { currentPassword, newPassword }),
   sites: () => request<Site[]>("GET", "/api/sites"),
