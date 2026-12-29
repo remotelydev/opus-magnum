@@ -8,6 +8,7 @@ import { siteName } from "../lib/sites.ts";
 import { formatMinutes, fromClinicTime, parseHhmm, toClinicTime } from "../lib/time.ts";
 import { formatStamp } from "../lib/visit-history.ts";
 import { AppointmentHistory } from "./AppointmentHistory.tsx";
+import { PatientPicker } from "./BookingDialog.tsx";
 import { MoveDialog } from "./MoveDialog.tsx";
 
 interface Props {
@@ -21,13 +22,15 @@ interface Props {
   onReschedule?: (appointment: Appointment) => void;
   /** "Umów wizytę w tym czasie": the note covers the slot on screen, so the booking starts from here. */
   onBookHere?: (appointment: Appointment) => void;
+  /** The card of the patient the note is about. */
+  onOpenPatient?: (patientId: number) => void;
 }
 
 /**
  * "Notatka w grafiku": the panel for a note in a doctor's column. No patient, so no status buttons, no SMS
  * and no closing; reception edits the text, moves it, or deletes it.
  */
-export function NotePanel({ note: a, staff, sites, canEdit, onClose, onChanged, onReschedule, onBookHere }: Props) {
+export function NotePanel({ note: a, staff, sites, canEdit, onClose, onChanged, onReschedule, onBookHere, onOpenPatient }: Props) {
   const start = toClinicTime(a.startsAt);
   const end = toClinicTime(a.endsAt);
   const [text, setText] = useState(a.notes ?? "");
@@ -38,6 +41,7 @@ export function NotePanel({ note: a, staff, sites, canEdit, onClose, onChanged, 
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [history, setHistory] = useState<VisitHistoryData | null>(null);
+  const [pickingPatient, setPickingPatient] = useState(false);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) =>
@@ -98,6 +102,14 @@ export function NotePanel({ note: a, staff, sites, canEdit, onClose, onChanged, 
     if (ok) setPendingTime(null);
   };
 
+  // The patient the note is about (a remote check-up): it shows on their card; still no visit and no SMS.
+  const setNotePatient = (patientId: number | null) =>
+    void act(async () => {
+      await api.updateAppointment(a.id, { notePatientId: patientId });
+      setPickingPatient(false);
+      return patientId ? "Notatka jest teraz na karcie pacjenta." : "Notatka nie dotyczy już pacjenta.";
+    });
+
   const remove = () =>
     act(async () => {
       await api.deleteNote(a.id);
@@ -122,7 +134,7 @@ export function NotePanel({ note: a, staff, sites, canEdit, onClose, onChanged, 
           <p className="text-muted-foreground">
             {formatMinutes(start.minutes)}–{formatMinutes(end.minutes)} · {doctor} · {siteName(sites, a.siteId)}
           </p>
-          <p className="text-xs text-muted-foreground">Bez pacjenta: nie wysyła się do nikogo SMS.</p>
+          <p className="text-xs text-muted-foreground">To nie wizyta: nie wysyła się SMS i nie liczy się w statystykach.</p>
           {created && <p className="text-xs text-muted-foreground">{created}</p>}
         </div>
         <button
@@ -133,6 +145,44 @@ export function NotePanel({ note: a, staff, sites, canEdit, onClose, onChanged, 
           ✕
         </button>
       </div>
+
+      <section className="space-y-1" data-testid="note-panel-patient">
+        <p className="text-xs font-medium text-muted-foreground">Dotyczy pacjenta</p>
+        {pickingPatient ? (
+          <>
+            <PatientPicker patient={null} onPick={(p) => p && setNotePatient(p.id)} label="Wybierz pacjenta" />
+            <Button size="sm" variant="ghost" disabled={busy} onClick={() => setPickingPatient(false)}>
+              Anuluj
+            </Button>
+          </>
+        ) : a.notePatientId ? (
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+            {onOpenPatient ? (
+              <button type="button" className="font-medium text-primary underline-offset-2 hover:underline" onClick={() => onOpenPatient(a.notePatientId!)}>
+                {a.notePatientName ?? "Karta pacjenta"}
+              </button>
+            ) : (
+              <span className="font-medium">{a.notePatientName}</span>
+            )}
+            {canEdit && (
+              <>
+                <button type="button" className="text-xs text-primary underline-offset-2 hover:underline" disabled={busy} onClick={() => setPickingPatient(true)}>
+                  Zmień
+                </button>
+                <button type="button" className="text-xs text-destructive underline-offset-2 hover:underline" disabled={busy} onClick={() => setNotePatient(null)}>
+                  Odepnij
+                </button>
+              </>
+            )}
+          </div>
+        ) : canEdit ? (
+          <Button size="sm" variant="outline" disabled={busy} onClick={() => setPickingPatient(true)} data-testid="note-pick-patient">
+            + Wybierz pacjenta
+          </Button>
+        ) : (
+          <p className="text-muted-foreground">Nie wybrano</p>
+        )}
+      </section>
 
       {canEdit ? (
         <>

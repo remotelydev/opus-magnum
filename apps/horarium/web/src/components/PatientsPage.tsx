@@ -15,6 +15,7 @@ import { PatientHistory } from "./PatientHistory.tsx";
 import { PatientNote } from "./PatientNote.tsx";
 import { PatientPrint } from "./PatientPrint.tsx";
 import { PhoneConsultationForm, PhoneConsultationItem } from "./PhoneConsultations.tsx";
+import { CalendarNoteItem } from "./CalendarNoteItem.tsx";
 import { VisitHistory } from "./VisitHistory.tsx";
 import { splitVisits } from "../lib/visits.ts";
 import { SmsLog } from "./SmsLog.tsx";
@@ -556,8 +557,17 @@ function PatientCardView({
         />
       ),
   }));
+  // Calendar notes about the patient (a remote check-up): among the visits, ahead or earlier, in the note's colour.
+  const notes = card.calendarNotes ?? [];
+  const noteEntry = (n: Appointment) => ({
+    at: n.startsAt,
+    key: `note-${n.id}`,
+    node: <CalendarNoteItem note={n} staff={staff} sites={sites} onOpen={onOpenDay} />,
+  });
+  const notesAhead = notes.filter((n) => Date.parse(n.endsAt) > now).map(noteEntry);
+  const notesBefore = notes.filter((n) => Date.parse(n.endsAt) <= now).map(noteEntry);
   const visitList = (list: Appointment[]) => (
-    <VisitHistory visits={list} staff={staff} sites={sites} onOpenVisit={onOpenDay} />
+    <VisitHistory visits={list} staff={staff} sites={sites} onOpenVisit={onOpenDay} extra={notesAhead} order="soonest" />
   );
 
   if (card.mergedIntoId) return <p className="text-sm text-muted-foreground">Ta karta jest scalona z inną. Otwieram kartę pacjenta…</p>;
@@ -750,7 +760,7 @@ function PatientCardView({
           />
           <section className="space-y-2" data-testid="upcoming-visits">
             <h2 className="text-[15px] font-semibold">Nadchodzące wizyty</h2>
-            {upcoming.length ? visitList(upcoming) : <p className="text-sm text-muted-foreground">Brak.</p>}
+            {upcoming.length || notesAhead.length ? visitList(upcoming) : <p className="text-sm text-muted-foreground">Brak.</p>}
           </section>
         </aside>
         {/* "Plan leczenia" in the main column, the medical panel staying beside it. */}
@@ -806,6 +816,7 @@ function PatientCardView({
               <h2 className="text-[15px] font-semibold">
                 Wcześniejsze wizyty ({past.length})
                 {calls.length > 0 && <span className="font-normal text-muted-foreground"> · porady telefoniczne ({calls.length})</span>}
+                {notesBefore.length > 0 && <span className="font-normal text-muted-foreground"> · notatki w grafiku ({notesBefore.length})</span>}
               </h2>
               {phoneForm !== "new" && (
                 <Button size="sm" variant="outline" onClick={() => setPhoneForm("new")} data-testid="add-phone-consultation">
@@ -822,8 +833,8 @@ function PatientCardView({
                 onSaved={phoneSaved}
               />
             )}
-            {past.length || calls.length ? (
-              <VisitHistory visits={past} staff={staff} sites={sites} onOpenVisit={onOpenDay} extra={callEntries} />
+            {past.length || calls.length || notesBefore.length ? (
+              <VisitHistory visits={past} staff={staff} sites={sites} onOpenVisit={onOpenDay} extra={[...callEntries, ...notesBefore]} />
             ) : (
               <p className="text-sm text-muted-foreground">Brak.</p>
             )}

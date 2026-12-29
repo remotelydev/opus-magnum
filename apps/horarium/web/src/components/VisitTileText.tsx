@@ -1,4 +1,4 @@
-import { ChatBubbleLeftIcon, LockClosedIcon, PencilIcon } from "@heroicons/react/16/solid";
+import { ChatBubbleLeftIcon, LockClosedIcon, PencilIcon, UserIcon } from "@heroicons/react/16/solid";
 import { SMS_REMINDER_LABEL, SMS_REMINDER_MARK, type Appointment } from "../lib/api.ts";
 import { siteColor } from "../lib/sites.ts";
 import { formatMinutes } from "../lib/time.ts";
@@ -58,6 +58,12 @@ export function VisitTileText({
           {time}
           <span className="sr-only">Notatka</span>
         </span>
+        {a.notePatientName && (
+          <span className="flex items-center gap-1 font-semibold" data-testid="note-tile-patient">
+            <UserIcon className="size-3 shrink-0 opacity-70" aria-hidden="true" />
+            <span className="min-w-0 truncate">{a.notePatientName}</span>
+          </span>
+        )}
         <span className="block whitespace-pre-line font-medium">{label}</span>
       </span>
     );

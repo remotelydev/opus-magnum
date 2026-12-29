@@ -126,7 +126,10 @@ export function VisitPeekCard({ ref, staffName, siteName }: CardProps) {
       {block ? (
         a.notes?.trim() && <p className="mt-1 whitespace-pre-line break-words">{a.notes.trim()}</p>
       ) : note ? (
-        <p className="mt-1 whitespace-pre-line break-words">{appointmentLabel(a)}</p>
+        <>
+          {a.notePatientName && <p className="mt-1 text-sm font-semibold">{a.notePatientName}</p>}
+          <p className="mt-1 whitespace-pre-line break-words">{appointmentLabel(a)}</p>
+        </>
       ) : (
         <>
           {a.notes?.trim() && <Field label="Notatka">{a.notes}</Field>}
