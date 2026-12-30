@@ -124,6 +124,44 @@ async function checkBookingSite(page: Page) {
   const chosen = await select.inputValue();
   if (chosen !== "turek") problems.push(`booking site: Friday 10:00 in the Turek week is booked in "${chosen}", not Turek`);
   await page.getByTestId("site-mismatch").waitFor({ timeout: 5_000 }).catch(() => problems.push("booking site: no warning that the schedule says Poddębice"));
+  await checkServicePicker(page);
+}
+
+/**
+ * The service field of the booking form takes typing: the list narrows, Enter picks, and Escape closes only the
+ * list, not the form (30.12.2026, the price list is too long to scroll through). The list must fit on screen.
+ */
+async function checkServicePicker(page: Page) {
+  const field = page.locator("input#b-service");
+  await field.waitFor({ timeout: 5_000 });
+  await field.click();
+  // "z" first: it starts names in several groups, which once left headings with no options under them.
+  await field.pressSequentially("z");
+  await page.keyboard.press("Backspace");
+  await field.pressSequentially("ekstr");
+  const listbox = page.getByRole("listbox");
+  await listbox.waitFor({ timeout: 5_000 });
+  const { names, inside, bareHeadings } = await listbox.evaluate((list) => {
+    const r = list.getBoundingClientRect();
+    const rows = [...list.children];
+    return {
+      names: [...list.querySelectorAll("[role=option]")].map((o) => (o as HTMLElement).innerText),
+      inside: r.top >= 0 && r.bottom <= window.innerHeight && r.height > 0,
+      bareHeadings: rows.filter((row, i) => row.getAttribute("role") === "presentation" && rows[i + 1]?.getAttribute("role") !== "option").length,
+    };
+  });
+  if (!inside) problems.push("service picker: the list is cut off by the screen");
+  if (bareHeadings) problems.push(`service picker: ${bareHeadings} group headings with no options under them`);
+  const fits = names.filter((n) => /ekstr/i.test(n));
+  if (fits.length === 0 || fits.length !== names.length - 1) problems.push(`service picker: typing "ekstr" lists ${JSON.stringify(names)}`);
+  await page.keyboard.press("Enter");
+  const picked = await field.inputValue();
+  if (!/ekstr/i.test(picked)) problems.push(`service picker: Enter after "ekstr" picked "${picked}"`);
+  await field.click();
+  await listbox.waitFor({ timeout: 5_000 });
+  await page.keyboard.press("Escape");
+  if (!(await field.isVisible())) problems.push("service picker: Escape closed the booking form, not just the list");
+  if (await listbox.isVisible()) problems.push("service picker: Escape left the list open");
   await page.keyboard.press("Escape");
 }
 
@@ -165,4 +203,4 @@ try {
   await browser.close();
 }
 assert.deepEqual(problems, []);
-console.log(`smoke: ${SCREENS.length} screens at 2 sizes, the calendar tiles and the booking clinic are fine`);
+console.log(`smoke: ${SCREENS.length} screens at 2 sizes, the calendar tiles, the booking clinic and the service picker are fine`);
