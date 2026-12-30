@@ -196,9 +196,11 @@ interface StaffPick {
 
 /**
  * Who the bot may offer at a site for this kind of visit: ticked "bot proponuje" on "Pracownicy", active. Nobody
- * marked "tylko wizyty specjalistyczne" for an ordinary visit; only people with specialties for a specialist one.
+ * marked "tylko wizyty specjalistyczne" is proposed for an ordinary visit; only people with specialties for a
+ * specialist one. `booking`: the caller already picked a time, and that split is not checked again: Horarium
+ * takes the booking, only the bot must not propose such a doctor (Bartosz, 30.12).
  */
-async function offeredStaff(db: Db, site: string, kind: VisitKind, staffId?: number): Promise<StaffPick[]> {
+async function offeredStaff(db: Db, site: string, kind: VisitKind, staffId?: number, booking = false): Promise<StaffPick[]> {
   const { rows } = await db.query(
     `SELECT st.id, st.name, st.kind = 'calendar' AS calendar, st.specialties
        FROM staff st JOIN staff_sites ss ON ss.staff_id = st.id AND ss.site_id = $1
@@ -206,10 +208,10 @@ async function offeredStaff(db: Db, site: string, kind: VisitKind, staffId?: num
         AND CASE WHEN $2 = 'higienizacja'
                  THEN st.kind = 'calendar' OR coalesce(st.title, '') ILIKE 'higien%' OR st.name ILIKE 'hig.%'
                  ELSE st.kind = 'person' AND coalesce(st.title, '') NOT ILIKE 'higien%' AND st.name NOT ILIKE 'hig.%'
-                      AND CASE WHEN $2 = 'specjalistyczna' THEN coalesce(st.specialties, '') <> '' ELSE NOT st.bot_specialist_only END
+                      AND ($4 OR CASE WHEN $2 = 'specjalistyczna' THEN coalesce(st.specialties, '') <> '' ELSE NOT st.bot_specialist_only END)
              END
       ORDER BY st.sort_order, st.name`,
-    [site, kind, staffId ?? null],
+    [site, kind, staffId ?? null, booking],
   );
   return rows;
 }
@@ -358,9 +360,9 @@ async function siteSpecialists(db: Db, site: string) {
   }));
 }
 
-/** Whether the bot may still book this person at this time: offered, at work then, nothing else there. */
+/** Whether the bot may still book this person at this time: offered by the bot, at work then, nothing else there. */
 async function stillFree(db: Db, site: string, kind: VisitKind, staffId: number, start: number, end: number): Promise<boolean> {
-  const staff = await offeredStaff(db, site, kind, staffId);
+  const staff = await offeredStaff(db, site, kind, staffId, true);
   if (!staff.length) return false;
   const day = 24 * 60 * MINUTE;
   const windows = await workWindows(db, site, staff, start - day, end + day);
