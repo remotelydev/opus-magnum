@@ -19,15 +19,20 @@ import type { SendSms } from "./sms.js";
 const MINUTE = 60_000;
 const STEP_MINUTES = 15;
 /** How far ahead the bot looks for a free time (hygiene is booked further out). */
-const HORIZON_DAYS = { wizyta: 28, higienizacja: 56 } as const;
+const HORIZON_DAYS = { wizyta: 28, higienizacja: 56, specjalistyczna: 56 } as const;
 /** No time sooner than this after the call: reception has to see the request first. */
 export const LEAD_MINUTES = 120;
 /** Working days (Monday to Friday, not a public holiday) left free between the call and the first time offered. */
 export const BUFFER_WORKDAYS = 1;
-export const VISIT_KINDS = ["wizyta", "higienizacja"] as const;
+/**
+ * wizyta: an ordinary visit at a dentist; higienizacja: hygiene; specjalistyczna: a visit in a doctor's field
+ * (implants, orthodontics, ...), only with someone who has specialties entered on "Pracownicy". A doctor marked
+ * "tylko wizyty specjalistyczne" is offered only for the last kind.
+ */
+export const VISIT_KINDS = ["wizyta", "higienizacja", "specjalistyczna"] as const;
 export type VisitKind = (typeof VISIT_KINDS)[number];
 /** Length of a visit the bot books, until a service is chosen at the desk. */
-export const DEFAULT_MINUTES: Record<VisitKind, number> = { wizyta: 30, higienizacja: 60 };
+export const DEFAULT_MINUTES: Record<VisitKind, number> = { wizyta: 30, higienizacja: 60, specjalistyczna: 30 };
 export const DAY_PARTS = ["rano", "poludnie", "popoludnie"] as const;
 export type DayPart = (typeof DAY_PARTS)[number];
 /** Start and end hour of each part of the day; the whole visit must fit in it. */
@@ -38,6 +43,13 @@ export const PREFERRED_MAX = 80;
 export const NAME_MAX = 80;
 /** Handled requests stay on the list this long. */
 const HANDLED_DAYS = 30;
+
+/** The note on a tentative visit the bot books. */
+const BOT_NOTES: Record<VisitKind, string> = {
+  wizyta: "Zgłoszenie od bota",
+  higienizacja: "Higienizacja (zgłoszenie od bota)",
+  specjalistyczna: "Wizyta specjalistyczna (zgłoszenie od bota)",
+};
 
 export interface Window {
   staffId: number;
@@ -179,17 +191,23 @@ interface StaffPick {
   id: number;
   name: string;
   calendar: boolean;
+  specialties: string | null;
 }
 
-/** Who the bot may offer at a site for this kind of visit: ticked "bot proponuje" on "Pracownicy", active. */
+/**
+ * Who the bot may offer at a site for this kind of visit: ticked "bot proponuje" on "Pracownicy", active. Nobody
+ * marked "tylko wizyty specjalistyczne" for an ordinary visit; only people with specialties for a specialist one.
+ */
 async function offeredStaff(db: Db, site: string, kind: VisitKind, staffId?: number): Promise<StaffPick[]> {
   const { rows } = await db.query(
-    `SELECT st.id, st.name, st.kind = 'calendar' AS calendar
+    `SELECT st.id, st.name, st.kind = 'calendar' AS calendar, st.specialties
        FROM staff st JOIN staff_sites ss ON ss.staff_id = st.id AND ss.site_id = $1
       WHERE st.active AND st.bot_offers AND ($3::int IS NULL OR st.id = $3)
         AND CASE WHEN $2 = 'higienizacja'
                  THEN st.kind = 'calendar' OR coalesce(st.title, '') ILIKE 'higien%' OR st.name ILIKE 'hig.%'
-                 ELSE st.kind = 'person' AND coalesce(st.title, '') NOT ILIKE 'higien%' AND st.name NOT ILIKE 'hig.%' END
+                 ELSE st.kind = 'person' AND coalesce(st.title, '') NOT ILIKE 'higien%' AND st.name NOT ILIKE 'hig.%'
+                      AND CASE WHEN $2 = 'specjalistyczna' THEN coalesce(st.specialties, '') <> '' ELSE NOT st.bot_specialist_only END
+             END
       ORDER BY st.sort_order, st.name`,
     [site, kind, staffId ?? null],
   );
@@ -319,6 +337,27 @@ export async function findFreeSlots(db: Db, q: FreeSlotQuery, now = Date.now()) 
   }));
 }
 
+/**
+ * Everyone at the site with specialties entered, so the bot can say who does implants or orthodontics. staffId
+ * only for those it may offer (then with kind "specjalistyczna"); for the others reception arranges the time.
+ * onlySpecialist: the bot never books them for an ordinary visit.
+ */
+async function siteSpecialists(db: Db, site: string) {
+  const { rows } = await db.query<{ id: number; name: string; specialties: string; bot_offers: boolean; bot_specialist_only: boolean }>(
+    `SELECT st.id, st.name, st.specialties, st.bot_offers, st.bot_specialist_only
+       FROM staff st JOIN staff_sites ss ON ss.staff_id = st.id AND ss.site_id = $1
+      WHERE st.active AND st.kind = 'person' AND coalesce(st.specialties, '') <> ''
+      ORDER BY st.sort_order, st.name`,
+    [site],
+  );
+  return rows.map((r) => ({
+    name: spokenName(r.name),
+    specialties: r.specialties,
+    ...(r.bot_offers ? { staffId: r.id } : {}),
+    ...(r.bot_specialist_only ? { onlySpecialist: true } : {}),
+  }));
+}
+
 /** Whether the bot may still book this person at this time: offered, at work then, nothing else there. */
 async function stillFree(db: Db, site: string, kind: VisitKind, staffId: number, start: number, end: number): Promise<boolean> {
   const staff = await offeredStaff(db, site, kind, staffId);
@@ -401,10 +440,18 @@ export function registerBot(app: FastifyInstance, db: Db, opts: BotOptions) {
       const site = (await db.query("SELECT name FROM sites WHERE id = $1", [req.query.site])).rows[0];
       if (!site) return reply.code(404).send({ error: "unknown site" });
       const kind = req.query.kind ?? "wizyta";
-      const [slots, people] = await Promise.all([findFreeSlots(db, req.query), offeredStaff(db, req.query.site, kind)]);
+      const [slots, people, specialists] = await Promise.all([
+        findFreeSlots(db, req.query),
+        offeredStaff(db, req.query.site, kind),
+        siteSpecialists(db, req.query.site),
+      ]);
       // Everyone the bot may offer here, so it can ask for a named doctor instead of guessing from the slots.
-      const staff = people.map((p) => ({ staffId: p.id, name: kind === "higienizacja" && p.calendar ? "higienistka" : spokenName(p.name) }));
-      return { site: site.name, slots, staff, stale: false };
+      const staff = people.map((p) => ({
+        staffId: p.id,
+        name: kind === "higienizacja" && p.calendar ? "higienistka" : spokenName(p.name),
+        ...(p.specialties ? { specialties: p.specialties } : {}),
+      }));
+      return { site: site.name, slots, staff, specialists, stale: false };
     },
   );
 
@@ -457,7 +504,7 @@ export function registerBot(app: FastifyInstance, db: Db, opts: BotOptions) {
             const { rows } = await db.query<{ id: number }>(
               `INSERT INTO appointments (site_id, staff_id, patient_id, title, starts_at, ends_at, status, source, notes)
                VALUES ($1, $2, $3, $4, $5, $6, 'tentative', 'bot', $7) RETURNING id`,
-              [b.site, b.staffId, patientId, patientId ? null : `${name}, ${phone}`, new Date(start), new Date(end), kind === "higienizacja" ? "Higienizacja (zgłoszenie od bota)" : "Zgłoszenie od bota"],
+              [b.site, b.staffId, patientId, patientId ? null : `${name}, ${phone}`, new Date(start), new Date(end), BOT_NOTES[kind]],
             );
             appointmentId = rows[0].id;
             await audit(db, null, "appointment.create", "appointment", appointmentId, {

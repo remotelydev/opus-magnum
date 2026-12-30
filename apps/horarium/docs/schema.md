@@ -41,7 +41,7 @@ Relations between tables: [database.md](database.md).
 - **sms_reminder_settings**: id boolean, enabled boolean, window_start time without time zone, window_end time without time zone, no_reply text, updated_at timestamp with time zone, test_phones text[], remind_at time without time zone, cancel_at time without time zone
 - **sms_reminders**: id integer, appointment_id integer, starts_at timestamp with time zone, phone text, status text, reason text, attempts smallint, sent_at timestamp with time zone, replied_at timestamp with time zone, handled_by integer, handled_at timestamp with time zone, created_at timestamp with time zone, updated_at timestamp with time zone
 - **sms_texts**: key text, body text, updated_at timestamp with time zone
-- **staff**: id integer, name text, kind text, active boolean, sort_order integer, title text, phone text, email text, color text, bot_offers boolean
+- **staff**: id integer, name text, kind text, active boolean, sort_order integer, title text, phone text, email text, color text, bot_offers boolean, specialties text, bot_specialist_only boolean
 - **staff_commissions**: staff_id integer, rate numeric(5,2), updated_by integer, updated_at timestamp with time zone
 - **staff_sites**: staff_id integer, site_id text
 - **treatment_plan_contacts**: id integer, plan_id integer, at timestamp with time zone, user_id integer, channel text, outcome text, note text, next_contact_on date

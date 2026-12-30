@@ -151,6 +151,10 @@ export interface Staff {
   color: string | null;
   /** The reception bot may offer this person's free times ("Bot proponuje terminy"). */
   botOffers?: boolean;
+  /** What the bot tells callers this person specialises in, e.g. "implantologia, protetyka". */
+  specialties?: string | null;
+  /** The bot offers this person only for specialist visits, never for an ordinary one. */
+  botSpecialistOnly?: boolean;
   sites: string[];
 }
 export type StaffInput = Omit<Staff, "id">;

@@ -6,7 +6,8 @@ import { findLocation, type AppConfig } from "./config.js";
 export const TICKET_CATEGORIES = ["book", "callback", "other"] as const;
 export type TicketCategory = (typeof TICKET_CATEGORIES)[number];
 
-export const VISIT_KINDS = ["wizyta", "higienizacja"] as const;
+/** wizyta: an ordinary visit; higienizacja: hygiene; specjalistyczna: a visit in a doctor's field (implants, ...). */
+export const VISIT_KINDS = ["wizyta", "higienizacja", "specjalistyczna"] as const;
 export type VisitKind = (typeof VISIT_KINDS)[number];
 
 export const SLOT_MAX_LENGTH = 80;

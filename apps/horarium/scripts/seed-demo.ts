@@ -1010,6 +1010,27 @@ async function demoSmsReminders(client: Pick<Db, "query">) {
 }
 
 /**
+ * What the demo doctors specialise in, for the reception bot ("Specjalizacje" on "Pracownicy"), and one implant
+ * surgeon the bot books only for specialist visits, like the clinic's own (migration 050). Only fills empty fields,
+ * so it also updates an older demo database.
+ */
+async function demoSpecialists(db: Db) {
+  const fields: Record<string, string> = {
+    "lekarz dentysta, endodonta": "endodoncja",
+    "lekarz dentysta, ortodonta": "ortodoncja",
+    "lekarz dentysta, chirurg": "chirurgia stomatologiczna",
+    "lekarz dentysta, protetyk": "protetyka",
+    "lekarz dentysta, periodontolog": "periodontologia",
+    "lekarz dentysta, stomatologia dziecięca": "stomatologia dziecięca",
+    "lekarz dentysta, implantolog": "chirurgia stomatologiczna, implantologia, protetyka",
+  };
+  for (const [title, specialties] of Object.entries(fields)) {
+    await db.query("UPDATE staff SET specialties = $2 WHERE title = $1 AND specialties IS NULL", [title, specialties]);
+  }
+  await db.query("UPDATE staff SET bot_offers = true, bot_specialist_only = true WHERE name = 'lek. dent. Daniel Krajewski' AND NOT bot_specialist_only");
+}
+
+/**
  * What the reception bot leaves after a few calls: two bookings at free times (tentative visits in the
  * calendar, one for a known patient and one for a new caller), a hygiene booking, an urgent callback, another
  * matter, and one already handled. Only once; also ticks "Bot proponuje terminy" on an older demo database.
@@ -1166,6 +1187,7 @@ try {
       await demoLogins(db);
       await demoVisitStories(db);
       await demoSmsReminders(db);
+      await demoSpecialists(db);
       await demoBotRequests(db);
       await demoPatientNotes(db);
       await demoScheduleNotes(db);
@@ -1203,6 +1225,7 @@ try {
   await demoLogins(db);
   await demoVisitStories(db);
   await demoSmsReminders(db);
+  await demoSpecialists(db);
   await demoBotRequests(db);
   await demoPatientNotes(db);
   await demoScheduleNotes(db);

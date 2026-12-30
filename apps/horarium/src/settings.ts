@@ -50,6 +50,8 @@ const STAFF_COLUMNS = {
   sortOrder: "sort_order",
   color: "color",
   botOffers: "bot_offers",
+  specialties: "specialties",
+  botSpecialistOnly: "bot_specialist_only",
 } as const;
 
 /** Column colours for new people, in order; the same list migration 003 gave existing staff. */
@@ -68,6 +70,8 @@ type StaffBody = Partial<{
   sortOrder: number;
   color: string;
   botOffers: boolean;
+  specialties: string | null;
+  botSpecialistOnly: boolean;
   sites: string[];
 }>;
 
@@ -81,12 +85,14 @@ const staffProps = {
   sortOrder: { type: "integer" },
   color: { type: "string", pattern: "^#[0-9a-fA-F]{6}$" },
   botOffers: { type: "boolean" },
+  specialties: { type: ["string", "null"], maxLength: 200 },
+  botSpecialistOnly: { type: "boolean" },
   sites: { type: "array", items: { type: "string" }, minItems: 1, uniqueItems: true },
 } as const;
 
 function cleanStaff(body: StaffBody): StaffBody {
   const out = { ...body };
-  for (const key of ["title", "phone", "email"] as const) {
+  for (const key of ["title", "phone", "email", "specialties"] as const) {
     if (typeof out[key] === "string") out[key] = out[key]!.trim() || null;
   }
   if (typeof out.name === "string") {
@@ -99,6 +105,7 @@ function cleanStaff(body: StaffBody): StaffBody {
 
 const STAFF_SELECT = `
   SELECT st.id, st.name, st.kind, st.title, st.phone, st.email, st.active, st.sort_order, st.color, st.bot_offers,
+         st.specialties, st.bot_specialist_only,
          COALESCE(array_agg(ss.site_id ORDER BY ss.site_id) FILTER (WHERE ss.site_id IS NOT NULL), '{}') AS sites
     FROM staff st LEFT JOIN staff_sites ss ON ss.staff_id = st.id`;
 
@@ -115,6 +122,9 @@ function staffRow(r: Record<string, unknown>) {
     color: r.color ?? null,
     // The reception bot may offer this person's free times ("Bot proponuje terminy").
     botOffers: r.bot_offers ?? false,
+    // What the bot tells callers this person specialises in, and whether it offers them only for specialist visits.
+    specialties: r.specialties ?? null,
+    botSpecialistOnly: r.bot_specialist_only ?? false,
     sites: r.sites,
   };
 }

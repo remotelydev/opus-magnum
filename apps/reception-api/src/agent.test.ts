@@ -100,6 +100,21 @@ describe("agent tools", () => {
     assert.equal(ask({ time: "13:00" }).time, undefined);
   });
 
+  it("a specialist visit goes to Horarium as its own kind, in the query and in the ticket", () => {
+    assert.equal(ask({ kind: "specjalistyczna", doctor: "6" }).kind, "specjalistyczna");
+    const pick = { name: "Jan Wilk", phone: "605000111", slot: "wt 05.01 9:00, Bartosz Matusiak", start: "2027-01-05T08:00:00.000Z", staffId: 6, kind: "specjalistyczna" };
+    assert.equal(buildTicket(config, agentTicketBody("turek", pick)).kind, "specjalistyczna");
+  });
+
+  it("the prompt names specialists only from Horarium's list and keeps specialist-only doctors off ordinary visits", () => {
+    const prompt = agentPrompt(config, turek);
+    assert.match(prompt, /# Specjaliści/);
+    assert.match(prompt, /O specjalizacjach mów tylko na podstawie tej listy, nie zgaduj/);
+    assert.match(prompt, /kind = "specjalistyczna"/);
+    assert.match(prompt, /"onlySpecialist" = true przyjmuje tylko wizyty specjalistyczne/);
+    assert.match(prompt, /Nigdy nie zapisuj do niego zwykłej wizyty/);
+  });
+
   it("takes the day and month as the next such day, never a past one and at most a year ahead", () => {
     assert.equal(ask({ from: "2026-12-26" }).from, "2026-12-26");
     assert.equal(ask({ from: "2026-12-25" }).from, "2027-12-25");
