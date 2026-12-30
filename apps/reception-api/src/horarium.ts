@@ -92,7 +92,14 @@ export async function horariumFreeSlots(
   site: string,
   query: FreeSlotQuery,
   fetchImpl?: typeof fetch,
-): Promise<{ site: string; slots: FreeSlot[]; staff?: { staffId: number; name: string }[]; stale: boolean }> {
+): Promise<{
+  site: string;
+  slots: FreeSlot[];
+  staff?: { staffId: number; name: string; specialties?: string }[];
+  /** Everyone at the site with specialties; staffId only for those the bot may offer (kind "specjalistyczna"). */
+  specialists?: { name: string; specialties: string; staffId?: number; onlySpecialist?: true }[];
+  stale: boolean;
+}> {
   const params = new URLSearchParams({ site });
   for (const [key, value] of Object.entries(query)) {
     if (value !== undefined) {

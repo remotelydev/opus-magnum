@@ -110,6 +110,8 @@ export function StaffPage({ onOpenSchedule }: { onOpenSchedule: (staffId: number
                     </div>
                     <div className="text-xs text-muted-foreground">
                       {s.kind === "calendar" ? "kalendarz (nie osoba)" : s.title || "—"}
+                      {s.specialties && ` · ${s.specialties}`}
+                      {s.botOffers && s.botSpecialistOnly && " · bot: tylko wizyty specjalistyczne"}
                     </div>
                     {/* Phones: the columns hidden on the right, folded under the name. */}
                     <div className="text-xs text-muted-foreground sm:hidden">
@@ -175,6 +177,8 @@ function StaffForm({
     phone: start.phone ?? "",
     email: start.email ?? "",
     botOffers: start.botOffers ?? false,
+    specialties: start.specialties ?? "",
+    botSpecialistOnly: start.botSpecialistOnly ?? false,
   });
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -195,6 +199,8 @@ function StaffForm({
       sortOrder: form.sortOrder,
       sites: form.sites,
       botOffers: form.botOffers,
+      specialties: form.specialties.trim() || null,
+      botSpecialistOnly: form.botSpecialistOnly,
       ...(form.color ? { color: form.color } : {}),
     };
     setBusy(true);
@@ -244,6 +250,18 @@ function StaffForm({
             <Input id="st-email" type="email" value={form.email} onChange={(e) => set("email", e.target.value)} />
           </div>
         </div>
+        {form.kind === "person" && (
+          <div className="space-y-1">
+            <Label htmlFor="st-specialties">Specjalizacje (mówi o nich Recepcja AI)</Label>
+            <Input
+              id="st-specialties"
+              placeholder="np. implantologia, protetyka"
+              value={form.specialties}
+              onChange={(e) => set("specialties", e.target.value)}
+              maxLength={200}
+            />
+          </div>
+        )}
         <fieldset className="space-y-1">
           <legend className="text-xs font-medium text-muted-foreground">Placówki</legend>
           <div className="flex gap-4 text-sm">
@@ -289,6 +307,17 @@ function StaffForm({
             <input type="checkbox" checked={form.botOffers} onChange={(e) => set("botOffers", e.target.checked)} data-testid="staff-bot-offers" />
             Bot proponuje terminy
           </label>
+          {form.kind === "person" && form.botOffers && (
+            <label className="flex items-center gap-2" title="Recepcja AI nie zapisuje do tej osoby zwykłych wizyt (przegląd, plomba), tylko wizyty z jej specjalizacji">
+              <input
+                type="checkbox"
+                checked={form.botSpecialistOnly}
+                onChange={(e) => set("botSpecialistOnly", e.target.checked)}
+                data-testid="staff-bot-specialist-only"
+              />
+              Tylko wizyty specjalistyczne
+            </label>
+          )}
           <label className="ml-auto flex items-center gap-2 text-xs text-muted-foreground">
             Kolejność kolumn
             <span className="w-16">

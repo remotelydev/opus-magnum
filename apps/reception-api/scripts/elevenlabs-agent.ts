@@ -17,7 +17,7 @@ import {
 import { findLocation, loadConfig } from "../src/config.js";
 import { toVoiceLocation } from "../src/script.js";
 import { loadLocalEnv } from "../src/env.js";
-import { NAME_MAX_LENGTH, SLOT_MAX_LENGTH } from "../src/ticket.js";
+import { NAME_MAX_LENGTH, SLOT_MAX_LENGTH, VISIT_KINDS } from "../src/ticket.js";
 
 loadLocalEnv();
 
@@ -107,7 +107,7 @@ const availabilityTool = {
   type: "webhook",
   name: AVAILABILITY_TOOL,
   description:
-    "Podaje najbliższe wolne terminy u dentystów albo higienistek w tym gabinecie, prosto z kalendarza kliniki. Każdy termin ma label (dzień i godzina), staff (osoba), start i staffId. Lista staff podaje wszystkich lekarzy, u których można proponować terminy (staffId i imię). Recepcja potwierdza termin.",
+    "Podaje najbliższe wolne terminy u dentystów albo higienistek w tym gabinecie, prosto z kalendarza kliniki. Każdy termin ma label (dzień i godzina), staff (osoba), start i staffId. Lista staff podaje wszystkich lekarzy, u których można proponować terminy (staffId i imię). Lista specialists podaje lekarzy specjalistów i ich specjalizacje. Recepcja potwierdza termin.",
   response_timeout_secs: 10,
   // The caller heard 3-5 s of silence on turns with a tool call in the 9.12 tests; speak first.
   pre_tool_speech: "force",
@@ -119,8 +119,8 @@ const availabilityTool = {
       properties: {
         kind: {
           type: "string",
-          enum: ["wizyta", "higienizacja"],
-          description: "wizyta = dentysta, higienizacja = higienistka (skaling, piaskowanie).",
+          enum: [...VISIT_KINDS],
+          description: "wizyta = zwykła wizyta u dentysty, higienizacja = higienistka (skaling, piaskowanie), specjalistyczna = wizyta u specjalisty z listy specialists (np. implanty, ortodoncja).",
         },
         part: {
           type: "string",
@@ -189,7 +189,7 @@ const ticketTool = {
         },
         kind: {
           type: "string",
-          enum: ["wizyta", "higienizacja"],
+          enum: [...VISIT_KINDS],
           description: "Rodzaj wizyty, ten sam co w zapytaniu o wolne terminy.",
         },
       },

@@ -1,5 +1,6 @@
 // The reception bot on the clinic server: free times, its requests, the tentative visit and reception's list.
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { after, before, describe, test } from "node:test";
 import type { FastifyInstance } from "fastify";
 import { buildApp } from "./app.js";
@@ -271,6 +272,47 @@ describe("reception bot", { skip: TEST_DATABASE_URL ? false : "TEST_DATABASE_URL
     assert.equal(callback.status, 201);
     assert.equal((await bot("POST", "/api/bot/requests", { site: "turek", category: "other", name: "Ewa", phone: "12" })).status, 400);
   });
+  test("specialists: who does what, and a specialist-only doctor gets no ordinary visit", async () => {
+    const person = async (name: string, botOffers: boolean, specialties: string | null = null) => {
+      const id = (await db.query("INSERT INTO staff (name, title, bot_offers, specialties) VALUES ($1, 'lekarz dentysta', $2, $3) RETURNING id", [name, botOffers, specialties])).rows[0].id;
+      await db.query("INSERT INTO staff_sites VALUES ($1, 'poddebice')", [id]);
+      await db.query("INSERT INTO schedules (staff_id, site_id, starts_at, ends_at) VALUES ($1, 'poddebice', $2, $3)", [id, workStart, new Date(workStart.getTime() + 6 * 60 * MIN)]);
+      return id;
+    };
+    await db.query("DELETE FROM opening_exceptions WHERE site_id = 'poddebice'"); // the closed days of the test above
+    const general = await person("lek. dent. Ola Pik", true);
+    const matusiak = await person("lek. dent. Bartosz Matusiak", true);
+    const ortho = await person("lek. dent. Ida Rak", false, "ortodoncja");
+    // Migration 050 fills in the clinic's specialists by name (run again here, after they exist).
+    await db.query(readFileSync(new URL("../migrations/050_staff_specialties.sql", import.meta.url), "utf8"));
+    const row = (await db.query("SELECT specialties, bot_specialist_only FROM staff WHERE id = $1", [matusiak])).rows[0];
+    assert.deepEqual(row, { specialties: "chirurgia stomatologiczna, implantologia, protetyka", bot_specialist_only: true });
+
+    const ordinary = await bot("GET", "/api/bot/free-slots?site=poddebice&limit=10");
+    const ordinaryIds = ordinary.body.slots.map((s: { staffId: number }) => s.staffId);
+    assert.ok(ordinaryIds.includes(general) && !ordinaryIds.includes(matusiak));
+    assert.ok(!ordinary.body.staff.some((s: { staffId: number }) => s.staffId === matusiak));
+    assert.deepEqual((await bot("GET", `/api/bot/free-slots?site=poddebice&staffId=${matusiak}`)).body.slots, []);
+
+    const special = await bot("GET", "/api/bot/free-slots?site=poddebice&kind=specjalistyczna&limit=10");
+    assert.deepEqual([...new Set(special.body.slots.map((s: { staffId: number }) => s.staffId))], [matusiak]);
+    assert.deepEqual(special.body.staff, [{ staffId: matusiak, name: "Bartosz Matusiak", specialties: "chirurgia stomatologiczna, implantologia, protetyka" }]);
+    // Who does what, also those reception books itself (no staffId).
+    assert.deepEqual(special.body.specialists, [
+      { name: "Bartosz Matusiak", specialties: "chirurgia stomatologiczna, implantologia, protetyka", staffId: matusiak, onlySpecialist: true },
+      { name: "Ida Rak", specialties: "ortodoncja" },
+    ]);
+    assert.ok(ortho);
+
+    const start = new Date(workStart.getTime() + 60 * MIN).toISOString();
+    const asOrdinary = await bot("POST", "/api/bot/requests", { site: "poddebice", category: "book", name: "Jan Wilk", phone: "605000111", start, staffId: matusiak });
+    assert.equal(asOrdinary.body.tentative, false);
+    const asSpecial = await bot("POST", "/api/bot/requests", { site: "poddebice", category: "book", name: "Jan Wilk", phone: "605000111", start, staffId: matusiak, kind: "specjalistyczna" });
+    assert.equal(asSpecial.body.tentative, true);
+    const note = (await db.query("SELECT notes FROM appointments WHERE staff_id = $1 AND status = 'tentative'", [matusiak])).rows[0].notes;
+    assert.equal(note, "Wizyta specjalistyczna (zgłoszenie od bota)");
+  });
+
   test("the caller hears their own visits and can cancel one; reception gets a note", async () => {
     const start = new Date(workStart.getTime() + 5 * 60 * MIN);
     const mine = await desk("POST", "/api/appointments", { siteId: "turek", staffId: dentist, patientId: anna, startsAt: start.toISOString(), endsAt: new Date(start.getTime() + 30 * MIN).toISOString() });
