@@ -3,6 +3,7 @@
 import assert from "node:assert/strict";
 import { chromium, type Page } from "playwright";
 import { currentStep, totpCode } from "../../../apps/horarium/src/totp.ts";
+import { calendar } from "../../../packages/dentaplus-ui/src/tokens/tokens.ts";
 
 const BASE = process.env.E2E_URL ?? "http://127.0.0.1:8791";
 const PASSWORD = process.env.E2E_PASSWORD ?? "demo-demo-demo";
@@ -97,6 +98,35 @@ async function checkTiles(page: Page, path: string, size: string) {
   if (blank) problems.push(`${size} ${path}: ${blank} visit tiles show no text`);
 }
 
+/**
+ * A visit booked in the Turek week goes to Turek (29.12.2026: Higieny clicked on a Friday in the Turek week went to
+ * Poddębice, whose hours were on screen too, with no clinic field to see or change it). The demo's Higieny calendar
+ * has the clinic's real schedule: Poddębice every Friday 9–18, Turek every other Friday 14–20.
+ */
+async function checkBookingSite(page: Page) {
+  const friday = new Date(Date.now() + 8 * 86_400_000);
+  while (friday.getDay() !== 5) friday.setDate(friday.getDate() + 1);
+  const date = friday.toLocaleDateString("sv-SE", { timeZone: "Europe/Warsaw" });
+  await page.goto(`${BASE}/terminarz`);
+  const staff = await page.evaluate(async () => (await (await fetch("/api/staff")).json()) as Array<{ id: number; kind: string; name: string }>);
+  const hygiene = staff.find((s) => s.kind === "calendar" && /^Higien/.test(s.name));
+  if (!hygiene) return void problems.push("booking site: no Higieny calendar in the demo data");
+  await page.goto(`${BASE}/terminarz?data=${date}&placowka=turek&widok=tydzien&osoba=${hygiene.id}`);
+  const column = page.getByTestId(`week-column-${date}`);
+  await column.waitFor({ timeout: 15_000 });
+  await page.locator("[data-block=work]").first().waitFor({ timeout: 15_000 });
+  const elsewhere = await page.locator('[data-block][data-site="poddebice"]').count();
+  if (elsewhere) problems.push(`booking site: the Turek week shows ${elsewhere} blocks of Poddębice's hours`);
+  await column.click({ position: { x: 20, y: (10 * 60 - calendar.dayStartMinutes) * calendar.pxPerMinute + 4 } });
+  const select = page.locator("select#b-site");
+  await select.waitFor({ timeout: 5_000 }).catch(() => problems.push("booking site: the booking form has no clinic field"));
+  if (!(await select.count())) return;
+  const chosen = await select.inputValue();
+  if (chosen !== "turek") problems.push(`booking site: Friday 10:00 in the Turek week is booked in "${chosen}", not Turek`);
+  await page.getByTestId("site-mismatch").waitFor({ timeout: 5_000 }).catch(() => problems.push("booking site: no warning that the schedule says Poddębice"));
+  await page.keyboard.press("Escape");
+}
+
 // SMOKE_CHROMIUM: a browser already on this machine, instead of the one Playwright downloads.
 const browser = await chromium.launch({ executablePath: process.env.SMOKE_CHROMIUM || undefined });
 try {
@@ -125,6 +155,8 @@ try {
   while ([0, 6].includes(day.getDay())) day.setDate(day.getDate() + 1);
   const date = day.toLocaleDateString("sv-SE", { timeZone: "Europe/Warsaw" });
   await page.setViewportSize({ width: 1440, height: 900 });
+  where = "booking site";
+  await checkBookingSite(page);
   for (const path of [`/terminarz?data=${date}&placowka=turek`, `/terminarz?data=${date}&placowka=all&widok=kompakt`]) {
     where = path;
     await checkTiles(page, path, "desktop");
@@ -133,4 +165,4 @@ try {
   await browser.close();
 }
 assert.deepEqual(problems, []);
-console.log(`smoke: ${SCREENS.length} screens at 2 sizes and the calendar tiles are fine`);
+console.log(`smoke: ${SCREENS.length} screens at 2 sizes, the calendar tiles and the booking clinic are fine`);

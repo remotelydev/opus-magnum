@@ -548,7 +548,7 @@ export function CalendarPage() {
   }, [search.placowka, sites]);
   const all = site === ALL_SITES;
   const date = search.data ?? todayInClinic();
-  // "Dzień": everyone at the site. "Tydzień": one person's seven days, in both clinics.
+  // "Dzień": everyone at the site. "Tydzień": one person's seven days at the site (both clinics with "Wszystkie").
   // "Kompaktowy" (a toggle beside the clinics): the day with narrow columns that all fit a phone's screen.
   const compact = search.widok ? search.widok === "kompakt" : readCompact();
   const mode: CalendarMode = search.widok && search.widok !== "kompakt" ? (search.widok === "tydzien" ? "week" : "day") : readMode();
@@ -622,7 +622,7 @@ export function CalendarPage() {
     const pick = (id: number | null | undefined) => (id ? staff.find((s) => s.id === id && s.active) : undefined);
     return pick(weekStaff) ?? pick(user.staffId) ?? columns[0]?.staff ?? siteStaff[0] ?? null;
   }, [staff, weekStaff, user.staffId, columns, siteStaff]);
-  const weekData = useWeekData(weekPerson?.id ?? null, monday, week);
+  const weekData = useWeekData(site, weekPerson?.id ?? null, monday, week);
   // The person picker: the site's people, plus the week's person when they belong to the other clinic.
   const pickable = weekPerson && !siteStaff.some((s) => s.id === weekPerson.id) ? [...siteStaff, weekPerson] : siteStaff;
   const setWeekStaff = (id: number) => setSearch({ osoba: id, wizyta: undefined });
@@ -869,7 +869,7 @@ export function CalendarPage() {
       week ? (
         weekPerson ? (
           <WeekView
-            key={`${weekPerson.id}-${monday}-${nav}`}
+            key={`${site}-${weekPerson.id}-${monday}-${nav}`}
             person={weekPerson}
             monday={monday}
             site={site}

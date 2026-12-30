@@ -14,14 +14,17 @@ import {
   type Staff,
 } from "../lib/api.ts";
 import { usePatientLookup } from "../lib/patient-lookup.ts";
-import { ALL_SITES, suggestSite } from "../lib/sites.ts";
+import { ALL_SITES, siteMismatch, siteName, suggestSite } from "../lib/sites.ts";
 import { addDays, formatMinutes, fromClinicTime, parseHhmm, toClinicTime } from "../lib/time.ts";
 import { Modal } from "@opus-magnum/dentaplus-ui/components/modal";
 import { PatientNote } from "./PatientNote.tsx";
 import { SameNameCards } from "./PatientMerge.tsx";
 
 interface Props {
-  /** The clinic the visit is for; null when the calendar shows both and reception must pick one. */
+  /**
+   * The clinic filled in at first: the one chosen in the calendar, or the visit's own for a second visit.
+   * Null with "Wszystkie": filled in from the schedule when unambiguous, else reception picks one.
+   */
   siteId: string | null;
   sites: Site[];
   date: string;
@@ -55,9 +58,10 @@ export function BookingDialog({
   onClose,
   onBooked,
 }: Props) {
-  // With both clinics on screen the clinic must be set before booking. It is filled in from the schedule when
-  // the column works in one clinic at that time; when the schedule names both clinics then (Higieny on a Friday
-  // afternoon) or none, nothing is filled in and reception has to choose. Reception can always change it.
+  // The clinic is always in the form and reception can always change it (29.12.2026: Higieny clicked in the
+  // Turek week went to Poddębice with no way to see or change it). It starts as the calendar's clinic. With
+  // "Wszystkie" it is filled in from the schedule when the column works in one clinic at that time; when the
+  // schedule names both clinics then (Higieny on a Friday afternoon) or none, it stays empty and must be picked.
   const pickSite = siteId === null;
   const [site, setSite] = useState(siteId ?? "");
   const [siteTouched, setSiteTouched] = useState(false);
@@ -67,7 +71,7 @@ export function BookingDialog({
   const [dayBlocks, setDayBlocks] = useState<ScheduleBlock[] | null>(null);
 
   useEffect(() => {
-    if (!pickSite || !/^\d{4}-\d{2}-\d{2}$/.test(date)) return;
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) return;
     let current = true;
     setDayBlocks(null);
     const from = fromClinicTime(date, 0).toISOString();
@@ -79,20 +83,22 @@ export function BookingDialog({
     return () => {
       current = false;
     };
-  }, [pickSite, date]);
+  }, [date]);
 
   const member = staff.find((s) => s.id === staffId);
   const startMin = parseHhmm(start);
   const hint = useMemo(
     () =>
-      pickSite && dayBlocks && member && startMin !== null && /^\d{4}-\d{2}-\d{2}$/.test(date)
+      dayBlocks && member && startMin !== null && /^\d{4}-\d{2}-\d{2}$/.test(date)
         ? suggestSite(dayBlocks, member, date, startMin)
         : null,
-    [pickSite, dayBlocks, member, startMin, date],
+    [dayBlocks, member, startMin, date],
   );
   useEffect(() => {
     if (pickSite && !siteTouched && hint) setSite(hint.siteId ?? "");
   }, [pickSite, siteTouched, hint]);
+  // The chosen clinic has no hours then but the other one has: said under the field, the choice stays.
+  const mismatch = siteMismatch(site, hint);
   // Only people working at the chosen clinic, plus whoever is already picked, so the choice never vanishes.
   const staffOptions = site ? staff.filter((s) => s.sites.includes(site) || s.id === staffId) : staff;
   // Starts empty: a preselected first item of the price list ("Ekstrakcja zęba") went through unnoticed.
@@ -182,7 +188,7 @@ export function BookingDialog({
         ...(asDouble ? { allowOverlap: true } : {}),
         ...(noSms ? { noSms: true } : {}),
       });
-      const where = pickSite ? ` (${sites.find((s) => s.id === site)?.name ?? site})` : "";
+      const where = ` (${siteName(sites, site)})`;
       const what = asDouble ? "Umówiono podwójną wizytę" : "Umówiono wizytę";
       onBooked(res.warnings.length ? `${what}${where}. Uwaga: ${res.warnings.join(" ")}` : `${what}${where}.`);
     } catch (err) {
@@ -207,7 +213,7 @@ export function BookingDialog({
         notes: noteText.trim(),
         ...(patient ? { notePatientId: patient.id } : {}),
       });
-      const where = pickSite ? ` (${sites.find((s) => s.id === site)?.name ?? site})` : "";
+      const where = ` (${siteName(sites, site)})`;
       onBooked(patient ? `Dodano notatkę w grafiku${where}. Jest też na karcie pacjenta.` : `Dodano notatkę w grafiku${where}.`);
     } catch (err) {
       setError((err as Error).message);
@@ -232,7 +238,7 @@ export function BookingDialog({
         endsAt: endsAt.toISOString(),
         notes: noteText.trim() || null,
       });
-      const where = pickSite ? ` (${sites.find((s) => s.id === site)?.name ?? site})` : "";
+      const where = ` (${siteName(sites, site)})`;
       onBooked(res.warnings.length ? `Dodano blokadę${where}. Uwaga: ${res.warnings.join(" ")}` : `Dodano blokadę${where}.`);
     } catch (err) {
       setError((err as Error).message);
@@ -381,36 +387,39 @@ export function BookingDialog({
           </fieldset>
         )}
 
-        {pickSite && (
-          <div className="space-y-1">
-            <Label htmlFor="b-site">Klinika</Label>
-            <Select
-              id="b-site"
-              value={site}
-              onChange={(e) => {
-                setSite(e.target.value);
-                setSiteTouched(true);
-              }}
-              required
-            >
-              <option value="" disabled>
-                Wybierz klinikę…
+        <div className="space-y-1">
+          <Label htmlFor="b-site">Klinika</Label>
+          <Select
+            id="b-site"
+            value={site}
+            onChange={(e) => {
+              setSite(e.target.value);
+              setSiteTouched(true);
+            }}
+            required
+          >
+            <option value="" disabled>
+              Wybierz klinikę…
+            </option>
+            {sites.map((s) => (
+              <option key={s.id} value={s.id}>
+                {s.name}
               </option>
-              {sites.map((s) => (
-                <option key={s.id} value={s.id}>
-                  {s.name}
-                </option>
-              ))}
-            </Select>
-            {hint?.siteId === null && !siteTouched && (
-              <p className="text-xs text-muted-foreground" data-testid="site-hint">
-                {hint.reason === "both"
-                  ? "O tej godzinie grafik jest w obu klinikach. Wybierz, w której jest wizyta."
-                  : "O tej godzinie nie ma grafiku. Wybierz klinikę."}
-              </p>
-            )}
-          </div>
-        )}
+            ))}
+          </Select>
+          {pickSite && hint?.siteId === null && !siteTouched && (
+            <p className="text-xs text-muted-foreground" data-testid="site-hint">
+              {hint.reason === "both"
+                ? "O tej godzinie grafik jest w obu klinikach. Wybierz, w której jest wizyta."
+                : "O tej godzinie nie ma grafiku. Wybierz klinikę."}
+            </p>
+          )}
+          {mismatch && (
+            <p className="text-xs font-medium text-amber-700 dark:text-amber-400" data-testid="site-mismatch">
+              Wg grafiku o tej godzinie: {mismatch.map((id) => siteName(sites, id)).join(" i ")}. Sprawdź klinikę.
+            </p>
+          )}
+        </div>
         {pickDate && (
           <div className="space-y-1">
             <Label htmlFor="b-date">Dzień</Label>
