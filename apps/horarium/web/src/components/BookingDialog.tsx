@@ -205,9 +205,10 @@ export function BookingDialog({
         startsAt: startsAt.toISOString(),
         endsAt: new Date(startsAt.getTime() + noteMinutes * 60_000).toISOString(),
         notes: noteText.trim(),
+        ...(patient ? { notePatientId: patient.id } : {}),
       });
       const where = pickSite ? ` (${sites.find((s) => s.id === site)?.name ?? site})` : "";
-      onBooked(`Dodano notatkę w grafiku${where}.`);
+      onBooked(patient ? `Dodano notatkę w grafiku${where}. Jest też na karcie pacjenta.` : `Dodano notatkę w grafiku${where}.`);
     } catch (err) {
       setError((err as Error).message);
       setBusy(false);
@@ -300,7 +301,25 @@ export function BookingDialog({
               placeholder="np. Oddzwonić do p. Nowak w sprawie terminu"
               className="w-full rounded-md border border-input bg-surface px-3 py-2 text-sm shadow-xs"
             />
-            <p className="text-xs text-muted-foreground">Bez pacjenta: nie wysyła się SMS i termin zostaje wolny do umówienia wizyty.</p>
+            <p className="text-xs text-muted-foreground">
+              To nie wizyta: nie wysyła się SMS, nie liczy się w statystykach, a termin zostaje wolny do umówienia wizyty.
+            </p>
+          </div>
+        )}
+        {note && !block && (
+          <div data-testid="note-patient">
+            <PatientPicker
+              patient={patient}
+              onPick={(p) => {
+                setPatient(p);
+                setCreatingPatient(false);
+              }}
+              label="Dotyczy pacjenta (nieobowiązkowo)"
+              autoFocus={false}
+            />
+            <p className="mt-1 text-xs text-muted-foreground">
+              Np. kontrola zdalna. Notatka pokaże się na karcie pacjenta, ale nie jest jego wizytą.
+            </p>
           </div>
         )}
         {!note && (
@@ -533,12 +552,15 @@ export function PatientPicker({
   creating = false,
   onCreate,
   label = "Pacjent",
+  autoFocus = true,
 }: {
   patient: Patient | null;
   onPick: (p: Patient | null) => void;
   creating?: boolean;
   onCreate?: () => void;
   label?: string;
+  /** Off where another field comes first (the note's text). */
+  autoFocus?: boolean;
 }) {
   const [q, setQ] = useState("");
   // The same lookup as the calendar search, so people with the same name can be told apart.
@@ -578,7 +600,7 @@ export function PatientPicker({
         placeholder="Nazwisko albo telefon"
         value={q}
         onChange={(e) => setQ(e.target.value)}
-        autoFocus
+        autoFocus={autoFocus}
         autoComplete="off"
       />
       {stale && !results?.length && q.trim().length >= 2 && <p className="px-1 text-xs text-muted-foreground">Szukam…</p>}

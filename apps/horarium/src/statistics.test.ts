@@ -350,6 +350,29 @@ describe("statistics, closing visits and the cash register", { skip: TEST_DATABA
     assert.equal((await call("PATCH", `/api/appointments/${id}`, "higienistka", { notes: "x" })).status, 200);
   });
 
+  test("a calendar note about a patient (remote check-up) counts nowhere, even marked done", async () => {
+    // March 2027 holds one real visit of Anna's and the remote check-ups noted for her and Jan.
+    const real = await visit(drA, anna, "2027-03-03T09:00:00Z", "turek", 30);
+    await close(real, "recepcja", [{ serviceId: checkup, price: 100 }], "cash");
+    for (const [patient, at] of [[anna, "2027-03-03T17:00:00Z"], [jan, "2027-03-04T17:00:00Z"]] as const) {
+      const note = await call("POST", "/api/appointments", "recepcja", {
+        siteId: "turek", staffId: drA, kind: "note", notes: "Kontrola zdalna", notePatientId: patient,
+        startsAt: at, endsAt: new Date(Date.parse(at) + 15 * 60_000).toISOString(),
+      });
+      assert.equal(note.status, 201);
+      // Even if it ever got the "done" status, it is not a visit of the patient.
+      await db.query("UPDATE appointments SET status = 'done' WHERE id = $1", [note.body.id]);
+    }
+    const range = "site=all&from=2027-03-01&to=2027-03-31";
+    assert.deepEqual((await call("GET", `/api/stats/financial?${range}`, "admin")).body.totals, { visits: 1, minutes: 30, revenue: 100 });
+    const services = (await call("GET", `/api/stats/services?${range}`, "admin")).body as { count: number }[];
+    assert.equal(services.reduce((n, r) => n + r.count, 0), 1);
+    const worktime = (await call("GET", `/api/stats/worktime?${range}`, "admin")).body as { staffId: number; visitMinutes: number }[];
+    assert.equal(worktime.find((r) => r.staffId === drA)?.visitMinutes, 30);
+    const returning = (await call("GET", `/api/stats/returning?${range}`, "admin")).body as { served: number }[];
+    assert.equal(returning.reduce((n, r) => n + r.served, 0), 1, "Jan, with only a remote check-up, was not served");
+  });
+
   test("a bank transfer is a payment method of its own, shown in the calendar's visit", async () => {
     const id = await visit(drA, jan, "2026-11-23T09:00:00Z");
     assert.equal((await close(id, "dr.a", [{ serviceId: filling, price: 300 }], "transfer")).status, 200);

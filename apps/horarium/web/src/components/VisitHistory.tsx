@@ -21,18 +21,22 @@ interface Props {
   onOpenVisit?: (siteId: string, date: string, appointmentId: number) => void;
   /** Other entries of the record shown among the visits by time (phone consultations), each its own list item. */
   extra?: { at: string; key: string; node: ReactNode }[];
+  /** "soonest": the visits come soonest first (those ahead), so the extra entries go in that way too. */
+  order?: "newest" | "soonest";
 }
 
 /**
  * A patient's visits, each with when, what, who and where (the clinic), and its note written out in
  * full so earlier visits can be read through. Used in the patient card and in the visit panel.
  */
-export function VisitHistory({ visits, staff, sites, limit, compact = false, onOpenVisit, extra = [] }: Props) {
+export function VisitHistory({ visits, staff, sites, limit, compact = false, onOpenVisit, extra = [], order = "newest" }: Props) {
   const shown = limit ? visits.slice(0, limit) : visits;
-  // Newest first, like the visits: an extra entry goes in before the first visit that is older than it.
+  // In the visits' order: newest first, an extra entry goes in before the first visit that is older than it
+  // (soonest first: before the first one that is later).
+  const sign = order === "newest" ? 1 : -1;
   const rows: ({ visit: Appointment } | { at: string; key: string; node: ReactNode })[] = shown.map((visit) => ({ visit }));
-  for (const e of [...extra].sort((a, b) => Date.parse(b.at) - Date.parse(a.at))) {
-    const i = rows.findIndex((r) => Date.parse("visit" in r ? r.visit.startsAt : r.at) < Date.parse(e.at));
+  for (const e of [...extra].sort((a, b) => sign * (Date.parse(b.at) - Date.parse(a.at)))) {
+    const i = rows.findIndex((r) => sign * (Date.parse(e.at) - Date.parse("visit" in r ? r.visit.startsAt : r.at)) > 0);
     rows.splice(i < 0 ? rows.length : i, 0, e);
   }
   if (!rows.length) return <p className="text-sm text-muted-foreground">Brak.</p>;

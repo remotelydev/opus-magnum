@@ -625,6 +625,44 @@ describe("horarium API", { skip: TEST_DATABASE_URL ? false : "TEST_DATABASE_URL 
     for (const r of log.rows) assert.doesNotMatch(r.c, /Oddzwonić/);
   });
 
+  test("a note about a patient (remote check-up): on their card and the calendar tile, never one of their visits", async () => {
+    const staffId = (await call("GET", "/api/staff", "admin")).body[0].id;
+    const patientId = (await call("GET", "/api/patients?q=testowy", "admin")).body[0].id;
+    const slot = { siteId: "turek", staffId, startsAt: "2026-12-07T17:00:00Z", endsAt: "2026-12-07T17:15:00Z" };
+    const note = await call("POST", "/api/appointments", "dr.kowalska", { ...slot, kind: "note", notes: "Kontrola zdalna", notePatientId: patientId });
+    assert.equal(note.status, 201);
+    // Only a note names a patient this way; an unknown card is refused.
+    assert.equal((await call("POST", "/api/appointments", "recepcja.turek", { ...slot, kind: "block", notePatientId: patientId })).status, 400);
+    assert.equal((await call("POST", "/api/appointments", "recepcja.turek", { ...slot, patientId, notePatientId: patientId })).status, 400);
+    assert.equal((await call("POST", "/api/appointments", "recepcja.turek", { ...slot, kind: "note", notes: "x", notePatientId: 999999 })).status, 400);
+
+    const tile = (await call("GET", "/api/appointments?site=turek&from=2026-12-07T00:00:00Z&to=2026-12-08T00:00:00Z", "recepcja.turek")).body.find(
+      (a: { id: number }) => a.id === note.body.id,
+    );
+    assert.deepEqual([tile.kind, tile.patientId, tile.notePatientId, tile.notePatientName], ["note", null, patientId, "Jan Testowy"]);
+
+    // Read as the doctor: the patient history test further on expects her to have viewed the card last.
+    const card = async () => (await call("GET", `/api/patients/${patientId}`, "dr.kowalska")).body;
+    let c = await card();
+    assert.deepEqual(c.calendarNotes.map((n: { id: number; notes: string }) => [n.id, n.notes]), [[note.body.id, "Kontrola zdalna"]]);
+    assert.equal(c.appointments.some((a: { id: number }) => a.id === note.body.id), false, "not among the patient's visits");
+    // Not a visit for the patient list either ("bez wizyt" stays as it was).
+    const raw = await db.query("SELECT patient_id, kind FROM appointments WHERE id = $1", [note.body.id]);
+    assert.deepEqual([raw.rows[0].patient_id, raw.rows[0].kind], [null, "note"]);
+
+    // Taken off and put back; a visit has no note patient to set.
+    assert.equal((await call("PATCH", `/api/appointments/${note.body.id}`, "recepcja.turek", { notePatientId: null })).status, 200);
+    assert.deepEqual((await card()).calendarNotes, []);
+    assert.equal((await call("PATCH", `/api/appointments/${note.body.id}`, "recepcja.turek", { notePatientId: patientId })).status, 200);
+    const visit = await call("POST", "/api/appointments", "recepcja.turek", { siteId: "turek", staffId, patientId, startsAt: "2026-12-07T08:00:00Z", endsAt: "2026-12-07T08:30:00Z" });
+    assert.equal((await call("PATCH", `/api/appointments/${visit.body.id}`, "recepcja.turek", { notePatientId: patientId })).status, 400);
+
+    // Deleted, it leaves the card too.
+    assert.equal((await call("DELETE", `/api/appointments/${note.body.id}`, "recepcja.turek")).status, 200);
+    c = await card();
+    assert.deepEqual(c.calendarNotes, []);
+  });
+
   test("blokada: closes the time for visits over several days, with an optional note; visits already there stay", async () => {
     const staffId = (await call("GET", "/api/staff", "admin")).body[0].id;
     const patientId = (await call("GET", "/api/patients?q=testowy", "admin")).body[0].id;

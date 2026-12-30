@@ -246,6 +246,22 @@ describe("SMS reminders", { skip: TEST_DATABASE_URL ? false : "TEST_DATABASE_URL
     assert.equal(await reminderOf(res.body.id), undefined);
   });
 
+  test("notatka o pacjencie (kontrola zdalna): the patient gets no SMS, neither on booking nor the day before", async () => {
+    const staffId = (await db.query<{ id: number }>("INSERT INTO staff (name) VALUES ('Dr Zdalna') RETURNING id")).rows[0].id;
+    const patient = (await db.query<{ id: number }>(
+      "INSERT INTO patients (first_name, last_name, phone, sms_consent) VALUES ('Ewa', 'Zdalna', '600100299', true) RETURNING id",
+    )).rows[0].id;
+    const res = await call("POST", "/api/appointments", "recepcja", {
+      siteId: "turek", staffId, kind: "note", notes: "Kontrola zdalna", notePatientId: patient,
+      startsAt: hours(20).toISOString(), endsAt: hours(20.25).toISOString(),
+    });
+    assert.equal(res.status, 201);
+    assert.equal((await remindersTick(db, send, NOW)).sent, 0);
+    assert.equal((await heldSmsTick(db, send, hours(1))).sent, 0);
+    assert.equal(outbox.length, 0);
+    assert.equal(await reminderOf(res.body.id), undefined);
+  });
+
   test("brak przypomnienia: no reminder for that patient, others still get theirs", async () => {
     const quiet = await visit(hours(20), "600100201");
     await db.query("UPDATE patients SET no_reminders = true WHERE id = (SELECT patient_id FROM appointments WHERE id = $1)", [quiet]);

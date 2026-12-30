@@ -133,6 +133,12 @@ describe("scalanie kart pacjentów", { skip: TEST_DATABASE_URL ? false : "TEST_D
     await db.query("INSERT INTO patient_attachments (patient_id, kind, name, size, data) VALUES ($1, 'photo', 'x.jpg', 1, '\\x00')", [old]);
     await db.query("INSERT INTO treatment_plans (patient_id, title) VALUES ($1, 'Plan')", [old]);
     await db.query("INSERT INTO patient_phone_consultations (patient_id, description) VALUES ($1, 'Ból')", [old]);
+    const remote = (await db.query<{ id: number }>(
+      `INSERT INTO appointments (site_id, staff_id, starts_at, ends_at, kind, notes, note_patient_id)
+       SELECT 'turek', staff_id, '2026-02-03T17:00:00Z', '2026-02-03T17:15:00Z', 'note', 'Kontrola zdalna', $1 FROM appointments WHERE id = $2
+       RETURNING id`,
+      [old, oldVisit],
+    )).rows[0].id;
     const referred = await patient("Iga", "Fik", "+48600200301", { referred_by_patient_id: old });
 
     assert.equal((await call("lekarz", "POST", `/api/patients/${kept}/merge`, { otherId: old })).statusCode, 403);
@@ -147,6 +153,7 @@ describe("scalanie kart pacjentów", { skip: TEST_DATABASE_URL ? false : "TEST_D
     assert.equal(moved.appointments, 1);
     assert.equal(moved.patient_dental_entries, 1);
     assert.equal(moved.referrals, 1);
+    assert.equal(moved.calendarNotes, 1);
 
     const card = (await call("recepcja", "GET", `/api/patients/${kept}`)).json();
     assert.deepEqual(card.appointments.map((a: { id: number }) => a.id).sort(), [oldVisit, keptVisit].sort());
@@ -160,6 +167,7 @@ describe("scalanie kart pacjentów", { skip: TEST_DATABASE_URL ? false : "TEST_D
     assert.equal(card.attachments.length, 1);
     assert.equal(card.dentalEntries.length, 1);
     assert.equal(card.phoneConsultations.length, 1);
+    assert.deepEqual(card.calendarNotes.map((n: { id: number }) => n.id), [remote], "notatka o pacjencie idzie z nim");
     assert.equal(card.merges[0].id, mergeId);
     const ref = await db.query("SELECT referred_by_patient_id FROM patients WHERE id = $1", [referred]);
     assert.equal(ref.rows[0].referred_by_patient_id, kept);
@@ -193,6 +201,8 @@ describe("scalanie kart pacjentów", { skip: TEST_DATABASE_URL ? false : "TEST_D
     assert.equal(oldAgain.mergedIntoId, null);
     assert.equal(oldAgain.archivedAt, null, "wraca na listę");
     assert.equal(oldAgain.attachments.length, 1);
+    assert.deepEqual(oldAgain.calendarNotes.map((n: { id: number }) => n.id), [remote]);
+    assert.deepEqual(keptAgain.calendarNotes, []);
     assert.equal(oldAgain.medical.allergies, "penicylina");
     const refAgain = await db.query("SELECT referred_by_patient_id FROM patients WHERE id = $1", [referred]);
     assert.equal(refAgain.rows[0].referred_by_patient_id, old);

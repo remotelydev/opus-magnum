@@ -292,6 +292,9 @@ function appointmentRow(r: Record<string, unknown>) {
     overlapAllowed: r.overlap_allowed ?? false,
     // "Notatka w grafiku": a note in a doctor's column, with no patient (so no SMS) and no slot held.
     kind: r.kind ?? "visit",
+    // A note about a patient (e.g. a remote check-up): shown on their card, yet never a visit (patientId stays null).
+    notePatientId: r.note_patient_id ?? null,
+    notePatientName: r.note_patient_name ?? null,
     // "Bez SMS" on this visit: no SMS reminder goes out for it (e.g. confirmed by phone).
     noSms: r.no_sms ?? false,
     // A visit the reception bot put in ("do potwierdzenia"): who called, as they said it.
@@ -313,10 +316,12 @@ const APPOINTMENT_SELECT = `
                AND e.status IN ('done', 'arrived'))) AS first_visit,
          (SELECT json_build_object('id', b.id, 'name', b.name, 'phone', b.phone, 'urgent', b.urgent, 'returning', b.returning_patient,
                                    'preferred', b.preferred, 'createdAt', b.created_at)
-            FROM bot_requests b WHERE b.appointment_id = a.id ORDER BY b.id DESC LIMIT 1) AS bot_request
+            FROM bot_requests b WHERE b.appointment_id = a.id ORDER BY b.id DESC LIMIT 1) AS bot_request,
+         np.first_name || ' ' || np.last_name AS note_patient_name
     FROM appointments a
     LEFT JOIN services s ON s.id = a.service_id
-    LEFT JOIN patients p ON p.id = a.patient_id`;
+    LEFT JOIN patients p ON p.id = a.patient_id
+    LEFT JOIN patients np ON np.id = a.note_patient_id`;
 
 export interface AppOptions {
   logger?: boolean;
@@ -810,7 +815,7 @@ export function buildApp(db: Db, opts: AppOptions = {}): FastifyInstance {
         }
         for (const a of appointments) a.payments = byVisit.get(a.id as number) ?? [];
       }
-      const [dentalEntries, phoneConsultations, files, merges] = await Promise.all([
+      const [dentalEntries, phoneConsultations, files, merges, calendarNotes] = await Promise.all([
         loadDentalEntries(db, req.params.id),
         loadPhoneConsultations(db, req.params.id),
         db.query(
@@ -821,11 +826,16 @@ export function buildApp(db: Db, opts: AppOptions = {}): FastifyInstance {
           [req.params.id],
         ),
         activeMerges(db, req.params.id),
+        // Calendar notes about the patient (a remote check-up), shown among the visits in the note's colour.
+        db.query(`${APPOINTMENT_SELECT} WHERE a.note_patient_id = $1 AND a.status <> 'deleted' ORDER BY a.starts_at DESC`, [
+          req.params.id,
+        ]),
       ]);
       return {
         ...patientRow(rows[0]),
         merges,
         appointments,
+        calendarNotes: calendarNotes.rows.map(appointmentRow),
         dentalEntries,
         phoneConsultations,
         attachments: files.rows.map((f) => ({
@@ -1569,8 +1579,18 @@ export function buildApp(db: Db, opts: AppOptions = {}): FastifyInstance {
     /** "note": a note in the calendar, its text in `notes`; no patient, no service, no SMS, no slot held.
      *  "block" ("Blokada"): the time is closed for visits, the note in `notes` is optional; may span days. */
     kind?: "visit" | "note" | "block";
+    /** A note only: the patient it is about (a remote check-up). Shown on their card; still no visit, no SMS. */
+    notePatientId?: number | null;
     /** "Bez SMS": no SMS reminder for this visit (confirmed by phone, or the patient asked). */
     noSms?: boolean;
+  };
+
+  /** A note's patient must exist; a card merged into another one gives the card kept. */
+  const notePatient = async (id: number | null | undefined): Promise<number | null> => {
+    if (!id) return null;
+    const { rows } = await db.query<{ id: number }>("SELECT coalesce(merged_into_id, id) AS id FROM patients WHERE id = $1", [id]);
+    if (!rows[0]) throw Object.assign(new Error("Nie ma takiego pacjenta."), { statusCode: 400 });
+    return rows[0].id;
   };
 
   app.post<{ Body: AppointmentBody }>(
@@ -1593,6 +1613,7 @@ export function buildApp(db: Db, opts: AppOptions = {}): FastifyInstance {
             source: { enum: ["desk", "bot"] },
             allowOverlap: { type: "boolean" },
             kind: { enum: ["visit", "note", "block"] },
+            notePatientId: { type: ["integer", "null"] },
             noSms: { type: "boolean" },
           },
         },
@@ -1611,6 +1632,10 @@ export function buildApp(db: Db, opts: AppOptions = {}): FastifyInstance {
         if (!b.notes?.trim()) return reply.code(400).send({ error: "Wpisz treść notatki." });
         if (!b.endsAt) return reply.code(400).send({ error: "Podaj koniec notatki." });
       }
+      if (b.notePatientId && b.kind !== "note") {
+        return reply.code(400).send({ error: "Pacjenta przy notatce można wskazać tylko w notatce w grafiku." });
+      }
+      const notePatientId = b.kind === "note" ? await notePatient(b.notePatientId) : null;
       let endsAt = b.endsAt;
       if (!endsAt) {
         const minutes = await serviceDuration(b.serviceId);
@@ -1627,8 +1652,8 @@ export function buildApp(db: Db, opts: AppOptions = {}): FastifyInstance {
       const { rows } = await db.query<{ id: number }>(
         // No SMS about it for the first SMS_HOLD_MINUTES: a visit booked by mistake can still be deleted quietly.
         `INSERT INTO appointments (site_id, staff_id, patient_id, service_id, title, starts_at, ends_at, notes, source, created_by, overlap_allowed, kind, no_sms,
-                                   sms_hold_until)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, now() + make_interval(mins => ${SMS_HOLD_MINUTES})) RETURNING id`,
+                                   sms_hold_until, note_patient_id)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, now() + make_interval(mins => ${SMS_HOLD_MINUTES}), $14) RETURNING id`,
         [
           b.siteId,
           b.staffId,
@@ -1643,6 +1668,7 @@ export function buildApp(db: Db, opts: AppOptions = {}): FastifyInstance {
           !note && b.allowOverlap === true,
           block ? "block" : note ? "note" : "visit",
           !note && b.noSms === true,
+          notePatientId,
         ],
       );
       // The note's text is never copied into the change log, as with a visit's notes.
@@ -1653,6 +1679,7 @@ export function buildApp(db: Db, opts: AppOptions = {}): FastifyInstance {
         endsAt,
         source: b.source ?? "desk",
         ...(note ? { kind: block ? "block" : "note" } : {}),
+        ...(notePatientId ? { notePatientId } : {}),
         ...(b.allowOverlap && !note ? { allowOverlap: true } : {}),
         ...(b.noSms && !note ? { noSms: true } : {}),
       });
@@ -1662,7 +1689,7 @@ export function buildApp(db: Db, opts: AppOptions = {}): FastifyInstance {
 
   app.patch<{
     Params: { id: number };
-    Body: Partial<{ staffId: number; siteId: string; startsAt: string; endsAt: string; status: string; notes: string | null; serviceId: number | null; title: string | null; patientId: number; notifyPatient: boolean; allowOverlap: boolean; noSms: boolean }>;
+    Body: Partial<{ staffId: number; siteId: string; startsAt: string; endsAt: string; status: string; notes: string | null; serviceId: number | null; title: string | null; patientId: number; notifyPatient: boolean; allowOverlap: boolean; noSms: boolean; notePatientId: number | null }>;
   }>(
     "/api/appointments/:id",
     { config: { access: "staff", audited: true },
@@ -1685,6 +1712,7 @@ export function buildApp(db: Db, opts: AppOptions = {}): FastifyInstance {
             notifyPatient: { type: "boolean" },
             allowOverlap: { type: "boolean" },
             noSms: { type: "boolean" },
+            notePatientId: { type: ["integer", "null"] },
           },
         },
       },
@@ -1692,11 +1720,23 @@ export function buildApp(db: Db, opts: AppOptions = {}): FastifyInstance {
     async (req, reply) => {
       const current = (await db.query("SELECT * FROM appointments WHERE id = $1", [req.params.id])).rows[0];
       if (!current) return reply.code(404).send({ error: "Nie ma takiej wizyty." });
-      const { notifyPatient, allowOverlap, noSms, ...b } = req.body;
-      if ((notifyPatient !== undefined || allowOverlap !== undefined) && noSms === undefined && !Object.keys(b).length) noFields();
+      const { notifyPatient, allowOverlap, noSms, notePatientId, ...b } = req.body;
+      if ((notifyPatient !== undefined || allowOverlap !== undefined) && noSms === undefined && notePatientId === undefined && !Object.keys(b).length) noFields();
       if (current.status === "deleted") return reply.code(400).send({ error: "Ta wizyta jest w koszu. Najpierw ją przywróć." });
       const block = current.kind === "block";
       const note = current.kind === "note" || block;
+      if (notePatientId !== undefined) {
+        // The patient a note is about (a remote check-up): picked, changed or taken off. The note stays a note.
+        if (current.kind !== "note") return reply.code(400).send({ error: "Pacjenta przy notatce można wskazać tylko w notatce w grafiku." });
+        const id = await notePatient(notePatientId);
+        if (id !== current.note_patient_id) {
+          await db.query("UPDATE appointments SET note_patient_id = $2, updated_at = now() WHERE id = $1", [req.params.id, id]);
+          await audit(db, req.user!.id, "appointment.update", "appointment", req.params.id, { fields: ["notePatientId"], notePatientId: id });
+        }
+        if (noSms === undefined && !Object.keys(b).length) {
+          return { ok: true, endsAt: current.ends_at.toISOString(), siteId: current.site_id, warnings: [] };
+        }
+      }
       if (noSms !== undefined) {
         // "Bez SMS" (confirmed by phone): only a patient's visit has SMS to switch off. Settable at any time.
         if (note || !current.patient_id) return reply.code(400).send({ error: "Ta pozycja nie ma pacjenta, więc nie ma SMS-ów do wyłączenia." });

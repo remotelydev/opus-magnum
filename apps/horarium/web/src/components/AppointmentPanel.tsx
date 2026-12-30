@@ -85,6 +85,7 @@ export function AppointmentPanel(props: Props) {
         onChanged={onChanged}
         onReschedule={onReschedule}
         onBookHere={onBookAlongside}
+        onOpenPatient={props.onOpenPatient}
       />
     );
   }

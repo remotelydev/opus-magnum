@@ -260,6 +260,8 @@ export interface PatientCardDetails {
   dentalEntries: DentalEntry[];
   /** "Porady telefoniczne": calls written into the record, newest first. Not visits: no calendar, no statistics. */
   phoneConsultations: PhoneConsultation[];
+  /** Calendar notes about the patient (e.g. a remote check-up), newest first. Not visits: no statistics, no SMS. */
+  calendarNotes?: Appointment[];
   /** Photos and files attached to the card, newest first; the content is at attachmentUrl(). */
   attachments: Attachment[];
   /** The doctor's panel: what matters before treatment, always in view on the card. */
@@ -541,6 +543,9 @@ export interface Appointment {
   /** "note": a note in the calendar ("Notatka w grafiku"), its text in `notes`; no patient, so no SMS.
    *  "block": "Blokada", the time closed for visits (may span days); an optional note in `notes`. */
   kind?: "visit" | "note" | "block";
+  /** A note only: the patient it is about (e.g. a remote check-up). It shows on their card; patientId stays empty. */
+  notePatientId?: number | null;
+  notePatientName?: string | null;
   /** "Bez SMS": no SMS reminder goes out for this visit (confirmed by phone); switched on or off at any time. */
   noSms?: boolean;
   /** Money taken for a closed visit (amount and how it was paid): in the calendar and the patient card. */
@@ -1037,6 +1042,8 @@ export const api = {
     allowOverlap?: boolean;
     /** "note": a note in the calendar with no patient; its text goes in `notes`. "block": "Blokada". */
     kind?: "visit" | "note" | "block";
+    /** A note only: the patient it is about; it then shows on their card. */
+    notePatientId?: number | null;
     /** "Bez SMS": no SMS reminder for this visit. */
     noSms?: boolean;
   }) => request<{ id: number; endsAt: string; warnings: string[] }>("POST", "/api/appointments", body),
@@ -1064,6 +1071,8 @@ export const api = {
       allowOverlap: boolean;
       /** "Bez SMS": switch the SMS reminder for this visit off (true) or back on (false). */
       noSms: boolean;
+      /** A note only: the patient it is about, or null to take them off. */
+      notePatientId: number | null;
     }>,
   ) => request<{ ok: true; endsAt: string; siteId: string; warnings: string[]; sms?: string }>("PATCH", `/api/appointments/${id}`, body),
   checkout: (id: number) =>

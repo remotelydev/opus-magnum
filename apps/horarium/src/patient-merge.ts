@@ -209,6 +209,12 @@ export async function mergePatients(
       [keptId, mergedId],
     );
     moved.referrals = referrals.rows.map((r) => r.id);
+    // Calendar notes about the patient (a remote check-up) follow the patient too; they are not visits.
+    const notes = await client.query<{ id: number }>(
+      "UPDATE appointments SET note_patient_id = $1 WHERE note_patient_id = $2 RETURNING id",
+      [keptId, mergedId],
+    );
+    moved.calendarNotes = notes.rows.map((r) => r.id).sort((a, b) => a - b);
 
     const values = mergedFields(kept, merged, new Set(take.filter((t) => t in CHOICE_FIELDS)));
     // Off the patient list, and pointing to the card kept (an old link opens that one).
@@ -264,6 +270,12 @@ export async function undoMerge(db: Db, mergeId: number, userId: number): Promis
       await client.query(
         "UPDATE patients SET referred_by_patient_id = $1 WHERE id = ANY($2::int[]) AND referred_by_patient_id = $3",
         [mergedId, moved.referrals, keptId],
+      );
+    }
+    if (moved.calendarNotes?.length) {
+      await client.query(
+        "UPDATE appointments SET note_patient_id = $1 WHERE id = ANY($2::int[]) AND note_patient_id = $3",
+        [mergedId, moved.calendarNotes, keptId],
       );
     }
     const back: Row = {};
