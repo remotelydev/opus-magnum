@@ -11,7 +11,7 @@ pnpm --filter @opus-magnum/dentaplus-ui tokens
 
 A test fails if the committed CSS is stale.
 
-- `src/components/`: `Button`, `Input`, `Select`, `Label`, `Modal`, `SEGMENTED` / `segment` (view switches), `CloseIcon`, `StatusBadge` and `STATUS_CLASSES` for appointment statuses.
+- `src/components/`: `Button`, `Input`, `Select`, `Label`, `Modal`, `SEGMENTED` / `segment` (view switches), `Combobox` (a select you can type in to narrow a long list, e.g. the price list), `CloseIcon`, `StatusBadge` and `STATUS_CLASSES` for appointment statuses.
 
 Use in an app:
 

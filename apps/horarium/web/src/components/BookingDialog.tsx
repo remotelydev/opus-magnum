@@ -1,6 +1,7 @@
 import { segment } from "@opus-magnum/dentaplus-ui/components/segmented";
 import { Button } from "@opus-magnum/dentaplus-ui/components/button";
 import { Input, Label, Select } from "@opus-magnum/dentaplus-ui/components/field";
+import { Combobox, type ComboboxOption } from "@opus-magnum/dentaplus-ui/components/combobox";
 import { hourKeys, MinutesInput } from "./MinutesInput.tsx";
 import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import {
@@ -129,14 +130,17 @@ export function BookingDialog({
   // A patient added here is saved once, even when the visit needs a second try (e.g. as a double visit).
   const createdPatientId = useRef<number | null>(null);
 
-  const byCategory = useMemo(() => {
+  const serviceOptions = useMemo(() => {
     // The price list first, then the treatment stages that are not on it (fittings, removing stitches…).
     const groups = new Map<string, Service[]>();
     for (const s of [...services.filter((s) => s.priced !== false), ...services.filter((s) => s.priced === false)]) {
       const key = s.priced === false ? `${s.category} (poza cennikiem)` : s.category;
       groups.set(key, [...(groups.get(key) ?? []), s]);
     }
-    return [...groups.entries()];
+    const options: ComboboxOption[] = [...groups.entries()].flatMap(([category, list]) =>
+      list.map((s) => ({ value: String(s.id), label: s.name, group: category, hint: `${s.durationMinutes} min` })),
+    );
+    return [...options, { value: CUSTOM, label: "Usługa spoza cennika…", always: true }];
   }, [services]);
 
   const submit = (e: FormEvent) => {
@@ -469,27 +473,15 @@ export function BookingDialog({
           <>
             <div className="space-y-1">
               <Label htmlFor="b-service">Usługa lub etap leczenia</Label>
-              <Select
+              <Combobox
                 id="b-service"
-                className="h-8 w-full border border-border bg-background px-2 text-sm"
+                data-testid="booking-service"
+                options={serviceOptions}
                 value={serviceId}
-                onChange={(e) => setServiceId(e.target.value)}
-                required
-              >
-                <option value="" disabled>
-                  Wybierz usługę…
-                </option>
-                {byCategory.map(([category, list]) => (
-                  <optgroup key={category} label={category}>
-                    {list.map((s) => (
-                      <option key={s.id} value={s.id}>
-                        {s.name} · {s.durationMinutes} min
-                      </option>
-                    ))}
-                  </optgroup>
-                ))}
-                <option value={CUSTOM}>Usługa spoza cennika…</option>
-              </Select>
+                onChange={setServiceId}
+                placeholder="Wybierz albo wpisz, np. ekstrakcja…"
+                emptyText="Nie ma takiej usługi w cenniku."
+              />
             </div>
             {serviceId === CUSTOM && (
               <div className="grid grid-cols-[1fr_9.5rem] gap-2">
