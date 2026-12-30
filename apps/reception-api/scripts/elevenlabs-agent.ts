@@ -120,7 +120,7 @@ const availabilityTool = {
         kind: {
           type: "string",
           enum: [...VISIT_KINDS],
-          description: "wizyta = zwykła wizyta u dentysty, higienizacja = higienistka (skaling, piaskowanie), specjalistyczna = wizyta u specjalisty z listy specialists (np. implanty, ortodoncja).",
+          description: "wizyta = zwykła wizyta u dentysty, higienizacja = higienistka (skaling, piaskowanie), specjalistyczna = konsultacja u specjalisty z listy specialists (np. implanty, ortodoncja), nigdy zabieg.",
         },
         part: {
           type: "string",

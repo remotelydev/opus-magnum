@@ -111,8 +111,11 @@ describe("agent tools", () => {
     assert.match(prompt, /# Specjaliści/);
     assert.match(prompt, /O specjalizacjach mów tylko na podstawie tej listy, nie zgaduj/);
     assert.match(prompt, /kind = "specjalistyczna"/);
-    assert.match(prompt, /"onlySpecialist" = true przyjmuje tylko wizyty specjalistyczne/);
-    assert.match(prompt, /Nigdy nie zapisuj do niego zwykłej wizyty/);
+    assert.match(prompt, /"onlySpecialist" = true przyjmuje od Ciebie tylko konsultacje specjalistyczne/);
+    assert.match(prompt, /Nigdy nie zapisuj do niego zwykłej wizyty ani zabiegu/);
+    // Bartosz (30.12): with the specialists only a consultation, never a procedure straight away.
+    assert.match(prompt, /U specjalistów umawiasz tylko konsultację specjalistyczną, nigdy od razu zabieg/);
+    assert.match(prompt, /zacznij slot od słowa "konsultacja"/);
   });
 
   it("takes the day and month as the next such day, never a past one and at most a year ahead", () => {

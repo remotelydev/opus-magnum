@@ -48,7 +48,7 @@ const HANDLED_DAYS = 30;
 const BOT_NOTES: Record<VisitKind, string> = {
   wizyta: "Zgłoszenie od bota",
   higienizacja: "Higienizacja (zgłoszenie od bota)",
-  specjalistyczna: "Wizyta specjalistyczna (zgłoszenie od bota)",
+  specjalistyczna: "Konsultacja specjalistyczna (zgłoszenie od bota)",
 };
 
 export interface Window {
