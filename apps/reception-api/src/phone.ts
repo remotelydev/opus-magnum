@@ -69,6 +69,19 @@ export function siteState(config: AppConfig, siteId: string, now = new Date()): 
   return isOpenAt(location.hours, now, config.timezone, location.closedDates ?? [], location.changedDays) ? "open" : "closed";
 }
 
+/**
+ * What the phone hears from /phone/desk: "absent" only when Horarium says nobody is at the site's desk now. Without
+ * an answer (Horarium down or not configured) "present", so the desk is tried as before desk hours existed.
+ */
+export async function deskForPhone(ask: () => Promise<{ state: string }>, onError?: (error: Error) => void): Promise<"present" | "absent"> {
+  try {
+    return (await ask()).state === "absent" ? "absent" : "present";
+  } catch (error) {
+    onError?.(error as Error);
+    return "present";
+  }
+}
+
 /** The callback request Horarium gets when a call reached nobody. Throws like buildTicket (e.g. invalid_phone). */
 export function missedCallTicket(
   config: AppConfig,

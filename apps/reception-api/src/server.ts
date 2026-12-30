@@ -7,6 +7,7 @@ import {
   HorariumError,
   horariumCallCheck,
   horariumCallState,
+  horariumDesk,
   horariumCancelVisit,
   horariumCreateRequest,
   horariumFreeSlots,
@@ -21,7 +22,7 @@ import {
 } from "./transcripts.js";
 import { isValidElevenLabsSignature, postCallTranscript, type PostCallEvent } from "./elevenlabs-webhook.js";
 import { visitChangeAlert } from "./visit-change-alert.js";
-import { callStateUpdate, checkPhoneAuth, missedCallTicket, phoneTranscript, siteState, type PhoneTranscriptBody } from "./phone.js";
+import { callStateUpdate, checkPhoneAuth, deskForPhone, missedCallTicket, phoneTranscript, siteState, type PhoneTranscriptBody } from "./phone.js";
 
 /** The whole service, not yet listening, so a test can boot it. Reads the environment (index.ts loads .env first). */
 export async function createServer() {
@@ -253,6 +254,23 @@ export async function createServer() {
       if (!state) {
         return reply.code(400).type("text/plain").send("unknown_site");
       }
+      return reply.type("text/plain").send(state);
+    });
+
+    // Is anyone at the site's own reception desk now (desk hours in Horarium)? "absent": the dialplan does not ring
+    // that site's phone and sends the call to the main site's desk or "oddzwonimy". See deskForPhone.
+    phoneScope.get<{ Querystring: { site?: string } }>("/phone/desk", async (request, reply) => {
+      const site = request.query.site ?? "";
+      if (!siteState(config, site)) {
+        return reply.code(400).type("text/plain").send("unknown_site");
+      }
+      const env = resolveHorariumEnv();
+      const state = env.ok
+        ? await deskForPhone(
+            () => horariumDesk(env.config, site),
+            (error) => app.log.warn({ err: error.message, site }, "desk state not read from Horarium"),
+          )
+        : "present";
       return reply.type("text/plain").send(state);
     });
 

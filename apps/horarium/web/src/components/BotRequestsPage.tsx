@@ -5,6 +5,7 @@ import { api, type BotRequest, type Site } from "../lib/api.ts";
 import { poll } from "../lib/poll.ts";
 import { toClinicTime } from "../lib/time.ts";
 import { useRequestsChanged } from "../lib/visit-changes.ts";
+import { DeskToday } from "./DeskToday.tsx";
 
 const timeFmt = new Intl.DateTimeFormat("pl-PL", { timeZone: "Europe/Warsaw", weekday: "short", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
 const when = (iso: string) => timeFmt.format(new Date(iso));
@@ -145,6 +146,7 @@ export function BotRequestsPage({
             jej panelu. Pozostałe sprawy zamknij przyciskiem „Załatwione”.
           </p>
         </div>
+        <DeskToday />
         {error && <p className="text-sm text-destructive">{error}</p>}
         {!data ? (
           <p className="text-sm text-muted-foreground">Ładowanie…</p>
