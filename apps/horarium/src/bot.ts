@@ -13,7 +13,7 @@ import type { PatientTexts } from "./patient-texts.js";
 import type { Push } from "./push.js";
 import { cancelledText, loadSmsTexts } from "./reminders.js";
 import { startCallCheck, type CallAsk } from "./call-checks.js";
-import { CLINIC_TZ } from "./settings.js";
+import { CLINIC_TZ, deskState } from "./settings.js";
 import type { SendSms } from "./sms.js";
 
 const MINUTE = 60_000;
@@ -637,6 +637,20 @@ export function registerBot(app: FastifyInstance, db: Db, opts: BotOptions) {
       // The same call sent again (a retried webhook): done already, nothing written.
       if (result.action === "duplicate") return reply.code(409).send({ error: "already_handled" });
       return { ok: true, ...result };
+    },
+  );
+
+  // The phone (through reception-api): is anyone at this site's reception desk now? See deskState.
+  app.get<{ Querystring: { site: string } }>(
+    "/api/bot/desk",
+    {
+      config: { access: "credentials" },
+      schema: { querystring: { type: "object", required: ["site"], properties: { site: { type: "string", maxLength: 40 } } } },
+    },
+    async (req, reply) => {
+      if (!botOnly(req, reply)) return reply;
+      if (!(await db.query("SELECT 1 FROM sites WHERE id = $1", [req.query.site])).rowCount) return reply.code(404).send({ error: "unknown site" });
+      return { state: await deskState(db, req.query.site) };
     },
   );
 

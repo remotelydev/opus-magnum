@@ -4,10 +4,11 @@ import type { FastifyInstance } from "fastify";
 import { buildApp } from "./app.js";
 import { createUser } from "./auth.js";
 import type { Db } from "./db.js";
-import { overlappingDay, twoSitesOneDay } from "./settings.js";
+import { deskState, overlappingDay, twoSitesOneDay } from "./settings.js";
 import { freshDb, TEST_DATABASE_URL } from "./test-db.js";
 
 const PASSWORD = "correct-horse-battery";
+const BOT_KEY = "desk-test-bot-key";
 
 test("overlappingDay finds two ranges that clash on one weekday", () => {
   assert.equal(
@@ -72,7 +73,7 @@ describe("settings API", { skip: TEST_DATABASE_URL ? false : "TEST_DATABASE_URL 
 
   before(async () => {
     db = await freshDb();
-    app = buildApp(db, { publicOrigins: ["https://dentaplus.pl"], twoFactor: false });
+    app = buildApp(db, { publicOrigins: ["https://dentaplus.pl"], twoFactor: false, botKey: BOT_KEY });
     await createUser(db, { login: "admin", name: "Admin", role: "admin", password: PASSWORD });
     await createUser(db, { login: "recepcja", name: "Recepcja", role: "reception", password: PASSWORD });
     await createUser(db, { login: "lekarz", name: "Lekarz", role: "doctor", password: PASSWORD });
@@ -163,6 +164,47 @@ describe("settings API", { skip: TEST_DATABASE_URL ? false : "TEST_DATABASE_URL 
 
     assert.equal((await call("DELETE", "/api/opening-hours/turek/exceptions/2030-12-31", "admin")).status, 200);
     assert.equal((await call("DELETE", "/api/opening-hours/turek/exceptions/2030-12-31", "admin")).status, 404);
+  });
+
+  test("desk hours: Poddębice's schedule, reception marks a day without a desk, the phone asks", async () => {
+    // 2030-12-02 is a Monday, 2030-12-04 a Wednesday; times are UTC (Warsaw is UTC+1 in winter).
+    const at = (iso: string) => new Date(iso);
+    assert.equal(await deskState(db, "poddebice", at("2030-12-02T07:30:00Z")), "present"); // Mon 8:30
+    assert.equal(await deskState(db, "poddebice", at("2030-12-02T06:30:00Z")), "absent"); // Mon 7:30
+    assert.equal(await deskState(db, "poddebice", at("2030-12-04T10:00:00Z")), "absent"); // Wed 11:00
+    assert.equal(await deskState(db, "poddebice", at("2030-12-04T19:15:00Z")), "present"); // Wed 20:15
+    assert.equal(await deskState(db, "poddebice", at("2030-12-07T10:00:00Z")), "absent"); // Saturday
+    assert.equal(await deskState(db, "turek", at("2030-12-02T07:30:00Z")), "unset"); // no desk hours of its own
+
+    // The week is the admin's; one day reception may mark itself.
+    const week = [{ weekday: 1, opens: "08:00", closes: "20:00" }];
+    assert.equal((await call("PUT", "/api/desk-hours/poddebice", "recepcja", { week })).status, 403);
+    assert.equal((await call("PUT", "/api/desk-hours/poddebice/exceptions/2030-12-02", "lekarz", { opens: null, closes: null })).status, 403);
+    assert.equal(
+      (await call("PUT", "/api/desk-hours/poddebice/exceptions/2030-12-02", "recepcja", { opens: null, closes: null, note: "nie ma rejestracji" })).status,
+      200,
+    );
+    assert.equal(await deskState(db, "poddebice", at("2030-12-02T07:30:00Z")), "absent");
+    assert.equal(
+      (await call("PUT", "/api/desk-hours/poddebice/exceptions/2030-12-02", "recepcja", { opens: "12:00", closes: "14:00" })).status,
+      200,
+    );
+    assert.equal(await deskState(db, "poddebice", at("2030-12-02T07:30:00Z")), "absent");
+    assert.equal(await deskState(db, "poddebice", at("2030-12-02T12:00:00Z")), "present");
+    assert.equal((await call("DELETE", "/api/desk-hours/poddebice/exceptions/2030-12-02", "recepcja")).status, 200);
+    assert.equal(await deskState(db, "poddebice", at("2030-12-02T07:30:00Z")), "present");
+
+    const listed = (await call("GET", "/api/desk-hours", "lekarz")).body.sites.find((s: { id: string }) => s.id === "poddebice");
+    assert.deepEqual(listed.week[2], { weekday: 3, opens: "13:00", closes: "20:30" });
+    // Opening hours stay apart.
+    const opening = (await call("GET", "/api/opening-hours", "lekarz")).body.sites.find((s: { id: string }) => s.id === "poddebice");
+    assert.notDeepEqual(opening.week, listed.week);
+
+    const ask = (site: string, key = BOT_KEY) => app.inject({ method: "GET", url: `/api/bot/desk?site=${site}`, headers: { "x-bot-key": key } });
+    assert.equal((await ask("poddebice", "wrong")).statusCode, 401);
+    assert.equal((await ask("nigdzie")).statusCode, 404);
+    assert.deepEqual((await ask("turek")).json(), { state: "unset" });
+    assert.match((await ask("poddebice")).json().state, /^(present|absent)$/);
   });
 
   test("schedule: pattern saved, generated into working hours, holidays skipped, absences kept", async () => {

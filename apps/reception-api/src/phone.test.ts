@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { describe, it } from "node:test";
 import { loadConfig } from "./config.js";
-import { callStateUpdate, checkPhoneAuth, MISSED_CALL_NAME, missedCallTicket, phoneTranscript, siteState } from "./phone.js";
+import { callStateUpdate, checkPhoneAuth, deskForPhone, MISSED_CALL_NAME, missedCallTicket, phoneTranscript, siteState } from "./phone.js";
 
 const config = loadConfig();
 
@@ -111,6 +111,17 @@ describe("dialplan: a call to reception", () => {
   });
 });
 
+describe("deskForPhone", () => {
+  it("is absent only when Horarium says so; unset, errors and no answer ring the desk as before", async () => {
+    assert.equal(await deskForPhone(async () => ({ state: "absent" })), "absent");
+    assert.equal(await deskForPhone(async () => ({ state: "present" })), "present");
+    assert.equal(await deskForPhone(async () => ({ state: "unset" })), "present");
+    const errors: string[] = [];
+    assert.equal(await deskForPhone(async () => Promise.reject(new Error("horarium_unreachable")), (e) => errors.push(e.message)), "present");
+    assert.deepEqual(errors, ["horarium_unreachable"]);
+  });
+});
+
 describe("dialplan: a site with no reception of its own", () => {
   const conf = readFileSync(new URL("../phone/asterisk/conf/extensions.conf", import.meta.url), "utf8");
   const section = (name: string) =>
@@ -135,6 +146,19 @@ describe("dialplan: a site with no reception of its own", () => {
       assert.ok(body.indexOf("Gosub(desk-contacts,s,1)") < body.indexOf("DESK_STATE"), name);
       assert.doesNotMatch(body, /"\$\{STATE\}"/, name);
     }
+  });
+
+  it("does not ring a site's own phone while nobody is at its desk (desk hours), but still shares", () => {
+    const lines = section("desk-contacts").split("\n");
+    const at = (pattern: RegExp) => lines.findIndex((line) => pattern.test(line));
+    const ask = at(/Set\(SITE_DESK=\$\{CURL\(\$\{API\}\/phone\/desk\?site=\$\{SITE\}\)\}\)/);
+    const skip = at(/"\$\{SITE_DESK\}" = "absent"\]\?share\)/);
+    const own = at(/PJSIP_DIAL_CONTACTS\(recepcja-\$\{SITE\}\)/);
+    const forward = at(/FWD_\$\{SITE\}/);
+    const share = at(/^ same => n\(share\),GotoIf\(\$\["\$\{DESKS\}" != "" \| "\$\{DESK_SHARE\}" != "on"\]\?done\)/);
+    assert.ok(ask > 0 && ask < skip && skip < own && own < forward && forward < share, lines.join("\n"));
+    // Asked once per call: bot-reception and the transfer both go through here.
+    assert.match(lines[ask], /ExecIf\(\$\["\$\{SITE_DESK\}" = ""\]/);
   });
 
   it("hears Polish ringing while a transfer rings the desk", () => {

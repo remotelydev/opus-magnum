@@ -181,3 +181,15 @@ export function horariumCallState(
 ): Promise<{ ok: true; changed: boolean }> {
   return call(env, "POST", "/api/bot/calls", body, fetchImpl, 3_000);
 }
+
+/**
+ * Is anyone at the site's reception desk now (Horarium's desk hours, and "dziś nie ma rejestracji")? "unset": the
+ * site has no desk hours, so its opening hours decide. Short timeout: the caller is waiting.
+ */
+export function horariumDesk(
+  env: HorariumEnv,
+  site: string,
+  fetchImpl?: typeof fetch,
+): Promise<{ state: "present" | "absent" | "unset" }> {
+  return call(env, "GET", `/api/bot/desk?site=${encodeURIComponent(site)}`, undefined, fetchImpl, 2_000);
+}

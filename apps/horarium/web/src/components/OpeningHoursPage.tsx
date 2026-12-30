@@ -9,19 +9,46 @@ import { DateInput, TimeInput } from "./SizedInput.tsx";
 const dateFmt = new Intl.DateTimeFormat("pl-PL", { timeZone: "UTC", weekday: "short", day: "numeric", month: "long", year: "numeric" });
 const formatDate = (iso: string) => dateFmt.format(new Date(`${iso}T12:00:00Z`));
 
-/** Settings → opening hours of each site, plus holidays and changed days. */
+/** Opening hours or desk hours: where they are saved, and how a day of each is named. */
+interface HoursKind {
+  load: () => Promise<{ sites: SiteOpening[] }>;
+  saveWeek: (site: string, week: OpeningDay[]) => Promise<unknown>;
+  saveException: (site: string, date: string, body: { opens: string | null; closes: string | null; note: string | null }) => Promise<unknown>;
+  deleteException: (site: string, date: string) => Promise<unknown>;
+  /** A day off: "zamknięte" or "bez rejestracji"; a working day's checkbox: "otwarte" or "rejestracja". */
+  off: string;
+  on: string;
+  exceptionsTitle: string;
+  noExceptions: string;
+  placeholder: string;
+}
+
+const OPENING: HoursKind = {
+  load: api.openingHours,
+  saveWeek: api.saveOpeningWeek,
+  saveException: api.saveOpeningException,
+  deleteException: api.deleteOpeningException,
+  off: "zamknięte",
+  on: "otwarte",
+  exceptionsTitle: "Święta i zmienione dni",
+  noExceptions: "Brak. Dodaj np. Wigilię albo dzień ze skróconymi godzinami.",
+  placeholder: "np. Wigilia",
+};
+
+const DESK: HoursKind = {
+  load: api.deskHours,
+  saveWeek: api.saveDeskWeek,
+  saveException: api.saveDeskException,
+  deleteException: api.deleteDeskException,
+  off: "bez rejestracji",
+  on: "rejestracja",
+  exceptionsTitle: "Dni bez rejestracji albo z innymi godzinami",
+  noExceptions: "Brak. Recepcja może też zaznaczyć „dziś nie ma rejestracji” w zakładce Od bota.",
+  placeholder: "np. urlop",
+};
+
+/** Settings → opening hours of each site, plus holidays and changed days; then the hours its reception desk is staffed. */
 export function OpeningHoursPage() {
-  const [sites, setSites] = useState<SiteOpening[]>([]);
-  const [error, setError] = useState<string | null>(null);
-
-  const load = useCallback(() => {
-    api
-      .openingHours()
-      .then((r) => setSites(r.sites))
-      .catch((e: Error) => setError(e.message));
-  }, []);
-  useEffect(load, [load]);
-
   return (
     <div className="min-h-0 flex-1 overflow-auto p-3 sm:p-4 lg:px-6 lg:py-5">
       <div className="mx-auto max-w-5xl space-y-4">
@@ -30,14 +57,40 @@ export function OpeningHoursPage() {
           Godziny placówek podaje bot recepcji i strona kliniki (adres <code>/api/public/opening-hours</code>). Dni
           zamknięte w wyjątkach są pomijane przy układaniu grafiku pracy.
         </p>
-        {error && <p className="text-sm text-destructive">{error}</p>}
-        <div className="grid gap-4 lg:grid-cols-2">
-          {sites.map((s) => (
-            <SiteCard key={s.id} site={s} onChanged={load} />
-          ))}
-        </div>
+        <HoursGrid kind={OPENING} />
+        <h2 className="pt-4 text-lg font-semibold tracking-tight">Godziny rejestracji (telefon)</h2>
+        <p className="text-xs text-muted-foreground">
+          Kiedy ktoś jest w rejestracji i odbiera telefon w placówce. Poza tymi godzinami połączenie do recepcji idzie do
+          Turku (gdy Turek jest otwarty), a gdy nikogo nie ma, bot przyjmuje prośbę o oddzwonienie. Placówka bez godzin
+          rejestracji odbiera telefon w godzinach otwarcia.
+        </p>
+        <HoursGrid kind={DESK} />
       </div>
     </div>
+  );
+}
+
+function HoursGrid({ kind }: { kind: HoursKind }) {
+  const [sites, setSites] = useState<SiteOpening[]>([]);
+  const [error, setError] = useState<string | null>(null);
+
+  const load = useCallback(() => {
+    kind
+      .load()
+      .then((r) => setSites(r.sites))
+      .catch((e: Error) => setError(e.message));
+  }, [kind]);
+  useEffect(load, [load]);
+
+  return (
+    <>
+      {error && <p className="text-sm text-destructive">{error}</p>}
+      <div className="grid gap-4 lg:grid-cols-2">
+        {sites.map((s) => (
+          <SiteCard key={s.id} kind={kind} site={s} onChanged={load} />
+        ))}
+      </div>
+    </>
   );
 }
 
@@ -50,7 +103,7 @@ function toRows(week: OpeningDay[]): Row[] {
   });
 }
 
-function SiteCard({ site, onChanged }: { site: SiteOpening; onChanged: () => void }) {
+function SiteCard({ kind, site, onChanged }: { kind: HoursKind; site: SiteOpening; onChanged: () => void }) {
   const [rows, setRows] = useState<Row[]>(() => toRows(site.week));
   const [dirty, setDirty] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -80,7 +133,7 @@ function SiteCard({ site, onChanged }: { site: SiteOpening; onChanged: () => voi
       .map(({ weekday, opens, closes }) => ({ weekday, opens, closes }));
     setBusy(true);
     try {
-      await api.saveOpeningWeek(site.id, week);
+      await kind.saveWeek(site.id, week);
       setMessage({ ok: true, text: "Zapisano." });
       onChanged();
     } catch (err) {
@@ -101,7 +154,7 @@ function SiteCard({ site, onChanged }: { site: SiteOpening; onChanged: () => voi
                 type="checkbox"
                 checked={r.open}
                 onChange={(e) => setRow(i, { open: e.target.checked })}
-                aria-label={`${WEEKDAY_NAMES[i]} otwarte`}
+                aria-label={`${WEEKDAY_NAMES[i]} ${kind.on}`}
               />
               {/* Phones: "pon", "wto"… so both times fit beside the day. */}
               <span className="capitalize sm:hidden">{WEEKDAY_NAMES[i].slice(0, 3)}</span>
@@ -124,7 +177,7 @@ function SiteCard({ site, onChanged }: { site: SiteOpening; onChanged: () => voi
                 />
               </>
             ) : (
-              <span className="text-xs text-muted-foreground">zamknięte</span>
+              <span className="text-xs text-muted-foreground">{kind.off}</span>
             )}
           </div>
         ))}
@@ -142,12 +195,12 @@ function SiteCard({ site, onChanged }: { site: SiteOpening; onChanged: () => voi
           )}
         </div>
       </div>
-      <Exceptions site={site} onChanged={onChanged} />
+      <Exceptions kind={kind} site={site} onChanged={onChanged} />
     </section>
   );
 }
 
-function Exceptions({ site, onChanged }: { site: SiteOpening; onChanged: () => void }) {
+function Exceptions({ kind, site, onChanged }: { kind: HoursKind; site: SiteOpening; onChanged: () => void }) {
   const [date, setDate] = useState("");
   const [closed, setClosed] = useState(true);
   const [opens, setOpens] = useState("08:00");
@@ -161,7 +214,7 @@ function Exceptions({ site, onChanged }: { site: SiteOpening; onChanged: () => v
     if (!date) return;
     setError(null);
     try {
-      await api.saveOpeningException(site.id, date, {
+      await kind.saveException(site.id, date, {
         opens: closed ? null : opens,
         closes: closed ? null : closes,
         note: note.trim() || null,
@@ -176,7 +229,7 @@ function Exceptions({ site, onChanged }: { site: SiteOpening; onChanged: () => v
 
   const remove = async (day: string) => {
     try {
-      await api.deleteOpeningException(site.id, day);
+      await kind.deleteException(site.id, day);
       onChanged();
     } catch (err) {
       setError((err as Error).message);
@@ -187,14 +240,14 @@ function Exceptions({ site, onChanged }: { site: SiteOpening; onChanged: () => v
 
   return (
     <div className="border-t border-border p-3 sm:p-4">
-      <h3 className="mb-2 text-[13px] font-semibold text-muted-foreground">Święta i zmienione dni</h3>
+      <h3 className="mb-2 text-[13px] font-semibold text-muted-foreground">{kind.exceptionsTitle}</h3>
       {upcoming.length ? (
         <ul className="mb-3 divide-y divide-border text-sm">
           {upcoming.map((x) => (
             <li key={x.date} className="flex flex-wrap items-center gap-x-3 py-1.5 max-sm:pr-16 max-sm:relative">
               <span className="w-full sm:w-48">{formatDate(x.date)}</span>
               <span className={`whitespace-nowrap ${x.closed ? "text-destructive" : ""}`}>
-                {x.closed ? "zamknięte" : `${x.opens}–${x.closes}`}
+                {x.closed ? kind.off : `${x.opens}–${x.closes}`}
               </span>
               {x.note && <span className="min-w-0 truncate text-xs text-muted-foreground">{x.note}</span>}
               <Button
@@ -209,13 +262,13 @@ function Exceptions({ site, onChanged }: { site: SiteOpening; onChanged: () => v
           ))}
         </ul>
       ) : (
-        <p className="mb-3 text-xs text-muted-foreground">Brak. Dodaj np. Wigilię albo dzień ze skróconymi godzinami.</p>
+        <p className="mb-3 text-xs text-muted-foreground">{kind.noExceptions}</p>
       )}
       <form onSubmit={add} className="flex flex-wrap items-end gap-2">
         <div className="space-y-1">
-          <Label htmlFor={`ex-date-${site.id}`}>Dzień</Label>
+          <Label htmlFor={`ex-date-${kind.off}-${site.id}`}>Dzień</Label>
           <DateInput
-            id={`ex-date-${site.id}`}
+            id={`ex-date-${kind.off}-${site.id}`}
             min={today}
             value={date}
             onChange={(e) => setDate(e.target.value)}
@@ -224,7 +277,7 @@ function Exceptions({ site, onChanged }: { site: SiteOpening; onChanged: () => v
         </div>
         <label className="flex h-8 items-center gap-1.5 text-sm">
           <input type="checkbox" checked={closed} onChange={(e) => setClosed(e.target.checked)} />
-          Zamknięte
+          <span className="first-letter:uppercase">{kind.off}</span>
         </label>
         {!closed && (
           <>
@@ -233,11 +286,11 @@ function Exceptions({ site, onChanged }: { site: SiteOpening; onChanged: () => v
           </>
         )}
         <div className="min-w-32 flex-1 space-y-1">
-          <Label htmlFor={`ex-note-${site.id}`}>Opis</Label>
+          <Label htmlFor={`ex-note-${kind.off}-${site.id}`}>Opis</Label>
           <Input
-            id={`ex-note-${site.id}`}
+            id={`ex-note-${kind.off}-${site.id}`}
             className="h-8"
-            placeholder="np. Wigilia"
+            placeholder={kind.placeholder}
             value={note}
             onChange={(e) => setNote(e.target.value)}
           />

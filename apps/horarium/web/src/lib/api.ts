@@ -922,6 +922,12 @@ export const api = {
     request<{ ok: true }>("PUT", `/api/opening-hours/${site}/exceptions/${date}`, body),
   deleteOpeningException: (site: string, date: string) =>
     request<{ ok: true }>("DELETE", `/api/opening-hours/${site}/exceptions/${date}`),
+  // When someone is at each site's reception desk: the phone rings there only then (Poddębice), else Turek or a callback.
+  deskHours: () => request<{ timezone: string; sites: SiteOpening[] }>("GET", "/api/desk-hours"),
+  saveDeskWeek: (site: string, week: OpeningDay[]) => request<{ ok: true }>("PUT", `/api/desk-hours/${site}`, { week }),
+  saveDeskException: (site: string, date: string, body: { opens: string | null; closes: string | null; note: string | null }) =>
+    request<{ ok: true }>("PUT", `/api/desk-hours/${site}/exceptions/${date}`, body),
+  deleteDeskException: (site: string, date: string) => request<{ ok: true }>("DELETE", `/api/desk-hours/${site}/exceptions/${date}`),
   workPattern: (staffId: number) => request<PatternDay[]>("GET", `/api/staff/${staffId}/pattern`),
   saveWorkPattern: (staffId: number, days: PatternDay[]) => request<{ ok: true }>("PUT", `/api/staff/${staffId}/pattern`, { days }),
   scheduleCoverage: () => request<ScheduleCoverage[]>("GET", "/api/schedules/coverage"),

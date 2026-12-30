@@ -7,6 +7,7 @@ import { buildApp } from "./app.js";
 import type { Db } from "./db.js";
 
 const OPEN = [
+  "credentials GET /api/bot/desk",
   "credentials GET /api/bot/free-slots",
   "credentials GET /api/bot/visits",
   "credentials POST /api/auth/2fa/enable",

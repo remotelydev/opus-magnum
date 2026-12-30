@@ -12,6 +12,8 @@ Relations between tables: [database.md](database.md).
 - **bot_requests**: id integer, site_id text, category text, urgent boolean, returning_patient boolean, name text, phone text, preferred text, patient_id integer, appointment_id integer, call_id text, created_at timestamp with time zone, handled_at timestamp with time zone, handled_by integer, outcome text
 - **call_checks**: id integer, appointment_id integer, starts_at timestamp with time zone, phone text, call_id text, status text, sent_at timestamp with time zone, replied_at timestamp with time zone, bot_request_id integer, updated_at timestamp with time zone
 - **cash_operations**: id integer, site_id text, kind text, amount numeric(10,2), note text, user_id integer, at timestamp with time zone
+- **desk_exceptions**: site_id text, day date, opens time without time zone, closes time without time zone, note text
+- **desk_hours**: site_id text, weekday smallint, opens time without time zone, closes time without time zone
 - **feedback_attachments**: id integer, post_id integer, kind text, name text, content_type text, size integer, data bytea, added_by integer, added_at timestamp with time zone
 - **feedback_comments**: id integer, post_id integer, author_id integer, body text, created_at timestamp with time zone
 - **feedback_posts**: id integer, kind text, body text, author_id integer, created_at timestamp with time zone, status text, answer text, answered_by integer, answered_at timestamp with time zone

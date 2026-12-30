@@ -120,6 +120,42 @@ function staffRow(r: Record<string, unknown>) {
 }
 
 type Week = Array<{ weekday: number; opens: string; closes: string }>;
+
+/** A site's weekly hours with days that differ: when it is open, and when its reception desk is staffed. */
+interface HoursKind {
+  path: string;
+  week: "opening_hours" | "desk_hours";
+  exceptions: "opening_exceptions" | "desk_exceptions";
+  audit: "opening" | "desk";
+  /** Who may mark one day: the admin, or reception too ("dziś nie ma rejestracji"). */
+  exceptionsBy: "admin" | "desk";
+}
+
+const HOURS_KINDS: HoursKind[] = [
+  { path: "/api/opening-hours", week: "opening_hours", exceptions: "opening_exceptions", audit: "opening", exceptionsBy: "admin" },
+  { path: "/api/desk-hours", week: "desk_hours", exceptions: "desk_exceptions", audit: "desk", exceptionsBy: "desk" },
+];
+
+/**
+ * Whether someone is at the site's reception desk now, for the phone: "present" or "absent" by its desk hours and
+ * that day's exception, "unset" when the site has no desk hours at all (the phone then goes by opening hours).
+ */
+export async function deskState(db: Db, siteId: string, now = new Date()): Promise<"present" | "absent" | "unset"> {
+  const { rows } = await db.query(
+    `WITH t AS (SELECT ($2::timestamptz AT TIME ZONE '${CLINIC_TZ}') AS local)
+     SELECT e.day IS NOT NULL AS has_exception,
+            coalesce(t.local::time >= e.opens AND t.local::time < e.closes, false) AS in_exception,
+            EXISTS (SELECT 1 FROM desk_hours h WHERE h.site_id = $1) AS has_week,
+            EXISTS (SELECT 1 FROM desk_hours h WHERE h.site_id = $1 AND h.weekday = extract(isodow FROM t.local)
+                       AND t.local::time >= h.opens AND t.local::time < h.closes) AS in_week
+       FROM t LEFT JOIN desk_exceptions e ON e.site_id = $1 AND e.day = t.local::date`,
+    [siteId, now.toISOString()],
+  );
+  const r = rows[0];
+  if (r.has_exception) return r.in_exception ? "present" : "absent";
+  if (!r.has_week) return "unset";
+  return r.in_week ? "present" : "absent";
+}
 /**
  * One range of the weekly pattern. `everyWeeks` 2 = every other week, counted from the week of `validFrom`
  * (which is a working week); `validFrom` is also the first day the range applies.
@@ -299,13 +335,12 @@ export function registerSettings(app: FastifyInstance, db: Db, guards: Guards, p
     },
   );
 
-  // --- opening hours ----------------------------------------------------------------------
-  async function openingHours() {
+  async function siteHours(kind: HoursKind) {
     const [sites, week, exceptions] = await Promise.all([
       db.query("SELECT id, name FROM sites ORDER BY name"),
-      db.query("SELECT * FROM opening_hours ORDER BY site_id, weekday"),
+      db.query(`SELECT * FROM ${kind.week} ORDER BY site_id, weekday`),
       db.query(
-        `SELECT * FROM opening_exceptions
+        `SELECT * FROM ${kind.exceptions}
           WHERE day >= (now() AT TIME ZONE '${CLINIC_TZ}')::date - 7 ORDER BY site_id, day`,
       ),
     ]);
@@ -327,100 +362,108 @@ export function registerSettings(app: FastifyInstance, db: Db, guards: Guards, p
     }));
   }
 
-  app.get("/api/opening-hours", { config: { access: "staff" }, preHandler: guards.read }, async () => ({ timezone: CLINIC_TZ, sites: await openingHours() }));
+  const openingHours = () => siteHours(HOURS_KINDS[0]);
 
-  app.put<{ Params: { site: string }; Body: { week: Week } }>(
-    "/api/opening-hours/:site",
-    { config: { access: "staff", audited: true },
-      preHandler: guards.admin,
-      schema: {
-        body: {
-          type: "object",
-          required: ["week"],
-          properties: {
-            week: {
-              type: "array",
-              maxItems: 7,
-              items: {
-                type: "object",
-                required: ["weekday", "opens", "closes"],
-                properties: { weekday: { type: "integer", minimum: 1, maximum: 7 }, opens: hhmm, closes: hhmm },
+  // --- opening hours, and the hours reception's desk is staffed ----------------------------
+  // The same shape twice: the site's opening hours (the bot, the website, the schedule) and its desk hours (the
+  // phone rings at the site only then). Reception may mark a day without a desk itself; the week is the admin's.
+  for (const kind of HOURS_KINDS) registerHours(kind, kind.exceptionsBy === "desk" ? guards.write : guards.admin);
+  function registerHours(kind: HoursKind, exceptionGuard: preHandlerAsyncHookHandler) {
+    app.get(kind.path, { config: { access: "staff" }, preHandler: guards.read }, async () => ({ timezone: CLINIC_TZ, sites: await siteHours(kind) }));
+
+    app.put<{ Params: { site: string }; Body: { week: Week } }>(
+      `${kind.path}/:site`,
+      { config: { access: "staff", audited: true },
+        preHandler: guards.admin,
+        schema: {
+          body: {
+            type: "object",
+            required: ["week"],
+            properties: {
+              week: {
+                type: "array",
+                maxItems: 7,
+                items: {
+                  type: "object",
+                  required: ["weekday", "opens", "closes"],
+                  properties: { weekday: { type: "integer", minimum: 1, maximum: 7 }, opens: hhmm, closes: hhmm },
+                },
               },
             },
           },
         },
       },
-    },
-    async (req, reply) => {
-      const { week } = req.body;
-      if (new Set(week.map((d) => d.weekday)).size !== week.length) throw badRequest("Każdy dzień tygodnia tylko raz.");
-      checkRanges(week, (d) => d.opens, (d) => d.closes);
-      const site = await db.query("SELECT 1 FROM sites WHERE id = $1", [req.params.site]);
-      if (!site.rowCount) return reply.code(404).send({ error: "Nie ma takiej placówki." });
-      await inTransaction(db, async (client) => {
-        await client.query("DELETE FROM opening_hours WHERE site_id = $1", [req.params.site]);
-        for (const d of week) {
-          await client.query("INSERT INTO opening_hours (site_id, weekday, opens, closes) VALUES ($1, $2, $3, $4)", [
-            req.params.site,
-            d.weekday,
-            d.opens,
-            d.closes,
-          ]);
-        }
-        await audit(client, req.user!.id, "opening_hours.update", "site", req.params.site, { week });
-      });
-      return { ok: true };
-    },
-  );
+      async (req, reply) => {
+        const { week } = req.body;
+        if (new Set(week.map((d) => d.weekday)).size !== week.length) throw badRequest("Każdy dzień tygodnia tylko raz.");
+        checkRanges(week, (d) => d.opens, (d) => d.closes);
+        const site = await db.query("SELECT 1 FROM sites WHERE id = $1", [req.params.site]);
+        if (!site.rowCount) return reply.code(404).send({ error: "Nie ma takiej placówki." });
+        await inTransaction(db, async (client) => {
+          await client.query(`DELETE FROM ${kind.week} WHERE site_id = $1`, [req.params.site]);
+          for (const d of week) {
+            await client.query(`INSERT INTO ${kind.week} (site_id, weekday, opens, closes) VALUES ($1, $2, $3, $4)`, [
+              req.params.site,
+              d.weekday,
+              d.opens,
+              d.closes,
+            ]);
+          }
+          await audit(client, req.user!.id, `${kind.audit}_hours.update`, "site", req.params.site, { week });
+        });
+        return { ok: true };
+      },
+    );
 
-  app.put<{ Params: { site: string; day: string }; Body: { opens?: string | null; closes?: string | null; note?: string | null } }>(
-    "/api/opening-hours/:site/exceptions/:day",
-    { config: { access: "staff", audited: true },
-      preHandler: guards.admin,
-      schema: {
-        params: { type: "object", properties: { site: { type: "string" }, day: isoDate } },
-        body: {
-          type: "object",
-          properties: {
-            opens: { anyOf: [hhmm, { type: "null" }] },
-            closes: { anyOf: [hhmm, { type: "null" }] },
-            note: { type: ["string", "null"], maxLength: 120 },
+    app.put<{ Params: { site: string; day: string }; Body: { opens?: string | null; closes?: string | null; note?: string | null } }>(
+      `${kind.path}/:site/exceptions/:day`,
+      { config: { access: "staff", audited: true },
+        preHandler: exceptionGuard,
+        schema: {
+          params: { type: "object", properties: { site: { type: "string" }, day: isoDate } },
+          body: {
+            type: "object",
+            properties: {
+              opens: { anyOf: [hhmm, { type: "null" }] },
+              closes: { anyOf: [hhmm, { type: "null" }] },
+              note: { type: ["string", "null"], maxLength: 120 },
+            },
           },
         },
       },
-    },
-    async (req) => {
-      const opens = req.body.opens ?? null;
-      const closes = req.body.closes ?? null;
-      if ((opens === null) !== (closes === null)) throw badRequest("Podaj obie godziny albo żadnej (zamknięte).");
-      if (opens && closes && closes <= opens) throw badRequest("Koniec przed początkiem.");
-      const note = req.body.note?.trim() || null;
-      await db.query(
-        `INSERT INTO opening_exceptions (site_id, day, opens, closes, note) VALUES ($1, $2, $3, $4, $5)
-         ON CONFLICT (site_id, day) DO UPDATE SET opens = $3, closes = $4, note = $5`,
-        [req.params.site, req.params.day, opens, closes, note],
-      );
-      await audit(db, req.user!.id, "opening_exception.set", "site", req.params.site, { day: req.params.day, opens, closes, note });
-      return { ok: true };
-    },
-  );
+      async (req) => {
+        const opens = req.body.opens ?? null;
+        const closes = req.body.closes ?? null;
+        if ((opens === null) !== (closes === null)) throw badRequest("Podaj obie godziny albo żadnej (zamknięte).");
+        if (opens && closes && closes <= opens) throw badRequest("Koniec przed początkiem.");
+        const note = req.body.note?.trim() || null;
+        await db.query(
+          `INSERT INTO ${kind.exceptions} (site_id, day, opens, closes, note) VALUES ($1, $2, $3, $4, $5)
+           ON CONFLICT (site_id, day) DO UPDATE SET opens = $3, closes = $4, note = $5`,
+          [req.params.site, req.params.day, opens, closes, note],
+        );
+        await audit(db, req.user!.id, `${kind.audit}_exception.set`, "site", req.params.site, { day: req.params.day, opens, closes, note });
+        return { ok: true };
+      },
+    );
 
-  app.delete<{ Params: { site: string; day: string } }>(
-    "/api/opening-hours/:site/exceptions/:day",
-    { config: { access: "staff", audited: true },
-      preHandler: guards.admin,
-      schema: { params: { type: "object", properties: { site: { type: "string" }, day: isoDate } } },
-    },
-    async (req, reply) => {
-      const { rowCount } = await db.query("DELETE FROM opening_exceptions WHERE site_id = $1 AND day = $2", [
-        req.params.site,
-        req.params.day,
-      ]);
-      if (!rowCount) return reply.code(404).send({ error: "Nie ma takiego wpisu." });
-      await audit(db, req.user!.id, "opening_exception.delete", "site", req.params.site, { day: req.params.day });
-      return { ok: true };
-    },
-  );
+    app.delete<{ Params: { site: string; day: string } }>(
+      `${kind.path}/:site/exceptions/:day`,
+      { config: { access: "staff", audited: true },
+        preHandler: exceptionGuard,
+        schema: { params: { type: "object", properties: { site: { type: "string" }, day: isoDate } } },
+      },
+      async (req, reply) => {
+        const { rowCount } = await db.query(`DELETE FROM ${kind.exceptions} WHERE site_id = $1 AND day = $2`, [
+          req.params.site,
+          req.params.day,
+        ]);
+        if (!rowCount) return reply.code(404).send({ error: "Nie ma takiego wpisu." });
+        await audit(db, req.user!.id, `${kind.audit}_exception.delete`, "site", req.params.site, { day: req.params.day });
+        return { ok: true };
+      },
+    );
+  }
 
   // --- work pattern and schedule -----------------------------------------------------------
   // Everyone reads the schedule; only an admin changes it (the clinic's decision of 3.12.2026).
