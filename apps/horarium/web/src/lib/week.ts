@@ -97,11 +97,13 @@ export function dayPlan(date: string, schedules: Block[]): DayPlan {
 }
 
 /**
- * The clinic a visit moved or booked at this time goes to: the work hours that cover it, else the
- * clinic the person works at that day, else `fallback` (the visit's own clinic, or the one on screen).
+ * The clinic a visit moved to this time goes to: the work hours that cover it, else the clinic the person
+ * works at that day, else `fallback` (the visit's own clinic). When hours in both clinics cover it
+ * (Higieny on a Turek-week Friday afternoon) or the person works in both that day, the visit keeps its own.
  */
 export function siteAt(date: string, minutes: number, schedules: Block[], fallback: string): string {
-  let sameDay: string | null = null;
+  const covering: string[] = [];
+  const sameDay: string[] = [];
   for (const b of schedules) {
     if (b.kind !== "work") continue;
     const s = toClinicTime(b.startsAt);
@@ -109,8 +111,12 @@ export function siteAt(date: string, minutes: number, schedules: Block[], fallba
     if (s.date > date || e.date < date) continue;
     const from = s.date === date ? s.minutes : 0;
     const to = e.date === date ? e.minutes : 24 * 60;
-    if (minutes >= from && minutes < to) return b.siteId;
-    sameDay ??= b.siteId;
+    if (minutes >= from && minutes < to) covering.push(b.siteId);
+    sameDay.push(b.siteId);
   }
-  return sameDay ?? fallback;
+  for (const sites of [covering, sameDay]) {
+    if (!sites.length) continue;
+    return sites.includes(fallback) ? fallback : sites[0]!;
+  }
+  return fallback;
 }

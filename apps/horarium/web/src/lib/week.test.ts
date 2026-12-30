@@ -51,3 +51,11 @@ test("a new term goes to the clinic whose hours cover it, else that day's clinic
   assert.equal(siteAt("2026-12-03", 10 * 60, blocks, "poddebice"), "poddebice"); // day off: keep the visit's clinic
   assert.equal(siteAt("2026-12-01", 9 * 60, [block("turek", "2026-12-01", "08:00", "12:00", "absence")], "poddebice"), "poddebice");
 });
+
+test("a visit moved to a time with hours in both clinics (Higieny on a Turek Friday) keeps its own clinic", () => {
+  const friday = [block("poddebice", "2027-01-08", "09:00", "18:00"), block("turek", "2027-01-08", "14:00", "20:00")];
+  assert.equal(siteAt("2027-01-08", 15 * 60, friday, "turek"), "turek");
+  assert.equal(siteAt("2027-01-08", 15 * 60, friday, "poddebice"), "poddebice");
+  assert.equal(siteAt("2027-01-08", 10 * 60, friday, "turek"), "poddebice"); // only Poddębice then
+  assert.equal(siteAt("2027-01-08", 8 * 60, friday, "turek"), "turek"); // before hours, works in both that day
+});

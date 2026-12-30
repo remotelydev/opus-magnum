@@ -50,3 +50,30 @@ export function suggestSite(blocks: ScheduleBlock[], staff: Pick<Staff, "id" | "
   if (staff.kind === "person" && day.length === 1) return { siteId: day[0]!, reason: "day" };
   return { siteId: null, reason: "outside", sites: day };
 }
+
+/**
+ * The clinic a click in the calendar books in. A clinic chosen in the switcher wins: a visit booked in the
+ * Turek calendar is in Turek, whatever the schedule says that hour (Higieny work in Poddębice on Friday
+ * mornings, so reading the schedule put Turek visits in Poddębice). With "Wszystkie" nothing is fixed: the
+ * booking form fills it in from the schedule when that is unambiguous (see suggestSite).
+ */
+export function clickedSite(calendarSite: string): string | null {
+  return calendarSite === ALL_SITES ? null : calendarSite;
+}
+
+/**
+ * A warning under the clinic in the booking form when the schedule has the column in another clinic at that
+ * time and not in the chosen one ("Wg grafiku o tej godzinie: Poddębice"). Nothing when it agrees, when the
+ * schedule names the chosen clinic too (Higieny on a Turek-week Friday afternoon), or when there are no hours.
+ */
+export function siteMismatch(siteId: string, hint: SiteHint | null): string[] | null {
+  if (!siteId || !hint) return null;
+  if (hint.siteId !== null) return hint.reason === "schedule" && hint.siteId !== siteId ? [hint.siteId] : null;
+  if (hint.reason === "both") return hint.sites.includes(siteId) ? null : hint.sites;
+  return null;
+}
+
+/** Only the chosen clinic's hours and visits; everything with "Wszystkie". */
+export function onlySite<T extends { siteId: string }>(items: T[], calendarSite: string): T[] {
+  return calendarSite === ALL_SITES ? items : items.filter((i) => i.siteId === calendarSite);
+}

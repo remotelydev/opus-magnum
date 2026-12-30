@@ -5,7 +5,7 @@ import { useEffect, useMemo, useRef, useState, type CSSProperties, type DragEven
 import { useOnChange } from "../lib/useOnChange.ts";
 import { useRestoredScroll } from "../lib/view-memory.ts";
 import { api, isOverlap, type Appointment, type ScheduleBlock, type Service, type Site, type Staff } from "../lib/api.ts";
-import { siteColor, siteName } from "../lib/sites.ts";
+import { clickedSite, siteColor, siteName } from "../lib/sites.ts";
 import { staffColor } from "../lib/columns.ts";
 import {
   DAY_END_MIN,
@@ -44,7 +44,7 @@ interface Props {
   /** Whose week this is; one person, as in Versum's week view. */
   person: Staff;
   monday: string;
-  /** The site on screen (or "all"): where a visit booked on a day off goes. */
+  /** The site on screen (or "all"): where a visit booked here goes; with "all" the booking form suggests one. */
   site: string;
   sites: Site[];
   /** Everyone, for names in the dialogs and the booking form's doctor list. */
@@ -360,8 +360,9 @@ export function WeekView({
                     if (moving) return propose(moving, d, startMin);
                     const lock = items.find((i) => i.locks && i.live && i.startMin <= startMin && i.endMin > startMin);
                     if (lock) return setSelected(lock.a.id);
-                    const planned = siteAt(d, startMin, schedules, "");
-                    setBooking({ date: d, startMin, siteId: planned || (site === "all" ? null : site), double: liveVisitAt(items, startMin) });
+                    // The clinic in the switcher, never one read from the schedule: the form suggests that
+                    // one only with "Wszystkie", and reception can always change it there.
+                    setBooking({ date: d, startMin, siteId: clickedSite(site), double: liveVisitAt(items, startMin) });
                   }}
                   onPointerMove={(e) => {
                     if (!canEdit || e.pointerType !== "mouse" || e.target !== e.currentTarget || e.buttons) {
@@ -402,6 +403,7 @@ export function WeekView({
                         }}
                         className={`pointer-events-none absolute inset-x-0 ${b.kind === "work" ? "bg-calendar-on" : "calendar-absence"}`}
                         data-block={b.kind}
+                        data-site={b.siteId}
                       >
                         {b.kind === "absence" && (
                           <span className="m-1 inline-block rounded-sm bg-surface/90 px-1 text-[10px] font-medium text-muted-foreground">Nieobecność</span>

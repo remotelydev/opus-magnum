@@ -78,6 +78,7 @@ How to read this:
 | env | 20852e8 | A blank variable counted as set | app test (existing) | yes |
 | dates | e41f130 | Birth dates moved by a day | app test (existing) | yes |
 | logic | a7908a4 | Closed visits missing from the history | app test (existing) | yes |
+| browser | (this PR) | Higieny booked in the Turek week went to Poddębice, no clinic field in the form | `smoke`: Turek week of Higieny, Friday 10:00 books in Turek; unit tests H1–H6, L1–L3 | no |
 | logic | aa75131 | "No tak" cancelled the visit | app test (existing) | yes |
 | logic | aa75131 | Correcting a visit counted money twice | app test (existing) | yes |
 | logic | e8973c1 | A free visit could not be closed | app test (existing) | yes |
