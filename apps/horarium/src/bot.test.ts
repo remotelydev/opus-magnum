@@ -272,7 +272,7 @@ describe("reception bot", { skip: TEST_DATABASE_URL ? false : "TEST_DATABASE_URL
     assert.equal(callback.status, 201);
     assert.equal((await bot("POST", "/api/bot/requests", { site: "turek", category: "other", name: "Ewa", phone: "12" })).status, 400);
   });
-  test("specialists: who does what, and a specialist-only doctor gets no ordinary visit", async () => {
+  test("specialists: who does what; a specialist-only doctor is not proposed for an ordinary visit", async () => {
     const person = async (name: string, botOffers: boolean, specialties: string | null = null) => {
       const id = (await db.query("INSERT INTO staff (name, title, bot_offers, specialties) VALUES ($1, 'lekarz dentysta', $2, $3) RETURNING id", [name, botOffers, specialties])).rows[0].id;
       await db.query("INSERT INTO staff_sites VALUES ($1, 'poddebice')", [id]);
@@ -305,11 +305,13 @@ describe("reception bot", { skip: TEST_DATABASE_URL ? false : "TEST_DATABASE_URL
     assert.ok(ortho);
 
     const start = new Date(workStart.getTime() + 60 * MIN).toISOString();
+    // Horarium does not refuse a booking with him: only the bot must not propose him for an ordinary visit.
     const asOrdinary = await bot("POST", "/api/bot/requests", { site: "poddebice", category: "book", name: "Jan Wilk", phone: "605000111", start, staffId: matusiak });
-    assert.equal(asOrdinary.body.tentative, false);
-    const asSpecial = await bot("POST", "/api/bot/requests", { site: "poddebice", category: "book", name: "Jan Wilk", phone: "605000111", start, staffId: matusiak, kind: "specjalistyczna" });
+    assert.equal(asOrdinary.body.tentative, true);
+    const later = new Date(workStart.getTime() + 2 * 60 * MIN).toISOString();
+    const asSpecial = await bot("POST", "/api/bot/requests", { site: "poddebice", category: "book", name: "Jan Wilk", phone: "605000111", start: later, staffId: matusiak, kind: "specjalistyczna" });
     assert.equal(asSpecial.body.tentative, true);
-    const note = (await db.query("SELECT notes FROM appointments WHERE staff_id = $1 AND status = 'tentative'", [matusiak])).rows[0].notes;
+    const note = (await db.query("SELECT notes FROM appointments WHERE staff_id = $1 AND starts_at = $2", [matusiak, later])).rows[0].notes;
     assert.equal(note, "Wizyta specjalistyczna (zgłoszenie od bota)");
   });
 
