@@ -33,7 +33,6 @@ import {
   api,
   canBook,
   closesVisitsOf,
-  seesHiddenReports,
   SESSION_EXPIRED_EVENT,
   worksAtDesk,
   type Appointment,
@@ -977,7 +976,6 @@ export function PatientsRoute() {
       canEdit={worksAtDesk(user.role)}
       canBook={canBook(user.role)}
       canSeeHistory={user.role === "admin"}
-      canSetOrigin={seesHiddenReports(user)}
       userName={user.name}
       userId={user.id}
       isAdmin={user.role === "admin"}

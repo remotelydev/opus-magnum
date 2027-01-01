@@ -19,7 +19,7 @@ const restrictedImports = (...extra) => [
 ];
 
 export default defineConfig(
-  globalIgnores(["apps/ds/**", "apps/stock-chart/**", "packages/ui/**", "**/dist/**", "**/node_modules/**"]),
+  globalIgnores(["apps/attic/**", "apps/ds/**", "apps/stock-chart/**", "packages/ui/**", "**/dist/**", "**/node_modules/**"]),
   {
     files: ["apps/**/*.{ts,tsx}", "packages/**/*.{ts,tsx}", "tools/**/*.ts"],
     languageOptions: { parser: tseslint.parser, parserOptions: { projectService: true, tsconfigRootDir: import.meta.dirname } },

@@ -14,21 +14,6 @@
       "count": 2
     }
   },
-  "apps/horarium/scripts/import-versum-extras.ts": {
-    "@typescript-eslint/no-unsafe-type-assertion": {
-      "count": 1
-    }
-  },
-  "apps/horarium/scripts/import-versum-patients.ts": {
-    "@typescript-eslint/no-unsafe-type-assertion": {
-      "count": 1
-    }
-  },
-  "apps/horarium/scripts/import-versum-visits.ts": {
-    "@typescript-eslint/no-unsafe-type-assertion": {
-      "count": 2
-    }
-  },
   "apps/horarium/scripts/seed-demo.ts": {
     "@typescript-eslint/no-non-null-assertion": {
       "count": 4
@@ -73,17 +58,6 @@
   "apps/horarium/scripts/set-hygiene-schedule.ts": {
     "no-nested-ternary": {
       "count": 1
-    }
-  },
-  "apps/horarium/scripts/versum/demo-patients.ts": {
-    "@typescript-eslint/no-misused-spread": {
-      "count": 1
-    },
-    "complexity": {
-      "count": 1
-    },
-    "max-params": {
-      "count": 2
     }
   },
   "apps/horarium/src/accounts.ts": {
@@ -170,7 +144,7 @@
       "count": 2
     },
     "@typescript-eslint/no-unsafe-type-assertion": {
-      "count": 7
+      "count": 6
     }
   },
   "apps/horarium/src/bot.ts": {
@@ -285,20 +259,6 @@
     },
     "complexity": {
       "count": 1
-    },
-    "max-lines-per-function": {
-      "count": 1
-    }
-  },
-  "apps/horarium/src/hidden-reports.ts": {
-    "@typescript-eslint/no-non-null-assertion": {
-      "count": 3
-    },
-    "@typescript-eslint/no-unsafe-member-access": {
-      "count": 18
-    },
-    "@typescript-eslint/no-unsafe-type-assertion": {
-      "count": 9
     },
     "max-lines-per-function": {
       "count": 1
@@ -657,69 +617,6 @@
     },
     "max-params": {
       "count": 3
-    }
-  },
-  "apps/horarium/src/versum-extras.ts": {
-    "@typescript-eslint/no-non-null-assertion": {
-      "count": 1
-    },
-    "@typescript-eslint/no-unnecessary-condition": {
-      "count": 1
-    },
-    "@typescript-eslint/no-unnecessary-type-conversion": {
-      "count": 8
-    },
-    "@typescript-eslint/no-unsafe-type-assertion": {
-      "count": 1
-    },
-    "complexity": {
-      "count": 1
-    }
-  },
-  "apps/horarium/src/versum-patients.ts": {
-    "@typescript-eslint/no-unnecessary-condition": {
-      "count": 3
-    },
-    "@typescript-eslint/no-unnecessary-type-conversion": {
-      "count": 1
-    },
-    "complexity": {
-      "count": 2
-    }
-  },
-  "apps/horarium/src/versum-visits.ts": {
-    "@typescript-eslint/no-non-null-assertion": {
-      "count": 9
-    },
-    "@typescript-eslint/no-unnecessary-condition": {
-      "count": 1
-    },
-    "@typescript-eslint/no-unnecessary-type-conversion": {
-      "count": 4
-    },
-    "@typescript-eslint/no-unsafe-assignment": {
-      "count": 6
-    },
-    "@typescript-eslint/no-unsafe-member-access": {
-      "count": 8
-    },
-    "@typescript-eslint/no-unsafe-type-assertion": {
-      "count": 2
-    },
-    "complexity": {
-      "count": 2
-    },
-    "max-depth": {
-      "count": 8
-    },
-    "max-lines-per-function": {
-      "count": 1
-    },
-    "max-params": {
-      "count": 1
-    },
-    "no-nested-ternary": {
-      "count": 4
     }
   },
   "apps/horarium/src/visit-changes.ts": {
@@ -1212,7 +1109,7 @@
   },
   "apps/horarium/web/src/components/PatientsPage.tsx": {
     "@typescript-eslint/no-deprecated": {
-      "count": 2
+      "count": 1
     },
     "@typescript-eslint/no-non-null-assertion": {
       "count": 1
@@ -1224,7 +1121,7 @@
       "count": 1
     },
     "@typescript-eslint/no-unsafe-type-assertion": {
-      "count": 4
+      "count": 3
     },
     "@typescript-eslint/no-unused-vars": {
       "count": 2
@@ -1431,10 +1328,10 @@
   },
   "apps/horarium/web/src/components/StatisticsPage.tsx": {
     "@typescript-eslint/no-unsafe-type-assertion": {
-      "count": 2
+      "count": 1
     },
     "@typescript-eslint/use-unknown-in-catch-callback-variable": {
-      "count": 2
+      "count": 1
     },
     "complexity": {
       "count": 1

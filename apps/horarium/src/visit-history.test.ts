@@ -7,7 +7,6 @@ import { createUser } from "./auth.js";
 import type { Db } from "./db.js";
 import { freshDb, TEST_DATABASE_URL } from "./test-db.js";
 import { clinicTime, parseVersumVersions, versumEvents } from "./visit-history.js";
-import { importVisits, type ExportedVisit } from "./versum-visits.js";
 
 function version(n: number, o: { updated: string; term: string; status: string; staff: string; by: string; tags?: string[]; opis?: string; paid?: string }) {
   const tags = o.tags?.length ? o.tags.map((t) => `<span class='tag t10'>${t}</span>`).join(" ") : "\nbrak\n";
@@ -306,29 +305,20 @@ describe("visit history API", { skip: TEST_DATABASE_URL ? false : "TEST_DATABASE
   test("a visit imported from Versum: Versum's own history, then what changed in Horarium", async () => {
     const patient = (await call("POST", "/api/patients", "recepcja", { firstName: "Jan", lastName: "Testowy" })).body.id;
     await db.query("INSERT INTO import_refs (source, entity, source_id, entity_id) VALUES ('versum', 'patient', '900', $1)", [patient]);
-    const visit = (withVersions: boolean, id: number): ExportedVisit => ({
-      id: String(id),
-      patient_id: "900",
-      calendar: [
-        {
-          event_id: id,
-          start: "2025-03-06T12:00:00.000+01:00",
-          end: "2025-03-06T12:30:00.000+01:00",
-          customer_id: 900,
-          entities: [{ id: 11, type: "employee" }],
-          events_services: [{ full_name: "Usługa spoza cennika", employee_ids: [11] }],
-          finalized: true,
-          canceled: false,
-          deleted_at: null,
-          description: null,
-          tags: [],
-          created_at: "2025-02-28T10:15:41.000+01:00",
-        },
-      ],
-      ...(withVersions ? { versions: VERSIONS } : {}),
-    });
-    await importVisits(db, [visit(true, 501), visit(false, 502)], [{ id: 11, name: "Anna Nowak Poddębice" }]);
-    const ids = (await db.query("SELECT source_id, entity_id FROM import_refs WHERE entity = 'appointment' ORDER BY source_id")).rows.map((r) => r.entity_id);
+    const staffId = (await db.query("SELECT id FROM staff LIMIT 1")).rows[0].id;
+    // A visit as the import of 26.12.2026 left it: the row, its Versum id and Versum's raw record.
+    const imported = async (id: number, start: string, withVersions: boolean) => {
+      const { rows } = await db.query(
+        `INSERT INTO appointments (site_id, staff_id, patient_id, starts_at, ends_at, status, title)
+         VALUES ('poddebice', $1, $2, $3::timestamptz, $3::timestamptz + interval '30 minutes', 'done', 'Wizyta') RETURNING id`,
+        [staffId, patient, start],
+      );
+      const raw = { calendar: [{ created_at: "2025-02-28T10:15:41.000+01:00" }], ...(withVersions ? { versions: VERSIONS } : {}) };
+      await db.query("INSERT INTO import_refs (source, entity, source_id, entity_id) VALUES ('versum', 'appointment', $1, $2)", [id, rows[0].id]);
+      await db.query("INSERT INTO import_raw (source, entity, source_id, data) VALUES ('versum', 'appointment', $1, $2)", [id, JSON.stringify(raw)]);
+      return rows[0].id as number;
+    };
+    const ids = [await imported(501, "2025-03-06T12:00:00+01:00", true), await imported(502, "2025-03-07T12:00:00+01:00", false)];
 
     await call("PATCH", `/api/appointments/${ids[0]}`, "recepcja", { status: "no_show" });
     const full = (await call("GET", `/api/appointments/${ids[0]}/history`, "recepcja")).body;

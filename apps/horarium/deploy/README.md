@@ -127,10 +127,6 @@ Once, on a new server: the price list from dentaplus.pl (99 services with a firs
 docker compose exec app ./node_modules/.bin/tsx scripts/import-pricelist.ts
 ```
 
-## Versum
-
-The move from Versum ended on 26.12.2026. The `import-versum-*` scripts only print a warning and stop: an import now would overwrite what was entered in Horarium since.
-
 ## Backups
 
 Mount a QNAP share on the server and set `BACKUP_REPO` in `deploy/.env` to that folder. The first time only, create the backup repository there:

@@ -33,6 +33,8 @@ importers:
         specifier: ^8.72.0
         version: 8.72.0(eslint@9.39.5(jiti@2.7.0))(typescript@5.9.3)
 
+  apps/attic: {}
+
   apps/ds:
     dependencies:
       '@opus-magnum/ui':
