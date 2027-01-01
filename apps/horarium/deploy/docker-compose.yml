@@ -35,8 +35,6 @@ services:
       OPEN_SIGNUP: "on"
       # Websites whose pages may read /api/public/* (the price list) straight from the visitor's browser.
       PUBLIC_ORIGINS: ${PUBLIC_ORIGINS:-https://dentaplus.pl,https://www.dentaplus.pl}
-      # off: calendars and reception's lists refresh only every 20-30 s, no signal at once when something changes.
-      LIVE_CALENDAR: ${LIVE_CALENDAR:-on}
       TG200_HOST: ${TG200_HOST:-}
       TG200_PORT: ${TG200_PORT:-}
       TG200_USERNAME: ${TG200_USERNAME:-}

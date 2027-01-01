@@ -183,14 +183,6 @@ describe("visit changes (stream)", { skip: TEST_DATABASE_URL ? false : "TEST_DAT
     }
   });
 
-  test("switched off, nothing listens; writes work the same", async () => {
-    const off = buildApp(db, { twoFactor: false, liveCalendar: false });
-    await off.listen({ port: 0, host: "127.0.0.1" });
-    await quiet(200);
-    assert.equal((await listening()).length, 1, "only the other app's");
-    await off.close();
-  });
-
   test("a lost listening connection comes back, tells what may have been missed, and writes go on meanwhile", async () => {
     const [pid] = await listening();
     const was = signals("reception");

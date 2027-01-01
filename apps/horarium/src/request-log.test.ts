@@ -26,7 +26,7 @@ describe("request log: one line per request", { skip: TEST_DATABASE_URL ? false 
 
   before(async () => {
     db = await freshDb();
-    app = buildApp(db, { logger: true, logStream, twoFactor: false, liveCalendar: false });
+    app = buildApp(db, { logger: true, logStream, twoFactor: false });
     // Never answers, like a handler stuck on something slow.
     app.get("/test/stuck", { config: { access: "public" } }, () => new Promise(() => {}));
     await createUser(db, { login: "recepcja", name: "Recepcja", role: "reception", password: "correct-horse-battery" });

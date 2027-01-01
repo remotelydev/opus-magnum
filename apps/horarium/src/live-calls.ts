@@ -104,8 +104,6 @@ export interface LiveCallOptions {
   staff: preHandlerAsyncHookHandler;
   /** Whether this login may read the bot's requests and patients' texts, so its stream says when they changed. */
   seesRequests: (req: FastifyRequest) => boolean;
-  /** false: no "visits changed" or "requests changed" signals, the screens only refresh every 20-30 s. */
-  liveCalendar?: boolean;
   /** Instead of MERGE_MS; only tests shorten it. */
   mergeMs?: number;
   /** The Mac preview only: a button that plays a made-up call, as there is no phone system there. */
@@ -117,7 +115,7 @@ export function registerLiveCalls(app: FastifyInstance, db: Db, calls: LiveCalls
   const requests = new VisitChanges(opts.mergeMs);
   let stopListening: (() => void) | undefined;
   app.addHook("onListen", async () => {
-    if (opts.liveCalendar !== false) stopListening = listenForVisitChanges(db, visits, requests, app.log);
+    stopListening = listenForVisitChanges(db, visits, requests, app.log);
   });
   app.addHook("onClose", async () => stopListening?.());
 

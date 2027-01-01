@@ -28,7 +28,6 @@ export function createServer(db: Db, env: NodeJS.ProcessEnv, webDist: string, ti
     callDemo: env.PHONE_DEMO === "on",
     // How Apple's and Google's push services can reach whoever runs this server (a https: or mailto: address).
     push: { subject: env.PUSH_SUBJECT?.trim() || undefined },
-    liveCalendar: env.LIVE_CALENDAR !== "off",
   });
   if (!twoFactor.key) app.log.error("HORARIUM_TOTP_KEY missing or not 64 hex characters: nobody can finish logging in");
   app.log.info({ trustedNetworks: twoFactor.trustedNetworks, trustedExclude: twoFactor.trustedExclude }, "two-factor");
