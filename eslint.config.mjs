@@ -39,6 +39,29 @@ export default defineConfig(
     },
   },
   {
+    // Simple, strictly typed code. What broke these before they were added is listed in eslint-suppressions.json:
+    // new code may not add to it, and fixing an entry means removing it (`pnpm lint:prune`), so it only shrinks.
+    files: ["apps/**/*.{ts,tsx}", "packages/**/*.{ts,tsx}", "tools/**/*.ts"],
+    ignores: ["**/*.test.ts", "**/*.suite.ts"],
+    extends: [tseslint.configs.strictTypeChecked],
+    rules: {
+      // Types say what the data is; a cast or `!` only claims it. Narrow a discriminated union, or parse.
+      "@typescript-eslint/no-unsafe-type-assertion": "error",
+      "@typescript-eslint/consistent-type-assertions": ["error", { assertionStyle: "as", objectLiteralTypeAssertions: "never" }],
+      // Numbers in messages and SQL placeholders are fine.
+      "@typescript-eslint/restrict-template-expressions": ["error", { allowNumber: true }],
+      "@typescript-eslint/no-confusing-void-expression": "off",
+      // Few branches, short functions.
+      complexity: ["error", 10],
+      "max-depth": ["error", 3],
+      "max-params": ["error", 4],
+      "max-lines-per-function": ["error", { max: 80, skipBlankLines: true, skipComments: true }],
+      "max-lines": ["error", { max: 400, skipBlankLines: true, skipComments: true }],
+      "no-nested-ternary": "error",
+      "no-else-return": "error",
+    },
+  },
+  {
     files: ["**/*.test.ts", "**/*.suite.ts"],
     rules: {
       // Fixed pauses made tests fail on a slower machine (b70096f). Wait for the thing itself.

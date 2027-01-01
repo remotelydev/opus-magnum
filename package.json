@@ -9,6 +9,7 @@
     "storybook": "turbo run storybook",
     "build-storybook": "turbo run build-storybook",
     "lint:repo": "tsc -p tools/guardrails && eslint apps packages tools",
+    "lint:prune": "eslint apps packages tools --prune-suppressions",
     "test:repo": "tsx --test tools/guardrails/*.test.ts",
     "smoke": "tools/guardrails/smoke/run.sh"
   },

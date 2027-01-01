@@ -1,5 +1,8 @@
 // Thin client for the clinic API. The session lives in an HttpOnly cookie set at login.
+import type { Service, ServiceInput, ServicePatch } from "../../../src/contract.ts";
 import { forgetKept } from "./kept-days.ts";
+
+export type { Service, ServiceInput };
 
 export interface User {
   id: number;
@@ -188,22 +191,6 @@ export interface PatternDay {
   /** First day the range applies; required with everyWeeks 2. */
   validFrom?: string | null;
 }
-export interface Service {
-  id: number;
-  category: string;
-  name: string;
-  description: string | null;
-  durationMinutes: number;
-  priceMin: number | null;
-  priceMax: number | null;
-  priceNote: string | null;
-  showOnline: boolean;
-  sortOrder: number;
-  active: boolean;
-  /** false: a treatment stage ("Etapy leczenia"): booked in the calendar, not on the price list, never charged. */
-  priced: boolean;
-}
-export type ServiceInput = Omit<Service, "id">;
 export interface Patient {
   id: number;
   firstName: string;
@@ -916,8 +903,8 @@ export const api = {
   staff: () => request<Staff[]>("GET", "/api/staff"),
   services: () => request<Service[]>("GET", "/api/services"),
   allServices: () => request<Service[]>("GET", "/api/services?all=true"),
-  createService: (body: Partial<ServiceInput>) => request<{ id: number }>("POST", "/api/services", body),
-  updateService: (id: number, body: Partial<ServiceInput>) => request<{ ok: true }>("PATCH", `/api/services/${id}`, body),
+  createService: (body: ServiceInput) => request<{ id: number }>("POST", "/api/services", body),
+  updateService: (id: number, body: ServicePatch) => request<{ ok: true }>("PATCH", `/api/services/${id}`, body),
   createStaff: (body: Partial<StaffInput>) => request<{ id: number }>("POST", "/api/staff", body),
   updateStaff: (id: number, body: Partial<StaffInput>) => request<{ ok: true }>("PATCH", `/api/staff/${id}`, body),
   openingHours: () => request<{ timezone: string; sites: SiteOpening[] }>("GET", "/api/opening-hours"),
