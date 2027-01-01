@@ -283,22 +283,31 @@ describe("reception bot", { skip: TEST_DATABASE_URL ? false : "TEST_DATABASE_URL
     const general = await person("lek. dent. Ola Pik", true);
     const matusiak = await person("lek. dent. Bartosz Matusiak", true);
     const ortho = await person("lek. dent. Ida Rak", false, "ortodoncja");
+    const kaczmarkiewicz = await person("lek. dent. Aleksandra Kaczmarkiewicz", true);
     // Migration 050 fills in the clinic's specialists by name (run again here, after they exist).
-    await db.query(readFileSync(new URL("../migrations/050_staff_specialties.sql", import.meta.url), "utf8"));
+    for (const file of ["050_staff_specialties.sql", "051_ortho_specialist_only.sql"]) {
+      await db.query(readFileSync(new URL(`../migrations/${file}`, import.meta.url), "utf8"));
+    }
     const row = (await db.query("SELECT specialties, bot_specialist_only FROM staff WHERE id = $1", [matusiak])).rows[0];
+    const ortodontka = (await db.query("SELECT specialties, bot_specialist_only FROM staff WHERE id = $1", [kaczmarkiewicz])).rows[0];
+    assert.deepEqual(ortodontka, { specialties: "ortodoncja", bot_specialist_only: true });
     assert.deepEqual(row, { specialties: "chirurgia stomatologiczna, implantologia, protetyka", bot_specialist_only: true });
 
     const ordinary = await bot("GET", "/api/bot/free-slots?site=poddebice&limit=10");
     const ordinaryIds = ordinary.body.slots.map((s: { staffId: number }) => s.staffId);
-    assert.ok(ordinaryIds.includes(general) && !ordinaryIds.includes(matusiak));
-    assert.ok(!ordinary.body.staff.some((s: { staffId: number }) => s.staffId === matusiak));
+    assert.ok(ordinaryIds.includes(general) && !ordinaryIds.includes(matusiak) && !ordinaryIds.includes(kaczmarkiewicz));
+    assert.ok(!ordinary.body.staff.some((s: { staffId: number }) => s.staffId === matusiak || s.staffId === kaczmarkiewicz));
     assert.deepEqual((await bot("GET", `/api/bot/free-slots?site=poddebice&staffId=${matusiak}`)).body.slots, []);
 
     const special = await bot("GET", "/api/bot/free-slots?site=poddebice&kind=specjalistyczna&limit=10");
-    assert.deepEqual([...new Set(special.body.slots.map((s: { staffId: number }) => s.staffId))], [matusiak]);
-    assert.deepEqual(special.body.staff, [{ staffId: matusiak, name: "Bartosz Matusiak", specialties: "chirurgia stomatologiczna, implantologia, protetyka" }]);
+    assert.deepEqual([...new Set(special.body.slots.map((s: { staffId: number }) => s.staffId))].sort(), [kaczmarkiewicz, matusiak].sort());
+    assert.deepEqual(special.body.staff, [
+      { staffId: kaczmarkiewicz, name: "Aleksandra Kaczmarkiewicz", specialties: "ortodoncja" },
+      { staffId: matusiak, name: "Bartosz Matusiak", specialties: "chirurgia stomatologiczna, implantologia, protetyka" },
+    ]);
     // Who does what, also those reception books itself (no staffId).
     assert.deepEqual(special.body.specialists, [
+      { name: "Aleksandra Kaczmarkiewicz", specialties: "ortodoncja", staffId: kaczmarkiewicz, onlySpecialist: true },
       { name: "Bartosz Matusiak", specialties: "chirurgia stomatologiczna, implantologia, protetyka", staffId: matusiak, onlySpecialist: true },
       { name: "Ida Rak", specialties: "ortodoncja" },
     ]);
@@ -312,7 +321,7 @@ describe("reception bot", { skip: TEST_DATABASE_URL ? false : "TEST_DATABASE_URL
     const asSpecial = await bot("POST", "/api/bot/requests", { site: "poddebice", category: "book", name: "Jan Wilk", phone: "605000111", start: later, staffId: matusiak, kind: "specjalistyczna" });
     assert.equal(asSpecial.body.tentative, true);
     const note = (await db.query("SELECT notes FROM appointments WHERE staff_id = $1 AND starts_at = $2", [matusiak, later])).rows[0].notes;
-    assert.equal(note, "Wizyta specjalistyczna (zgłoszenie od bota)");
+    assert.equal(note, "Konsultacja specjalistyczna (zgłoszenie od bota)");
   });
 
   test("the caller hears their own visits and can cancel one; reception gets a note", async () => {
