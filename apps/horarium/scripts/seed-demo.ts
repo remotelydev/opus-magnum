@@ -8,16 +8,14 @@
 //
 // Runs on an empty database. A database this script filled earlier (it has the demo admin) that is still
 // smaller than this scale is emptied and filled again. Any other database with patients is left alone.
-import { createUser, hashPassword, HIDDEN_REPORTS, type Role } from "../src/auth.js";
+import { createUser, hashPassword, type Role } from "../src/auth.js";
 import { createPool, migrate, type Db } from "../src/db.js";
+import { addDemoCards } from "./demo-cards.js";
 import { findFreeSlots } from "../src/bot.js";
 import { HYGIENE_PATTERN } from "../src/hygiene-schedule.js";
 import { IN_CYCLE, STAFF_PALETTE } from "../src/settings.js";
 import { STAGE_CATEGORY, TREATMENT_STAGES } from "../src/services.js";
 import { renderSmsText, SMS_TEXT_DEFAULTS, type SmsTextKey } from "../src/sms-texts.js";
-import { importVersumExtras } from "../src/versum-extras.js";
-import { importVersumPatients } from "../src/versum-patients.js";
-import { demoVersumAssets, demoVersumExtras, demoVersumPatients } from "./versum/demo-patients.js";
 
 const DEMO_PASSWORD = process.env.CLINIC_PASSWORD ?? "demo-demo-demo";
 const DEMO_ADMIN_NAME = "Administrator (demo)";
@@ -301,46 +299,6 @@ async function resetDemo(client: Queryable) {
   await client.query("UPDATE users SET staff_id = NULL");
   await client.query("DELETE FROM staff");
   await client.query("ALTER SEQUENCE staff_id_seq RESTART");
-}
-
-/**
- * A dozen made-up cards through the real Versum importer, so the demo shows imported patients (Opis,
- * address, PESEL, consents, referrals). Added once, also to a demo database filled before the importer.
- */
-async function addVersumDemo(db: Db) {
-  const done = await db.query("SELECT 1 FROM import_refs WHERE source = 'versum' AND entity = 'patient' LIMIT 1");
-  if (done.rowCount) return addVersumExtrasDemo(db);
-  const client = await db.connect();
-  try {
-    await client.query("BEGIN");
-    const result = await importVersumPatients(client, demoVersumPatients());
-    await client.query("COMMIT");
-    console.log(`demo data: ${result.created} patients imported from a made-up Versum export`);
-  } catch (error) {
-    await client.query("ROLLBACK");
-    throw error;
-  } finally {
-    client.release();
-  }
-  await addVersumExtrasDemo(db);
-}
-
-/** Dental diagram entries, photos and a file for a few of the imported demo patients (once). */
-async function addVersumExtrasDemo(db: Db) {
-  const done = await db.query("SELECT 1 FROM import_refs WHERE source = 'versum' AND entity = 'dental_entry' LIMIT 1");
-  if (done.rowCount) return;
-  const client = await db.connect();
-  try {
-    await client.query("BEGIN");
-    const result = await importVersumExtras(client, demoVersumExtras(), demoVersumAssets());
-    await client.query("COMMIT");
-    console.log(`demo data: ${result.dental.created} dental entries, ${result.attachments.created} photos and files`);
-  } catch (error) {
-    await client.query("ROLLBACK");
-    throw error;
-  } finally {
-    client.release();
-  }
 }
 
 async function seedAll(client: Queryable) {
@@ -918,23 +876,6 @@ async function demoStatistics(client: Pick<Db, "query">) {
   );
 }
 
-/** For the hidden reports: where some patients came from, and a commission rate for each person. Once. */
-async function demoHiddenReports(client: Pick<Db, "query">) {
-  const done = await client.query("SELECT 1 FROM staff_commissions LIMIT 1");
-  if (done.rowCount) return;
-  const origins = ["Polecenie przez innego klienta", "Facebook", "Przechodzień", "moment.pl", "Ulotki", "Reklama"];
-  // Roughly two in three patients without an origin get one; the rest stay "Nie wpisano".
-  await client.query(
-    `UPDATE patients SET origin = ($1::text[])[1 + (id / 3) % array_length($1::text[], 1)]
-      WHERE origin IS NULL AND id % 3 <> 0`,
-    [origins],
-  );
-  await client.query(
-    `INSERT INTO staff_commissions (staff_id, rate)
-     SELECT id, CASE WHEN name ILIKE 'hig.%' OR title ILIKE 'higien%' THEN 8 ELSE 15 END FROM staff WHERE kind = 'person'`,
-  );
-}
-
 /**
  * SMS reminders for the next day's visits in every state (confirmed, waiting, no answer, unclear, cancelled,
  * not sent) and a few patients' texts, so the demo shows the calendar marks and the "Przypomnienia SMS" page.
@@ -1141,17 +1082,17 @@ async function demoFeedbackComments(db: Pick<Db, "query">) {
  *  hygienist (both close their own visits). "nowy" is a login made on the server with a temporary password: it
  *  must set its own at login, and is put back to the demo password at every preview start so it can be tried again. */
 async function demoLogins(client: Pick<Db, "query">) {
-  const people: [string, string, Role, string[]][] = [
-    ["recepcja", "Recepcja (demo)", "reception", []],
-    ["admin", DEMO_ADMIN_NAME, "admin", []],
-    ["bartosz", "Bartosz (demo)", "admin", [HIDDEN_REPORTS]],
-    ["lekarz", "Lekarz (demo)", "doctor", []],
-    ["higienistka", "Higienistka (demo)", "hygienist", []],
-    ["nowy", "Nowy pracownik (demo)", "reception", []],
+  const people: [string, string, Role][] = [
+    ["recepcja", "Recepcja (demo)", "reception"],
+    ["admin", DEMO_ADMIN_NAME, "admin"],
+    ["bartosz", "Bartosz (demo)", "admin"],
+    ["lekarz", "Lekarz (demo)", "doctor"],
+    ["higienistka", "Higienistka (demo)", "hygienist"],
+    ["nowy", "Nowy pracownik (demo)", "reception"],
   ];
-  for (const [login, name, role, features] of people) {
+  for (const [login, name, role] of people) {
     const has = await client.query("SELECT 1 FROM users WHERE login = $1", [login]);
-    if (!has.rowCount) await createUser(client as Db, { login, name, role, password: DEMO_PASSWORD, features });
+    if (!has.rowCount) await createUser(client as Db, { login, name, role, password: DEMO_PASSWORD });
   }
   await client.query("UPDATE users SET password_hash = $1, must_change_password = true WHERE login = 'nowy'", [
     await hashPassword(DEMO_PASSWORD),
@@ -1181,9 +1122,8 @@ try {
     if (rows[0].n >= SCALE.patients) {
       await demoTreatmentNotes(db);
       await demoVersumHistory(db);
-      await addVersumDemo(db);
+      await addDemoCards(db);
       await demoStatistics(db);
-      await demoHiddenReports(db);
       await demoLogins(db);
       await demoVisitStories(db);
       await demoSmsReminders(db);
@@ -1219,9 +1159,8 @@ try {
     }
   })();
 
-  await addVersumDemo(db);
+  await addDemoCards(db);
   await demoStatistics(db);
-  await demoHiddenReports(db);
   await demoLogins(db);
   await demoVisitStories(db);
   await demoSmsReminders(db);

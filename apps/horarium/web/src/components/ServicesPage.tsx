@@ -1,8 +1,9 @@
 import { Button } from "@opus-magnum/dentaplus-ui/components/button";
 import { Input, Label } from "@opus-magnum/dentaplus-ui/components/field";
 import { Modal } from "@opus-magnum/dentaplus-ui/components/modal";
-import { useCallback, useEffect, useMemo, useState, type FormEvent } from "react";
+import { useMemo, useState, type FormEvent, type ReactNode } from "react";
 import { api, type Service, type ServiceInput } from "../lib/api.ts";
+import { useLoad, useSubmit } from "../lib/useAsync.ts";
 
 const EMPTY: ServiceInput = {
   category: "",
@@ -21,38 +22,36 @@ const EMPTY: ServiceInput = {
 export function formatPrice(s: Pick<Service, "priceMin" | "priceMax" | "priceNote"> & { priced?: boolean }): string {
   if (s.priced === false) return "etap leczenia, bez ceny";
   const zl = (n: number) => `${n.toLocaleString("pl-PL")} zł`;
-  let text = "";
-  if (s.priceMin != null && s.priceMax != null && s.priceMax !== s.priceMin) text = `${zl(s.priceMin)}–${zl(s.priceMax)}`;
-  else if (s.priceMin != null) text = zl(s.priceMin);
-  else if (s.priceMax != null) text = `do ${zl(s.priceMax)}`;
-  else text = "—";
+  const { priceMin: min, priceMax: max } = s;
+  const text =
+    min === null ? (max === null ? "—" : `do ${zl(max)}`) : max === null || max === min ? zl(min) : `${zl(min)}–${zl(max)}`;
   return s.priceNote ? `${text} ${s.priceNote}` : text;
 }
 
+function statusLabel(s: Service): string {
+  if (!s.active) return "wyłączona";
+  if (!s.priced) return "tylko terminarz";
+  return s.showOnline ? "na stronie" : "tylko recepcja";
+}
+
+/** What the dialog is for. */
+type Editing = { kind: "new" } | { kind: "edit"; service: Service };
+
 export function ServicesPage() {
-  const [services, setServices] = useState<Service[]>([]);
-  const [editing, setEditing] = useState<Service | "new" | null>(null);
+  const { load, data, reload } = useLoad(api.allServices);
+  const services = useMemo(() => data ?? [], [data]);
+  const [editing, setEditing] = useState<Editing | null>(null);
   const [filter, setFilter] = useState("");
   const [showInactive, setShowInactive] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-
-  const load = useCallback(() => {
-    api
-      .allServices()
-      .then(setServices)
-      .catch((e: Error) => setError(e.message));
-  }, []);
-  useEffect(load, [load]);
 
   const groups = useMemo(() => {
     const q = filter.trim().toLowerCase();
+    // Not Map.groupBy: the clinic's iPads may run a Safari older than it.
     const map = new Map<string, Service[]>();
     for (const s of services) {
-      if (!showInactive && !s.active) continue;
-      if (q && !`${s.category} ${s.name}`.toLowerCase().includes(q)) continue;
-      map.set(s.category, [...(map.get(s.category) ?? []), s]);
+      if ((showInactive || s.active) && `${s.category} ${s.name}`.toLowerCase().includes(q)) map.set(s.category, [...(map.get(s.category) ?? []), s]);
     }
-    return [...map.entries()];
+    return [...map];
   }, [services, filter, showInactive]);
 
   const categories = useMemo(() => [...new Set(services.map((s) => s.category))].sort(), [services]);
@@ -75,7 +74,7 @@ export function ServicesPage() {
             <input type="checkbox" checked={showInactive} onChange={(e) => setShowInactive(e.target.checked)} />
             Pokaż wyłączone
           </label>
-          <Button className="ml-auto" size="sm" onClick={() => setEditing("new")}>
+          <Button className="ml-auto" size="sm" onClick={() => setEditing({ kind: "new" })}>
             + Dodaj usługę
           </Button>
         </div>
@@ -83,7 +82,7 @@ export function ServicesPage() {
           Ta lista zasila terminarz, bota i cennik na stronie kliniki. Usługi bez „Na stronie” widzi tylko recepcja. Etapy leczenia
           (np. przymiarka protezy, usunięcie szwów) można umawiać w terminarzu, ale nie mają ceny i nie trafiają do cennika.
         </p>
-        {error && <p className="text-sm text-destructive">{error}</p>}
+        {load.status === "failed" && <p className="text-sm text-destructive">{load.error}</p>}
 
         {groups.map(([category, list]) => (
           <section key={category} className="overflow-hidden rounded-lg border border-border bg-surface">
@@ -110,16 +109,16 @@ export function ServicesPage() {
                       <div className="text-xs text-muted-foreground sm:hidden">
                         {s.durationMinutes} min · <span className="text-foreground">{formatPrice(s)}</span>
                         {" · "}
-                        {!s.active ? "wyłączona" : !s.priced ? "tylko terminarz" : s.showOnline ? "na stronie" : "tylko recepcja"}
+                        {statusLabel(s)}
                       </div>
                     </td>
                     <td className="hidden w-24 px-4 py-2.5 whitespace-nowrap text-muted-foreground sm:table-cell">{s.durationMinutes} min</td>
                     <td className="hidden w-48 px-4 py-2.5 sm:table-cell">{formatPrice(s)}</td>
                     <td className="hidden w-36 px-4 py-2.5 text-xs text-muted-foreground md:table-cell">
-                      {!s.active ? "wyłączona" : !s.priced ? "tylko terminarz" : s.showOnline ? "na stronie" : "tylko recepcja"}
+                      {statusLabel(s)}
                     </td>
                     <td className="w-20 px-2 py-2 text-right sm:px-3">
-                      <Button variant="ghost" size="sm" onClick={() => setEditing(s)}>
+                      <Button variant="ghost" size="sm" onClick={() => setEditing({ kind: "edit", service: s })}>
                         Edytuj
                       </Button>
                     </td>
@@ -129,17 +128,17 @@ export function ServicesPage() {
             </table>
           </section>
         ))}
-        {!groups.length && <p className="text-sm text-muted-foreground">Brak usług.</p>}
+        {load.status === "ready" && !groups.length && <p className="text-sm text-muted-foreground">Brak usług.</p>}
       </div>
 
       {editing && (
         <ServiceForm
-          service={editing === "new" ? null : editing}
+          editing={editing}
           categories={categories}
           onClose={() => setEditing(null)}
           onSaved={() => {
             setEditing(null);
-            load();
+            reload();
           }}
         />
       )}
@@ -152,18 +151,27 @@ function numberOrNull(text: string): number | null {
   return t === "" ? null : Number(t);
 }
 
+function Field({ id, label, className = "", children }: { id: string; label: string; className?: string; children: ReactNode }) {
+  return (
+    <div className={`space-y-1 ${className}`}>
+      <Label htmlFor={id}>{label}</Label>
+      {children}
+    </div>
+  );
+}
+
 function ServiceForm({
-  service,
+  editing,
   categories,
   onClose,
   onSaved,
 }: {
-  service: Service | null;
+  editing: Editing;
   categories: string[];
   onClose: () => void;
   onSaved: () => void;
 }) {
-  const start = service ?? EMPTY;
+  const start = editing.kind === "edit" ? editing.service : EMPTY;
   const [form, setForm] = useState({
     ...start,
     priceMin: start.priceMin?.toString() ?? "",
@@ -171,57 +179,45 @@ function ServiceForm({
     description: start.description ?? "",
     priceNote: start.priceNote ?? "",
   });
-  const [error, setError] = useState<string | null>(null);
-  const [busy, setBusy] = useState(false);
+  const { state, run, fail } = useSubmit();
   const set = <K extends keyof typeof form>(key: K, value: (typeof form)[K]) => setForm({ ...form, [key]: value });
 
-  const submit = async (e: FormEvent) => {
+  const submit = (e: FormEvent) => {
     e.preventDefault();
     const priceMin = numberOrNull(form.priceMin);
     const priceMax = numberOrNull(form.priceMax);
-    if ((priceMin !== null && Number.isNaN(priceMin)) || (priceMax !== null && Number.isNaN(priceMax))) {
-      return setError("Cena musi być liczbą.");
-    }
-    const body: Partial<ServiceInput> = {
+    if (Number.isNaN(priceMin) || Number.isNaN(priceMax)) return fail("Cena musi być liczbą.");
+    const common = {
       category: form.category.trim(),
       name: form.name.trim(),
       description: form.description.trim() || null,
       durationMinutes: form.durationMinutes,
-      priceMin: form.priced ? priceMin : null,
-      priceMax: form.priced ? (priceMax ?? priceMin) : null,
-      priceNote: form.priced ? form.priceNote.trim() || null : null,
-      showOnline: form.priced && form.showOnline,
-      priced: form.priced,
       sortOrder: form.sortOrder,
       active: form.active,
     };
-    setBusy(true);
-    setError(null);
-    try {
-      if (service) await api.updateService(service.id, body);
+    const body: ServiceInput = form.priced
+      ? { ...common, priced: true, priceMin, priceMax: priceMax ?? priceMin, priceNote: form.priceNote.trim() || null, showOnline: form.showOnline }
+      : { ...common, priced: false, priceMin: null, priceMax: null, priceNote: null, showOnline: false };
+    void run(async () => {
+      if (editing.kind === "edit") await api.updateService(editing.service.id, body);
       else await api.createService(body);
       onSaved();
-    } catch (err) {
-      setError((err as Error).message);
-      setBusy(false);
-    }
+    });
   };
 
   return (
-    <Modal title={service ? "Edytuj usługę" : "Nowa usługa"} onClose={onClose}>
+    <Modal title={editing.kind === "edit" ? "Edytuj usługę" : "Nowa usługa"} onClose={onClose}>
       <form onSubmit={submit} className="space-y-3">
         <div className="grid grid-cols-[1fr_6rem] gap-3 sm:grid-cols-2">
-          <div className="space-y-1">
-            <Label htmlFor="s-cat">Kategoria</Label>
+          <Field id="s-cat" label="Kategoria">
             <Input id="s-cat" list="s-cats" value={form.category} onChange={(e) => set("category", e.target.value)} required />
             <datalist id="s-cats">
               {categories.map((c) => (
                 <option key={c} value={c} />
               ))}
             </datalist>
-          </div>
-          <div className="space-y-1">
-            <Label htmlFor="s-dur">Czas (min)</Label>
+          </Field>
+          <Field id="s-dur" label="Czas (min)">
             <Input
               id="s-dur"
               type="number"
@@ -232,16 +228,14 @@ function ServiceForm({
               onChange={(e) => set("durationMinutes", Number(e.target.value))}
               required
             />
-          </div>
+          </Field>
         </div>
-        <div className="space-y-1">
-          <Label htmlFor="s-name">Nazwa</Label>
+        <Field id="s-name" label="Nazwa">
           <Input id="s-name" value={form.name} onChange={(e) => set("name", e.target.value)} required />
-        </div>
-        <div className="space-y-1">
-          <Label htmlFor="s-desc">Opis na stronę (opcjonalnie)</Label>
+        </Field>
+        <Field id="s-desc" label="Opis na stronę (opcjonalnie)">
           <Input id="s-desc" value={form.description} onChange={(e) => set("description", e.target.value)} />
-        </div>
+        </Field>
         <label className="flex items-start gap-2 rounded-md border border-border p-2 text-sm">
           <input type="checkbox" className="mt-0.5" checked={!form.priced} onChange={(e) => set("priced", !e.target.checked)} />
           <span>
@@ -254,12 +248,10 @@ function ServiceForm({
         </label>
         {form.priced && (
         <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
-          <div className="space-y-1">
-            <Label htmlFor="s-pmin">Cena od (zł)</Label>
+          <Field id="s-pmin" label="Cena od (zł)">
             <Input id="s-pmin" inputMode="decimal" value={form.priceMin} onChange={(e) => set("priceMin", e.target.value)} />
-          </div>
-          <div className="space-y-1">
-            <Label htmlFor="s-pmax">Cena do (zł)</Label>
+          </Field>
+          <Field id="s-pmax" label="Cena do (zł)">
             <Input
               id="s-pmax"
               inputMode="decimal"
@@ -267,11 +259,10 @@ function ServiceForm({
               value={form.priceMax}
               onChange={(e) => set("priceMax", e.target.value)}
             />
-          </div>
-          <div className="col-span-2 space-y-1 sm:col-span-1">
-            <Label htmlFor="s-pnote">Dopisek</Label>
+          </Field>
+          <Field id="s-pnote" label="Dopisek" className="col-span-2  sm:col-span-1">
             <Input id="s-pnote" placeholder="np. za ząb" value={form.priceNote} onChange={(e) => set("priceNote", e.target.value)} />
-          </div>
+          </Field>
         </div>
         )}
         <div className="flex flex-wrap items-center gap-4 text-sm">
@@ -297,17 +288,17 @@ function ServiceForm({
             </span>
           </label>
         </div>
-        {error && (
+        {state.status === "failed" && (
           <p role="alert" className="text-sm text-destructive">
-            {error}
+            {state.error}
           </p>
         )}
         <div className="flex justify-end gap-2">
           <Button variant="ghost" onClick={onClose}>
             Anuluj
           </Button>
-          <Button type="submit" disabled={busy}>
-            {busy ? "Zapisywanie…" : "Zapisz"}
+          <Button type="submit" disabled={state.status === "saving"}>
+            {state.status === "saving" ? "Zapisywanie…" : "Zapisz"}
           </Button>
         </div>
       </form>

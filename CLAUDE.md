@@ -17,7 +17,7 @@
 
 ## Horarium: no more Versum imports
 
-- The clinic works on the real database. Never import anything from Versum again, never run `import-versum-*`, and never remove or get around the guard in `apps/horarium/scripts/versum/closed.ts`. If Bartosz asks for an import, warn him first that it would overwrite data entered in Horarium.
+- The clinic works on the real database. Never import anything from Versum again, never run `import-versum-*` (kept for reference in `apps/attic/versum`), and never remove or get around the guard in `apps/attic/versum/scripts/versum/closed.ts`. If Bartosz asks for an import, warn him first that it would overwrite data entered in Horarium.
 
 ## Fixing a bug
 

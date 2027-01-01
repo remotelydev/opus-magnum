@@ -38,8 +38,6 @@ interface Props {
   /** "Umów wizytę" on the card: reception, admins and doctors (who do not edit the card itself). */
   canBook?: boolean;
   canSeeHistory: boolean;
-  /** Logins with hidden reports set where a patient came from (for "Pochodzenie klientów"). */
-  canSetOrigin?: boolean;
   /** The logged-in person, named on the printed card. */
   userName?: string;
   /** The logged-in person's id: they add files to the card and may delete the ones they added. */
@@ -93,7 +91,6 @@ export function PatientsPage({
   canEdit,
   canBook = canEdit,
   canSeeHistory,
-  canSetOrigin = false,
   userName = "",
   userId,
   isAdmin = false,
@@ -217,7 +214,6 @@ export function PatientsPage({
             canEdit={canEdit}
             canBook={canBook}
             canSeeHistory={canSeeHistory}
-            canSetOrigin={canSetOrigin}
             userName={userName}
             userId={userId}
             isAdmin={isAdmin}
@@ -426,7 +422,6 @@ function PatientCardView({
   canEdit,
   canBook = canEdit,
   canSeeHistory,
-  canSetOrigin = false,
   userName = "",
   userId,
   isAdmin = false,
@@ -780,7 +775,7 @@ function PatientCardView({
         )}
         {/* The card's own content, kept mounted (and its open sections) while the plan tab is shown. */}
         <div hidden={tab !== "card"} className="min-w-0 space-y-6">
-          <PatientDetails card={card} canSetOrigin={canSetOrigin} onOriginSaved={(origin) => setCard({ ...card, origin })} />
+          <PatientDetails card={card} />
 
           <section>
             <DentalChart
@@ -863,12 +858,8 @@ const MONTHS = ["stycznia", "lutego", "marca", "kwietnia", "maja", "czerwca", "l
 /** Personal details, consents and where the card came from. Rows without a value are left out. */
 function PatientDetails({
   card,
-  canSetOrigin,
-  onOriginSaved,
 }: {
   card: PatientCard;
-  canSetOrigin: boolean;
-  onOriginSaved: (origin: string | null) => void;
 }) {
   const address = formatAddress(card);
   const nameDay = card.nameDay ? `${Number(card.nameDay.slice(3))} ${MONTHS[Number(card.nameDay.slice(0, 2)) - 1]}` : null;
@@ -885,7 +876,7 @@ function PatientDetails({
     ["NIP", card.taxId],
     ["Imieniny", nameDay],
     ["Grupy", card.groups.length ? card.groups.join(", ") : null],
-    ["Pochodzenie", canSetOrigin ? <OriginField patientId={card.id} value={card.origin} onSaved={onOriginSaved} /> : card.origin],
+    ["Pochodzenie", card.origin],
     ["Polecił(a)", card.referredBy?.name ?? null],
     ["Zgody", consents.length ? consents.join(", ") : "brak"],
     [
@@ -907,57 +898,6 @@ function PatientDetails({
           ))}
       </dl>
     </section>
-  );
-}
-
-/** Where the patient came from, set by logins with hidden reports; offers the origins already in use. */
-function OriginField({ patientId, value, onSaved }: { patientId: number; value: string | null; onSaved: (origin: string | null) => void }) {
-  const [editing, setEditing] = useState(false);
-  const [text, setText] = useState(value ?? "");
-  const [options, setOptions] = useState<string[]>([]);
-  const [error, setError] = useState<string | null>(null);
-  const open = () => {
-    setText(value ?? "");
-    setEditing(true);
-    api.origins().then((list) => setOptions(list.map((o) => o.origin))).catch(() => {});
-  };
-  const save = async (e: FormEvent) => {
-    e.preventDefault();
-    try {
-      const res = await api.setOrigin(patientId, text.trim() || null);
-      onSaved(res.origin);
-      setEditing(false);
-      setError(null);
-    } catch (err) {
-      setError((err as Error).message);
-    }
-  };
-  if (!editing) {
-    return (
-      <span className="flex items-center gap-2">
-        {value ?? <span className="text-muted-foreground">nie wpisano</span>}
-        <Button type="button" variant="link" size="sm" className="h-auto px-0" onClick={open}>
-          Zmień
-        </Button>
-      </span>
-    );
-  }
-  return (
-    <form onSubmit={save} className="flex max-w-md flex-wrap items-center gap-2">
-      <Input aria-label="Pochodzenie" list="origin-options" value={text} onChange={(e) => setText(e.target.value)} autoFocus className="h-8 min-w-0 flex-1" />
-      <datalist id="origin-options">
-        {options.map((o) => (
-          <option key={o} value={o} />
-        ))}
-      </datalist>
-      <Button type="submit" size="sm">
-        Zapisz
-      </Button>
-      <Button type="button" size="sm" variant="outline" onClick={() => setEditing(false)}>
-        Anuluj
-      </Button>
-      {error && <span role="alert" className="text-destructive">{error}</span>}
-    </form>
   );
 }
 

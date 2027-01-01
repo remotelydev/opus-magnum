@@ -7,7 +7,6 @@ import {
   awaitingApproval,
   changePassword,
   checkCredentials,
-  HIDDEN_REPORTS,
   logout,
   MIN_PASSWORD_LENGTH,
   openSession,
@@ -20,7 +19,6 @@ import {
 } from "./auth.js";
 import { audit, visitOverlaps, type Db } from "./db.js";
 import { visitHistory } from "./visit-history.js";
-import { registerHiddenReports } from "./hidden-reports.js";
 import { registerIntake } from "./intake.js";
 import { markBooked, registerBot } from "./bot.js";
 import { LiveCalls, registerLiveCalls } from "./live-calls.js";
@@ -120,17 +118,6 @@ function guard(roles: Role[], opts: { beforePasswordChange?: boolean } = {}) {
       return reply.code(403).send({ error: "Najpierw ustaw własne hasło.", code: PASSWORD_CHANGE_REQUIRED });
     }
     if (!roles.includes(req.user.role)) return reply.code(403).send({ error: "Brak uprawnień." });
-  });
-}
-
-/** A login with this feature switched on (e.g. hidden reports); any role. */
-function featureGuard(feature: string) {
-  return tagGuard("staff", async (req: FastifyRequest, reply: FastifyReply) => {
-    if (!req.user) return reply.code(401).send({ error: "Zaloguj się." });
-    if (req.user.mustChangePassword) {
-      return reply.code(403).send({ error: "Najpierw ustaw własne hasło.", code: PASSWORD_CHANGE_REQUIRED });
-    }
-    if (!req.user.features.includes(feature)) return reply.code(403).send({ error: "Brak uprawnień." });
   });
 }
 
@@ -356,8 +343,6 @@ export interface AppOptions {
   trustProxy?: string;
   /** Calls ringing at reception ("Kto dzwoni"); tests pass their own. */
   liveCalls?: LiveCalls;
-  /** Open calendars and reception's lists learn at once of a change; false (LIVE_CALENDAR=off): only every 20-30 s. */
-  liveCalendar?: boolean;
   /** The Mac preview: a button plays a made-up call (PHONE_DEMO=on). */
   callDemo?: boolean;
   /** Notifications on staff phones (Web Push); tests pass their own sender. */
@@ -534,7 +519,6 @@ export function buildApp(db: Db, opts: AppOptions = {}): FastifyInstance {
   registerServices(app, db, { read: guard(ALL), admin: guard(ADMIN) }, opts.publicOrigins ?? []);
   registerIntake(app, db, { desk: guard(WRITE_ROLES) }, limiter);
   registerStatistics(app, db, { stats: guard(["admin", "doctor"]), admin: guard(ADMIN), checkout: guard(["admin", "reception", "doctor", "hygienist"]) });
-  registerHiddenReports(app, db, { hidden: featureGuard(HIDDEN_REPORTS) });
   registerDentalChart(app, db, { chart: guard(["admin", "doctor", "hygienist"]) });
   registerPhoneConsultations(app, db, { write: guard(ALL) });
   registerReminders(app, db, { desk: guard(WRITE_ROLES), admin: guard(ADMIN), all: guard(ALL) }, opts.smsGateway ?? (() => ({ sending: Boolean(opts.sendSms), receiving: false })));
@@ -562,7 +546,6 @@ export function buildApp(db: Db, opts: AppOptions = {}): FastifyInstance {
     staff: guard(ALL),
     seesRequests: (req) => WRITE_ROLES.includes(req.user!.role),
     demo: opts.callDemo,
-    liveCalendar: opts.liveCalendar,
     mergeMs: opts.visitMergeMs,
   });
 

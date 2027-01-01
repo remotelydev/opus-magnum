@@ -64,7 +64,7 @@ describe("statistics, closing visits and the cash register", { skip: TEST_DATABA
     await createUser(db, { login: "recepcja", name: "Recepcja", role: "reception", password: PASSWORD });
     await createUser(db, { login: "dr.a", name: "Dr A", role: "doctor", password: PASSWORD, staffId: drA });
     await createUser(db, { login: "higienistka", name: "Higienistka", role: "hygienist", password: PASSWORD, staffId: drB });
-    await createUser(db, { login: "bartosz", name: "Bartosz", role: "admin", password: PASSWORD, features: ["hidden_reports"] });
+    await createUser(db, { login: "bartosz", name: "Bartosz", role: "admin", password: PASSWORD });
     for (const login of ["admin", "recepcja", "dr.a", "higienistka", "bartosz"]) {
       const res = await call("POST", "/api/auth/login", null, { login, password: PASSWORD });
       assert.equal(res.status, 200);
@@ -75,11 +75,6 @@ describe("statistics, closing visits and the cash register", { skip: TEST_DATABA
   after(async () => {
     await app.close();
     await db.end();
-  });
-
-  test("a login carries its features", async () => {
-    assert.deepEqual((await call("GET", "/api/me", "bartosz")).body.features, ["hidden_reports"]);
-    assert.deepEqual((await call("GET", "/api/me", "admin")).body.features, []);
   });
 
   test("reception closes a visit: services with changed prices, one payment, status done", async () => {

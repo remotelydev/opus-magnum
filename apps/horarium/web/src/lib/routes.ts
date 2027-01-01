@@ -146,7 +146,7 @@ export function patientPath(id: number | "new", tab: "card" | "plan" = "card"): 
 
 // ---- Statistics ----------------------------------------------------------------------------------------
 
-export type StatsTab = "financial" | "employees" | "services" | "returning" | "worktime" | "cash" | "origins" | "commissions";
+export type StatsTab = "financial" | "employees" | "services" | "returning" | "worktime" | "cash";
 
 export const STATS_SLUG: Record<StatsTab, string> = {
   financial: "finanse",
@@ -155,8 +155,6 @@ export const STATS_SLUG: Record<StatsTab, string> = {
   returning: "powroty",
   worktime: "czas-pracy",
   cash: "kasa",
-  origins: "zrodla",
-  commissions: "prowizje",
 };
 
 /** The report in /statystyki/<slug>: the first one for a bare /statystyki, null for an unknown slug. */

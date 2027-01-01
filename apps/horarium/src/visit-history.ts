@@ -6,7 +6,6 @@
 //   export fetched per visit and the import keeps whole in import_raw. Without it, Versum's created_at.
 // Never the treatment description, notes or amounts: only that they changed.
 import type { Queryable } from "./db.js";
-import { splitStaffName, STAFF_WITHOUT_SUFFIX } from "./versum-visits.js";
 
 const TZ = "Europe/Warsaw";
 
@@ -102,10 +101,29 @@ const VERSUM_STATUS: Record<string, Status> = {
   usunięta: "deleted",
 };
 
+const SITE_SUFFIXES: [RegExp, string][] = [
+  [/\s+Turek$/i, "turek"],
+  [/\s+Podd[eę]bice$/i, "poddebice"],
+];
+
+/** Versum entries without a clinic in the name, and where the clinic says they worked (Bartosz, 30.11). */
+const STAFF_WITHOUT_SUFFIX = new Map([
+  ["Stanisław Budecki", { name: "Stanisław Budecki", siteId: "turek" }],
+  ["Mariusz Drobnik", { name: "Mariusz Drobnik", siteId: "poddebice" }],
+  // Second calendars of the same two people (Bartosz, 30.11).
+  ["Paweł Trumpus MIT", { name: "Paweł Trumpus", siteId: "turek" }],
+  ["Bartosz Matusiak DentaPlus", { name: "Bartosz Matusiak", siteId: "poddebice" }],
+]);
+
+function splitStaffName(clean: string): { name: string; siteId: string } | undefined {
+  for (const [suffix, siteId] of SITE_SUFFIXES) if (suffix.test(clean)) return { name: clean.replace(suffix, "").trim(), siteId };
+  return STAFF_WITHOUT_SUFFIX.get(clean);
+}
+
 /** Versum names people with their clinic ("Anna Nowak Turek"); the person and the clinic, apart. */
 function person(raw: string, sites: Map<string, string>): { name: string; site: string | null } {
   const clean = squash(raw);
-  const split = splitStaffName(clean, STAFF_WITHOUT_SUFFIX);
+  const split = splitStaffName(clean);
   return split ? { name: split.name, site: sites.get(split.siteId) ?? split.siteId } : { name: clean, site: null };
 }
 

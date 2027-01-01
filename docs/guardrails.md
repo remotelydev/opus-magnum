@@ -7,6 +7,7 @@ What keeps past breakages from coming back, and how well it was measured (27.12.
 | Check | Where | What it stops |
 | --- | --- | --- |
 | Lint (`pnpm lint`) | `eslint.config.mjs`, `tools/guardrails/eslint-rules.mjs` | unhandled promises, missing cases, hook mistakes, servers or database clients built around the safe wrappers, sign-in buttons that autofill leaves dead, sleeping instead of waiting in tests |
+| Simplicity ratchet (`pnpm lint`) | `eslint.config.mjs`, `eslint-suppressions.json` | new casts, `any`, `!`, functions over complexity 10 or 80 lines, files over 400 lines. Old ones are listed; fix some, then `pnpm lint:prune`. Never re-run `--suppress-all` to get a red build through |
 | Repository checks (`pnpm test:repo`) | `tools/guardrails/checks.ts` | shell script traps, Asterisk config traps, a preview that could text patients, edited or misnumbered migrations |
 | Public routes | `apps/*/src/public-routes.test.ts` | a route reachable without a login that nobody listed |
 | Migrations re-run | `apps/horarium/src/migrations-rerun.test.ts` | a migration that cannot run twice |

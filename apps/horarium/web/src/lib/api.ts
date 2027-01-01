@@ -1,5 +1,8 @@
 // Thin client for the clinic API. The session lives in an HttpOnly cookie set at login.
+import type { Service, ServiceInput, ServicePatch } from "../../../src/contract.ts";
 import { forgetKept } from "./kept-days.ts";
+
+export type { Service, ServiceInput };
 
 export interface User {
   id: number;
@@ -8,8 +11,6 @@ export interface User {
   role: "admin" | "reception" | "doctor" | "hygienist";
   /** The person's staff card (doctors): their own visits and numbers. */
   staffId: number | null;
-  /** Features switched on for this login only, e.g. "hidden_reports". */
-  features: string[];
   /** Made on the server with a temporary password: the person sets their own before anything else. */
   mustChangePassword?: boolean;
 }
@@ -106,24 +107,6 @@ export interface WorktimeStat {
   absenceDays: number;
   visitMinutes: number;
 }
-/** Reports the clinic does not use yet (client origins, commissions): only logins with this feature. */
-export const HIDDEN_REPORTS = "hidden_reports";
-export const seesHiddenReports = (user: User) => user.features.includes(HIDDEN_REPORTS);
-export interface OriginStat {
-  origin: string | null;
-  patients: number;
-  visits: number;
-  revenue: number;
-  average: number;
-}
-export interface CommissionStat {
-  staffId: number;
-  siteId: string;
-  visits: number;
-  revenue: number;
-  rate: number;
-  commission: number;
-}
 export type CashKind = "in" | "out" | "open" | "close";
 export interface CashReport {
   balance: number;
@@ -188,22 +171,6 @@ export interface PatternDay {
   /** First day the range applies; required with everyWeeks 2. */
   validFrom?: string | null;
 }
-export interface Service {
-  id: number;
-  category: string;
-  name: string;
-  description: string | null;
-  durationMinutes: number;
-  priceMin: number | null;
-  priceMax: number | null;
-  priceNote: string | null;
-  showOnline: boolean;
-  sortOrder: number;
-  active: boolean;
-  /** false: a treatment stage ("Etapy leczenia"): booked in the calendar, not on the price list, never charged. */
-  priced: boolean;
-}
-export type ServiceInput = Omit<Service, "id">;
 export interface Patient {
   id: number;
   firstName: string;
@@ -916,8 +883,8 @@ export const api = {
   staff: () => request<Staff[]>("GET", "/api/staff"),
   services: () => request<Service[]>("GET", "/api/services"),
   allServices: () => request<Service[]>("GET", "/api/services?all=true"),
-  createService: (body: Partial<ServiceInput>) => request<{ id: number }>("POST", "/api/services", body),
-  updateService: (id: number, body: Partial<ServiceInput>) => request<{ ok: true }>("PATCH", `/api/services/${id}`, body),
+  createService: (body: ServiceInput) => request<{ id: number }>("POST", "/api/services", body),
+  updateService: (id: number, body: ServicePatch) => request<{ ok: true }>("PATCH", `/api/services/${id}`, body),
   createStaff: (body: Partial<StaffInput>) => request<{ id: number }>("POST", "/api/staff", body),
   updateStaff: (id: number, body: Partial<StaffInput>) => request<{ ok: true }>("PATCH", `/api/staff/${id}`, body),
   openingHours: () => request<{ timezone: string; sites: SiteOpening[] }>("GET", "/api/opening-hours"),
@@ -1094,13 +1061,6 @@ export const api = {
   returning: (r: StatsRange) => request<ReturningStat[]>("GET", `/api/stats/returning?${qs({ ...r })}`),
   worktime: (r: StatsRange) => request<WorktimeStat[]>("GET", `/api/stats/worktime?${qs({ ...r })}`),
   cash: (r: StatsRange) => request<CashReport>("GET", `/api/cash?${qs({ ...r })}`),
-  originStats: (r: StatsRange) => request<OriginStat[]>("GET", `/api/stats/origins?${qs({ ...r })}`),
-  origins: () => request<{ origin: string; patients: number }[]>("GET", "/api/origins"),
-  setOrigin: (patientId: number, origin: string | null) =>
-    request<{ ok: true; origin: string | null }>("PUT", `/api/patients/${patientId}/origin`, { origin }),
-  commissionStats: (r: StatsRange) => request<CommissionStat[]>("GET", `/api/stats/commissions?${qs({ ...r })}`),
-  commissionRates: () => request<{ staffId: number; rate: number }[]>("GET", "/api/commissions"),
-  setCommission: (staffId: number, rate: number) => request<{ ok: true; rate: number }>("PUT", `/api/commissions/${staffId}`, { rate }),
   addCash: (body: { siteId: string; kind: CashKind; amount: number; note?: string | null }) =>
     request<{ id: number }>("POST", "/api/cash", body),
   smsReminders: () => request<SmsRemindersOverview>("GET", "/api/sms-reminders"),

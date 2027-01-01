@@ -42,7 +42,7 @@ Use the person's e-mail as the login (any address they already have; Horarium se
 pnpm --filter horarium user:reset-2fa anna@example.com
 ```
 
-Roles: `admin`, `reception`, `doctor` (tie the login to the person's staff card so their statistics show), `hygienist` (no statistics). As the clinic asked, every role books, edits and deletes visits, adds a patient while booking, texts a patient, closes any visit with services, amount and payment method, writes the visit's description and adds files to the card. A deleted visit goes to "Kosz" (in the menu, last 90 days), where anyone brings it back as it was; if its time has been booked meanwhile, it comes back as a double visit. Notes in the calendar, the work schedule and patient details stay with reception and admins. A login can also get features of its own: `--features=hidden_reports` shows the reports the clinic does not use yet: client origins (with the origin editable on the patient card) and commissions (with a rate per person). Tips and stock are left out for now.
+Roles: `admin`, `reception`, `doctor` (tie the login to the person's staff card so their statistics show), `hygienist` (no statistics). As the clinic asked, every role books, edits and deletes visits, adds a patient while booking, texts a patient, closes any visit with services, amount and payment method, writes the visit's description and adds files to the card. A deleted visit goes to "Kosz" (in the menu, last 90 days), where anyone brings it back as it was; if its time has been booked meanwhile, it comes back as a double visit. Notes in the calendar, the work schedule and patient details stay with reception and admins.
 
 ```bash
 pnpm --filter horarium build
@@ -54,7 +54,7 @@ pnpm --filter horarium dev
 
 Open http://127.0.0.1:8790. For UI work with hot reload, run `dev` and `dev:web` side by side and open http://127.0.0.1:5174 (it proxies `/api`).
 
-Demo data at the clinic's real scale (made-up: 26 935 patients, 24 staff, 35 services, about 45 visits a day; only on an empty database or one the seed filled earlier with a smaller set; logins `recepcja`, `admin`, `bartosz` (admin with `hidden_reports`), `lekarz` and `higienistka`, password `demo-demo-demo` unless `CLINIC_PASSWORD` is set):
+Demo data at the clinic's real scale (made-up: 26 935 patients, 24 staff, 35 services, about 45 visits a day; only on an empty database or one the seed filled earlier with a smaller set; logins `recepcja`, `admin`, `bartosz` (admin), `lekarz` and `higienistka`, password `demo-demo-demo` unless `CLINIC_PASSWORD` is set):
 
 ```bash
 pnpm --filter horarium seed:demo
@@ -113,32 +113,13 @@ working (the 12 hours ran out) sends the app to the login page and back to the s
 
 ## Statistics
 
-"Statystyki", as in Versum: financial report (visits, time, money, payment methods, per person), staff activity, service popularity, returning clients, work time and the cash register of each clinic, each for Turek, Poddębice or both and any date range, with a CSV download that opens in Excel. Admins see everything; a doctor sees only their own rows and no cash register; reception and hygienists do not see statistics. Logins with `hidden_reports` also get "Pochodzenie klientów" (patients with a done visit per origin, money and average) and "Prowizje" (each person's current rate times what was paid for their visits).
+"Statystyki", as in Versum: financial report (visits, time, money, payment methods, per person), staff activity, service popularity, returning clients, work time and the cash register of each clinic, each for Turek, Poddębice or both and any date range, with a CSV download that opens in Excel. Admins see everything; a doctor sees only their own rows and no cash register; reception and hygienists do not see statistics.
 
 Money comes from closing a visit: anyone (reception, hygienists, doctors, admins) picks the services done from the price list (the suggested price, the lower end of a range, can be changed by clicking it) and cash, card or bank transfer, or cash and card split. Resting the mouse on a closed visit in the calendar shows the amount and how it was paid. Dental care is VAT-exempt, so there is one amount. The Versum history only has amounts, so it counts as "Usługa spoza cennika".
 
 ## Patients from Versum
 
-History: the move ended on 26.12.2026 and the `import-versum-*` scripts now only print a warning and stop.
-
-Two steps, so patient data never passes through the cloud or this repository:
-
-1. **Export** in a browser where someone is logged in to the Versum panel: `scripts/versum/extract-patients.js` runs in that tab, reads every patient card (all fields of the edit form plus "Data dodania" and "Ostatnia modyfikacja"), keeps them in the browser's IndexedDB (an interrupted run continues where it stopped) and saves one `versum-pacjenci-YYYY-MM-DD.ndjson` file to Downloads. Read-only: it only opens pages.
-2. **Import** on the clinic machine, in one transaction, safe to repeat (it updates the cards from the earlier run, so do the final run before reception edits cards in Horarium):
-
-```bash
-pnpm --filter horarium import:versum-patients /path/to/versum-pacjenci-2026-11-22.ndjson
-```
-
-Each patient is linked in `import_refs` (`versum`, `patient`, Versum customer id), which the visit-history import uses. Versum's "Opis" goes to `description`; health checkboxes, allergies and other diseases to `medical_flags`; the whole source record is kept in `import_data`. The demo data includes a dozen made-up cards imported this way.
-
-The **dental diagram, gallery photos and attached files** come the same way, after the cards: `scripts/versum/extract-extras.js` checks the three tabs of every card and saves `versum-dodatki-YYYY-MM-DD.ndjson` (only cards that have something), then `scripts/versum/extract-assets.js` downloads the photos and files into `versum-zalaczniki-YYYY-MM-DD-N.zip` parts of at most 200 MB (each with a `manifest.json`). On the clinic machine, after the patient import:
-
-```bash
-pnpm --filter horarium import:versum-extras /path/to/versum-dodatki-2026-11-26.ndjson /path/to/versum-zalaczniki-2026-11-26-*.zip
-```
-
-They show on the patient card under "Zdjęcia i pliki" and "Diagram uzębienia z Versum" (read-only). The files are stored in the database.
+The move ended on 26.12.2026. The export scripts and importers are kept, not run, in `../attic/versum`. The imported data stays in the database and on the patient cards: Versum's "Opis", photos and files, and the read-only dental diagram.
 
 ## Tests
 
